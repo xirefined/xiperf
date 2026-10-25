@@ -108,42 +108,6 @@ static DWORD WINAPI Worker(LPVOID p) {
     return 0;
 }
 
-// __ftol through the image: ST0 = an 80-bit value, control word cw; returns edx:eax, the control word
-// and the status word (TOP) after the call, and the status word before the load.
-static uint8_t g_ext[10];
-static uint16_t g_cwIn, g_cwOut, g_swBefore, g_swAfter, g_cwSave;
-static uint32_t g_lo, g_hi;
-static void* g_ftolFn;
-static void CallFtol(void) {
-    __asm__ volatile(
-        "fnstcw %[sv]\n\t" "fldcw %[ci]\n\t" "fnstsw %[sb]\n\t"
-        "fldt %[x]\n\t" "call *%[f]\n\t"
-        "movl %%eax, %[lo]\n\t" "movl %%edx, %[hi]\n\t"
-        "fnstcw %[co]\n\t" "fnstsw %[sa]\n\t" "fnclex\n\t" "fldcw %[sv]\n\t"
-        : [lo] "=m"(g_lo), [hi] "=m"(g_hi), [co] "=m"(g_cwOut), [sa] "=m"(g_swAfter), [sb] "=m"(g_swBefore), [sv] "+m"(g_cwSave)
-        : [ci] "m"(g_cwIn), [x] "m"(g_ext), [f] "m"(g_ftolFn)
-        : "eax", "ecx", "edx", "memory", "cc");
-}
-// 1,000,000 __ftol calls, each right after a few dependent x87 operations (as in game code), ms
-static double FtolLoopMs(void* fn) {
-    static void* f;
-    static const double v = 1234.5678;
-    f = fn;
-    LARGE_INTEGER a, b;
-    QueryPerformanceCounter(&a);
-    __asm__ volatile(
-        "pushl %%ebx\n\t" "movl $1000000, %%ebx\n\t"
-        "1: fldl %[v]\n\t" "fmull %[v]\n\t" "faddl %[v]\n\t" "fsqrt\n\t" "call *%[f]\n\t" "decl %%ebx\n\t" "jnz 1b\n\t" "popl %%ebx\n\t"
-        : : [v] "m"(v), [f] "m"(f) : "eax", "ecx", "edx", "memory", "cc");
-    QueryPerformanceCounter(&b);
-    LARGE_INTEGER fq;
-    QueryPerformanceFrequency(&fq);
-    return (b.QuadPart - a.QuadPart) * 1000.0 / fq.QuadPart;
-}
-static void ToExt(double d, uint8_t* out) { __asm__ volatile("fldl %1\n\t" "fstpt %0\n\t" : "=m"(*(uint8_t(*)[10])out) : "m"(d)); }
-
-static const uint8_t kFtolGame[39] = { 0x55, 0x8B, 0xEC, 0x83, 0xC4, 0xF4, 0x9B, 0xD9, 0x7D, 0xFE, 0x9B, 0x66, 0x8B, 0x45, 0xFE, 0x80, 0xCC, 0x0C, 0x66, 0x89,
-                                       0x45, 0xFC, 0xD9, 0x6D, 0xFC, 0xDF, 0x7D, 0xF4, 0xD9, 0x6D, 0xFE, 0x8B, 0x45, 0xF4, 0x8B, 0x55, 0xF8, 0xC9, 0xC3 };
 typedef void (*SpinPtr)(volatile LONG*);
 static SpinPtr g_spin;
 static volatile LONG* g_holderRun;
@@ -322,73 +286,6 @@ int main(int argc, char** argv) {
         int off = uncomp(base, 0) == 1 && *f3 == 0x33545844 && *f1 == 0x31545844;
         CHECK(on && again && off, "no-compression: 'DXT3'/'DXT1' -> A8R8G8B8/A1R5G5B5, idempotent, and back");
         CHECK(memcmp(before, text, textLen) == 0, "no-compression off: code identical to before");
-    }
-    // __ftol: the game's own vs fisttp in place, on awkward values under every rounding/precision mode
-    {
-        typedef int (*FtolOnFn)(void*, int);
-        FtolOnFn ftolOn = (FtolOnFn)GetProcAddress(m, "fastdxt_ftol");
-        static uint8_t vals[20000][10];
-        int nv = 0;
-        const double special[] = { 0.0, -0.0, 0.5, -0.5, 0.49999999999, 1.5, -1.5, 2.5, -2.5, 123456.789, -123456.789, 2147483647.5, 2147483648.0,
-                                   -2147483648.5, -2147483649.0, 4294967296.75, 4611686018427387904.5, 9223372036854774784.0, 9223372036854775808.0,
-                                   -9223372036854775808.0, -9223372036854777856.0, 1e30, -1e30, 1e-310, -1e-310, 1.0 / 0.0, -1.0 / 0.0, 0.0 / 0.0, 255.999, -0.9999 };
-        for (size_t i = 0; i < sizeof(special) / sizeof(special[0]); i++) ToExt(special[i], vals[nv++]);
-        // values with more fraction bits than a double: 64-bit mantissa just above/below integers
-        for (int e = 0; e < 63 && nv < 400; e++) {
-            uint8_t* v = vals[nv++];
-            uint64_t man = 0xC000000000000001ull;   // 1.5 + 2^-63 of the top bit
-            memcpy(v, &man, 8);
-            uint16_t se = (uint16_t)(16383 + e);
-            memcpy(v + 8, &se, 2);
-            v = vals[nv++];
-            memcpy(v, &man, 8);
-            se |= 0x8000;
-            memcpy(v + 8, &se, 2);
-        }
-        while (nv < 20000) {   // wide random range, both signs
-            double mag = pow(2.0, Rnd() * 70.0 - 4.0);
-            ToExt((Rnd() < 0.5 ? -1 : 1) * mag * (1.0 + Rnd()), vals[nv++]);
-        }
-        static const uint16_t rcs[4] = { 0x0000, 0x0400, 0x0800, 0x0C00 }, pcs[3] = { 0x0000, 0x0200, 0x0300 };
-        static uint32_t ref[12][20000][2];
-        static uint16_t refCw[12][20000];
-        g_ftolFn = base + 0x311c6c;
-        for (int c = 0; c < 12; c++)
-            for (int i = 0; i < nv; i++) {
-                g_cwIn = 0x003F | rcs[c % 4] | pcs[c / 4];
-                memcpy(g_ext, vals[i], 10);
-                CallFtol();
-                ref[c][i][0] = g_lo; ref[c][i][1] = g_hi; refCw[c][i] = g_cwOut;
-            }
-        LARGE_INTEGER a, b2;
-        QueryPerformanceCounter(&a);
-        for (int k = 0; k < 20; k++) for (int i = 0; i < nv; i++) { g_cwIn = 0x003F; memcpy(g_ext, vals[i], 10); CallFtol(); }
-        QueryPerformanceCounter(&b2);
-        double origMs = FtolLoopMs(base + 0x311c6c);
-        int r1 = ftolOn ? ftolOn(base, 1) : 0;
-        CHECK(r1 == 1 && memcmp(base + 0x311c6c, "\x83\xEC\x08\xDD\x0C\x24", 6) == 0, "__ftol: fisttp version written in place");
-        int same = 1, cwKept = 1, popped = 1, shown = 0;
-        for (int c = 0; c < 12 && r1 == 1; c++)
-            for (int i = 0; i < nv; i++) {
-                g_cwIn = 0x003F | rcs[c % 4] | pcs[c / 4];
-                memcpy(g_ext, vals[i], 10);
-                CallFtol();
-                if (g_lo != ref[c][i][0] || g_hi != ref[c][i][1]) {
-                    if (shown++ < 3) printf("      ftol mismatch cw %04x value %d: game %08x%08x ours %08x%08x\n", g_cwIn, i, ref[c][i][1], ref[c][i][0], g_hi, g_lo);
-                    same = 0;
-                }
-                cwKept &= g_cwOut == refCw[c][i];   // as the original leaves it (the x87 reads one reserved bit back as 1)
-                popped &= ((g_swAfter >> 11) & 7) == ((g_swBefore >> 11) & 7);
-            }
-        QueryPerformanceCounter(&a);
-        for (int k = 0; k < 20; k++) for (int i = 0; i < nv; i++) { g_cwIn = 0x003F; memcpy(g_ext, vals[i], 10); CallFtol(); }
-        QueryPerformanceCounter(&b2);
-        double fastMs = FtolLoopMs(base + 0x311c6c);
-        printf("      __ftol: 1,000,000 calls after x87 work: game %.2f ms, fisttp %.2f ms (%.1fx faster)\n", origMs, fastMs, origMs / fastMs);
-        CHECK(r1 == 1 && same, "__ftol: identical int64 for 20000 values x 4 rounding modes x 3 precisions (NaN, inf, +-2^63, 80-bit fractions)");
-        CHECK(r1 == 1 && cwKept && popped, "__ftol: control word unchanged and the x87 stack popped once, as before");
-        int r0 = ftolOn ? ftolOn(base, 0) : 0;
-        CHECK(r0 == 1 && memcmp(base + 0x311c6c, kFtolGame, 39) == 0, "__ftol: undo restores the original 39 bytes");
     }
     // stall sampler: a 150 ms "frame" spent in one function must be reported, with this exe as the caller
     {

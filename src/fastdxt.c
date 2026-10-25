@@ -11,9 +11,13 @@
 // principal-axis endpoints refined by least squares, nearest-palette indices, no dithering.
 // Own implementation (written for this project; no third-party code).
 //
+// Also: the bump-map generator (0x1e0a0) replaced by an exact faster copy, an optional switch that turns
+// texture compression off, and a stall sampler that logs where the game is during long frames.
+//
 // Exports (cdecl): fastdxt_install(base) 1 = patched, 0 = not this FFXiMain build (nothing changed),
-// -1 = could not write; fastdxt_uninstall(); fastdxt_stats(double[10]); fastdxt_encode(fmt, out, in)
-// for tests. Loaded by the Ashita addon addons/fastdxt (LuaJIT FFI).
+// -1 = could not write; fastdxt_uninstall(); fastdxt_uncompressed(base, on); fastdxt_stats(double[10]);
+// fastdxt_frame(), fastdxt_sampler_start(log, ms), fastdxt_sampler_stop(), fastdxt_long_frames();
+// fastdxt_encode(fmt, out, in) for tests. Loaded by the Ashita addon addons/fastdxt (LuaJIT FFI).
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <tlhelp32.h>
@@ -463,47 +467,6 @@ EXPORT int fastdxt_uninstall(void) {
         Sleep(1);
     }
     return 0;
-}
-
-// ---- __ftol ----
-// FFXiMain's CRT __ftol (0x311c6c, 39 bytes): float -> int64 by saving the FPU control word, setting
-// round-toward-zero, fistp, and restoring it - two control-word loads per call, and the game calls it for
-// every float-to-int conversion (loading, bump maps, animation, UI). SSE3's fisttp truncates without
-// touching the control word and gives the same int64 for every input (indefinite 0x8000000000000000 for
-// NaN/out of range, like a masked fistp). Written in place, inside the original's 39 bytes, so tools
-// that keep threads out of __ftol's range while they patch (TrueFPS) still cover it. TrueFPS checks
-// these bytes once, when it loads: a TrueFPS loaded later needs `/fastdxt ftol off` first.
-static const uint8_t kFtolOrig[39] = { 0x55, 0x8B, 0xEC, 0x83, 0xC4, 0xF4, 0x9B, 0xD9, 0x7D, 0xFE, 0x9B, 0x66, 0x8B, 0x45, 0xFE, 0x80, 0xCC, 0x0C, 0x66, 0x89,
-                                       0x45, 0xFC, 0xD9, 0x6D, 0xFC, 0xDF, 0x7D, 0xF4, 0xD9, 0x6D, 0xFE, 0x8B, 0x45, 0xF4, 0x8B, 0x55, 0xF8, 0xC9, 0xC3 };
-static const uint8_t kFtolFast[17] = { 0x83, 0xEC, 0x08,          // sub esp,8
-                                       0xDD, 0x0C, 0x24,          // fisttp qword [esp] (DD /1; DF /1 is the 16-bit form)
-                                       0x8B, 0x04, 0x24,          // mov eax,[esp]
-                                       0x8B, 0x54, 0x24, 0x04,    // mov edx,[esp+4]
-                                       0x83, 0xC4, 0x08,          // add esp,8
-                                       0xC3 };                    // ret
-static const uint32_t kRvaFtol = 0x311c6c;
-static int g_ftol = 0;
-static uint8_t* g_fbase = 0;
-// 1 done, 0 not this build or no SSE3 (nothing changed), -1 a thread was inside (try again)
-EXPORT int fastdxt_ftol(void* base, int on) {
-    uint8_t* b = base ? (uint8_t*)base : (uint8_t*)GetModuleHandleA("FFXiMain.dll");
-    if (!on) b = g_fbase;
-    if (!b) return on ? 0 : 1;
-    if (!!on == g_ftol) return 1;
-    if (on && (!IsProcessorFeaturePresent(13 /* PF_SSE3_INSTRUCTIONS_AVAILABLE */) || memcmp(b + kRvaFtol, kFtolOrig, 39) != 0)) return 0;
-    for (int attempt = 0; attempt < 50; attempt++) {
-        if (SuspendOthers((uintptr_t)(b + kRvaFtol), (uintptr_t)(b + kRvaFtol + 39))) {
-            if (on) Write(b + kRvaFtol, kFtolFast, sizeof(kFtolFast));
-            else if (memcmp(b + kRvaFtol, kFtolFast, sizeof(kFtolFast)) == 0) Write(b + kRvaFtol, kFtolOrig, sizeof(kFtolFast));
-            ResumeOthers();
-            g_ftol = !!on;
-            g_fbase = b;
-            return 1;
-        }
-        ResumeOthers();
-        Sleep(1);
-    }
-    return -1;
 }
 
 // ---- no compression at all (optional) ----

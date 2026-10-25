@@ -3,7 +3,8 @@
 * with a faster one, and its bump-map generator with an exact faster copy, to shorten the freezes when
 * zones, other players' gear and NPCs load. Also records where the game is stuck during long frames
 * (stalls.log in this folder).
-* Loads fastdxt-1.6.dll (versioned: a running game keeps the old DLL loaded) from this addon's folder (tools/fastdxt in an earlier project).
+* Loads fastdxt-<version>.dll from this addon's folder (versioned: a running game keeps the old DLL loaded; older
+* ones are removed at load). Source: the fastdxt project (xiperf now).
 *
 *   /fastdxt                status: blocks encoded, time spent, address space, long frames logged
 *   /fastdxt off | on       remove / put back the faster encoder
@@ -17,7 +18,7 @@
 
 addon.name      = 'fastdxt';
 addon.author    = 'petreman';
-addon.version   = '1.6';
+addon.version   = '1.7';
 addon.desc      = 'Faster DXT texture encoding for FFXI (shorter loading freezes), and a stall sampler.';
 addon.link      = '';
 
@@ -79,9 +80,23 @@ local function status()
         :fmt(s[4] == 1 and 'ON' or 'off', s[7] == 1 and 'ON' or 'off', s[0], s[1], s[2], s[3], s[8], s[9], s[5], s[6], lib.fastdxt_long_frames()));
 end
 
+-- Older builds' DLLs (fastdxt.dll, fastdxt-<x.y>.dll): one the game still has loaded fails to delete, harmlessly.
+local function remove_old_dlls()
+    os.remove(dir .. '\\fastdxt.dll');
+    local major = tonumber(addon.version:match('^(%d+)')) or 1;
+    for a = 1, major do
+        for b = 0, 99 do
+            local v = ('%d.%d'):fmt(a, b);
+            if (v ~= addon.version) then os.remove(('%s\\fastdxt-%s.dll'):fmt(dir, v)); end
+        end
+    end
+end
+
 ashita.events.register('load', 'load_cb', function ()
-    local ok, l = pcall(ffi.load, dir .. '\\fastdxt-1.6.dll');
-    if (not ok) then say('could not load fastdxt.dll: ' .. tostring(l)); return; end
+    local name = ('fastdxt-%s.dll'):fmt(addon.version);
+    local ok, l = pcall(ffi.load, dir .. '\\' .. name);
+    if (not ok) then say('could not load ' .. name .. ': ' .. tostring(l)); return; end
+    remove_old_dlls();
     lib = l;
     local r = lib.fastdxt_install(nil);
     if (r == 1) then say('faster texture encoder on.');
@@ -109,7 +124,7 @@ ashita.events.register('command', 'command_cb', function (e)
     local args = e.command:args();
     if (#args == 0 or args[1]:lower() ~= '/fastdxt') then return; end
     e.blocked = true;
-    if (lib == nil) then say('fastdxt.dll is not loaded.'); return; end
+    if (lib == nil) then say('fastdxt\'s DLL is not loaded.'); return; end
     local a2 = (args[2] or ''):lower();
     if (a2 == 'off') then say(lib.fastdxt_uninstall() == 1 and 'encoder off (the game\'s own again).' or 'could not undo; try again.');
     elseif (a2 == 'on') then say(lib.fastdxt_install(nil) == 1 and 'encoder on.' or 'could not patch.');
