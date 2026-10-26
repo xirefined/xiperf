@@ -33,6 +33,8 @@ static Ent h_ip[HN], h_call[HN], h_game[HN];
 /* for samples where the thread is waiting (in ntdll or KERNELBASE): the nearest return address in each of these */
 static const char *const kWaitIn[3] = { "d3d8.dll", "d3d9.dll", "xiperf" };
 static Ent h_wait[3][HN];
+static Ent h_cr_ip[HN], h_cr8[HN], h_cr9[HN];   /* samples taken while a texture was being made: where, and the nearest d3d8/d3d9 return */
+static int g_ncr;
 void xiperf_glare_stats(double *out);   /* glare.c */
 static int m_n[512], m_from[512][512];
 static void add(Ent *h, DWORD k) { unsigned i = (k * 2654435761u) % HN; for (int t = 0; t < HN && h[i].n && h[i].key != k; t++) i = (i + 1) % HN; h[i].key = k; h[i].n++; }
@@ -64,6 +66,13 @@ typedef struct { UINT w, h, lv; DWORD usage; D3DFORMAT fmt; D3DPOOL pool; int n;
 #define TK_MAX 96
 static TexKind g_tk[TK_MAX]; static int g_ntk;
 static double g_ct_ms, g_ct_max, g_lk_ms, g_lk_max, g_ul_ms, g_ul_max; static int g_ct_n, g_lk_n, g_ul_n, g_ct_fail;
+/* every texture made, in order: when (its frame, ms into it), how long, its size, whether reuse handed it back; and
+ * what the game thread was doing while one was being made (the sampler's samples taken then) */
+typedef struct { int fr; float at, ms; UINT w, h; int reused; } TexMade;
+#define TM_MAX 2048
+static TexMade g_tm[TM_MAX]; static int g_ntm;
+static volatile int g_in_create;
+double texpool_reused(void);   /* texpool.c */
 static double qms(void) { LARGE_INTEGER t, f; QueryPerformanceCounter(&t); QueryPerformanceFrequency(&f); return t.QuadPart * 1000.0 / f.QuadPart; }
 static void slot_put(void **vt, int i, void *fn) {
     DWORD old;
@@ -87,8 +96,16 @@ static HRESULT __stdcall tx_unlock(IDirect3DTexture8 *t, UINT lv) {
 }
 static HRESULT __stdcall tx_create(IDirect3DDevice8 *dev, UINT w, UINT h, UINT lv, DWORD usage, D3DFORMAT fmt, D3DPOOL pool, IDirect3DTexture8 **out) {
     if (!g_tx_on) return g_ct_orig(dev, w, h, lv, usage, fmt, pool, out);
+    double r0 = texpool_reused();
+    g_in_create = 1;
     double a = qms(); HRESULT hr = g_ct_orig(dev, w, h, lv, usage, fmt, pool, out); double d = qms() - a;
+    g_in_create = 0;
     if (FAILED(hr)) { g_ct_fail++; return hr; }
+    if (g_ntm < TM_MAX) {
+        LARGE_INTEGER fq; QueryPerformanceFrequency(&fq);
+        TexMade e = { g_pf_n, g_pf_last ? (float)(a - g_pf_last * 1000.0 / fq.QuadPart) : -1, (float)d, w, h, texpool_reused() != r0 };
+        g_tm[g_ntm++] = e;
+    }
     g_ct_n++; g_ct_ms += d; if (d > g_ct_max) g_ct_max = d;
     if (g_pf_n < PFR_MAX) { g_pf_ct[g_pf_n] += d; g_pf_cn[g_pf_n]++; }
     UINT lvs = out && *out ? IDirect3DTexture8_GetLevelCount(*out) : lv;
@@ -105,7 +122,7 @@ static HRESULT __stdcall tx_create(IDirect3DDevice8 *dev, UINT w, UINT h, UINT l
     return hr;
 }
 static void tex_hooks_on(void *dev) {
-    g_ntk = 0; g_ct_ms = g_ct_max = g_lk_ms = g_lk_max = g_ul_ms = g_ul_max = 0; g_ct_n = g_lk_n = g_ul_n = g_ct_fail = 0;
+    g_ntm = 0; g_ntk = 0; g_ct_ms = g_ct_max = g_lk_ms = g_lk_max = g_ul_ms = g_ul_max = 0; g_ct_n = g_lk_n = g_ul_n = g_ct_fail = 0;
     memset(g_pf_ct, 0, sizeof g_pf_ct); memset(g_pf_lk, 0, sizeof g_pf_lk); memset(g_pf_cn, 0, sizeof g_pf_cn);
     if (!dev) return;
     if (!g_dvt) { g_dvt = *(void ***)dev; g_ct_orig = (CreateTex_t)g_dvt[20]; slot_put(g_dvt, 20, (void *)tx_create); }
@@ -138,6 +155,7 @@ static ULONGLONG cpu(HANDLE t) { FILETIME c, e, k, u; GetThreadTimes(t, &c, &e, 
 static DWORD WINAPI prof_thread(void *unused) {
     (void)unused;
     memset(h_ip, 0, sizeof h_ip); memset(h_call, 0, sizeof h_call); memset(h_game, 0, sizeof h_game); memset(h_wait, 0, sizeof h_wait);
+    memset(h_cr_ip, 0, sizeof h_cr_ip); memset(h_cr8, 0, sizeof h_cr8); memset(h_cr9, 0, sizeof h_cr9); g_ncr = 0;
     memset(m_n, 0, sizeof m_n); memset(m_from, 0, sizeof m_from); p_nmods = 0;
     HANDLE sn = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, 0);
     MODULEENTRY32 me = { .dwSize = sizeof me };
@@ -177,6 +195,7 @@ static DWORD WINAPI prof_thread(void *unused) {
         SIZE_T got = 0;
         BOOL ok = GetThreadContext(t, &cx);
         if (ok) ReadProcessMemory(GetCurrentProcess(), (LPCVOID)(uintptr_t)cx.Esp, stk, sizeof stk, &got);
+        int increate = g_in_create;
         ResumeThread(t);
         if (!ok) { nfail++; Sleep(1); continue; }
         int fr = g_pf_n;                            /* (the frame under way: stored at this index when it ends) */
@@ -186,6 +205,19 @@ static DWORD WINAPI prof_thread(void *unused) {
         if (si >= 0) { s_fr[si] = fr; s_mod[si] = m; s_game[si] = m == game ? cx.Eip : 0; s_ip[si] = cx.Eip; }
         add(h_ip, cx.Eip);
         if (m >= 0) m_n[m]++;
+        if (increate) {
+            g_ncr++; add(h_cr_ip, cx.Eip);
+            int s8 = 0, s9 = 0;
+            for (unsigned i = 0; i < got / 4 && !(s8 && s9); i++) {
+                int mm = modof(stk[i]);
+                if (mm < 0 || (mm != waitmod[0] && mm != waitmod[1])) continue;
+                const uint8_t *c = (const uint8_t *)(uintptr_t)stk[i];
+                if (IsBadReadPtr(c - 7, 7) || !(c[-5] == 0xE8 || (c[-6] == 0xFF && (c[-5] & 0x38) == 0x10) || (c[-2] == 0xFF && (c[-1] & 0x38) == 0x10) ||
+                    (c[-3] == 0xFF && (c[-2] & 0x38) == 0x10) || (c[-7] == 0xFF && (c[-6] & 0x38) == 0x10))) continue;
+                if (mm == waitmod[0] && !s8) { add(h_cr8, stk[i]); s8 = 1; }
+                if (mm == waitmod[1] && !s9) { add(h_cr9, stk[i]); s9 = 1; }
+            }
+        }
         int seen_other = 0, seen_game = m == game, waiting = m >= 0 && (m == ntdll || m == kbase), seen_w = waiting ? 0 : 7;
         for (unsigned i = 0; i < got / 4 && !(seen_other && seen_game && seen_w == 7); i++) {
             int mm = modof(stk[i]);
@@ -274,6 +306,39 @@ static DWORD WINAPI prof_thread(void *unused) {
         for (int i = 0; i < g_ntk && i < 20; i++)
             fprintf(f, "  %4ux%-4u %2u %-9s %-8s %4lx: %4d, %7.1f ms, %.2f\n", g_tk[i].w, g_tk[i].h, g_tk[i].lv, fmtname(g_tk[i].fmt), poolname(g_tk[i].pool),
                     (unsigned long)g_tk[i].usage, g_tk[i].n, g_tk[i].ms, g_tk[i].max);
+        double tp[7] = { 0 }; extern void xiperf_texpool_stats(double *); xiperf_texpool_stats(tp);
+        fprintf(f, "texture reuse %s: %g made, %g handed back, %g kept, %g let go of, %g kept now (%.1f MB) (since it was turned on)\n",
+                tp[0] ? "on" : "off", tp[1], tp[2], tp[3], tp[4], tp[5], tp[6]);
+        /* each texture made in a frame that ran slow, in order: ms into the frame, size, ms (r: handed back by reuse) */
+        fprintf(f, "textures made in the slow frames, in order (frame: at ms, size, ms; r = handed back by reuse):\n");
+        int lastfr = -1, lines = 0;
+        for (int i = 0; i < g_ntm && lines < 60; i++) {
+            const TexMade *e = &g_tm[i];
+            if (e->fr >= nf || !sl2[e->fr]) continue;
+            if (e->fr != lastfr) { if (lastfr >= 0) fputc('\n', f); fprintf(f, "  frame %d (%.1f ms):", e->fr, g_pf_ms[e->fr]); lastfr = e->fr; lines++; }
+            fprintf(f, " %.1f %ux%u %.2f%s;", e->at, e->w, e->h, e->ms, e->reused ? "r" : "");
+        }
+        if (lastfr >= 0) fputc('\n', f);
+        /* the time one of them took, by its place in its frame's batch: is it the first that pays? */
+        double byplace[4] = { 0 }; int nplace[4] = { 0 }, prevfr = -1, place = 0;
+        for (int i = 0; i < g_ntm; i++) {
+            place = g_tm[i].fr == prevfr ? place + 1 : 0; prevfr = g_tm[i].fr;
+            int p = place < 3 ? place : 3; byplace[p] += g_tm[i].ms; nplace[p]++;
+        }
+        fprintf(f, "ms per texture by its place in its frame: 1st %.2f (%d), 2nd %.2f (%d), 3rd %.2f (%d), later %.2f (%d)\n",
+                nplace[0] ? byplace[0] / nplace[0] : 0, nplace[0], nplace[1] ? byplace[1] / nplace[1] : 0, nplace[1],
+                nplace[2] ? byplace[2] / nplace[2] : 0, nplace[2], nplace[3] ? byplace[3] / nplace[3] : 0, nplace[3]);
+        if (g_ncr) {
+            char b3[96];
+            qsort(h_cr_ip, HN, sizeof h_cr_ip[0], cmp); qsort(h_cr8, HN, sizeof h_cr8[0], cmp); qsort(h_cr9, HN, sizeof h_cr9[0], cmp);
+            fprintf(f, "while a texture was being made (%d samples), the thread was at:", g_ncr);
+            for (int i = 0; i < 6 && h_cr_ip[i].n; i++) { name(b3, sizeof b3, h_cr_ip[i].key); fprintf(f, " %s %d;", b3, h_cr_ip[i].n); }
+            fprintf(f, "\n  nearest d3d9.dll return:");
+            for (int i = 0; i < 8 && h_cr9[i].n; i++) { name(b3, sizeof b3, h_cr9[i].key); fprintf(f, " %s %d;", b3, h_cr9[i].n); }
+            fprintf(f, "\n  nearest d3d8.dll return:");
+            for (int i = 0; i < 6 && h_cr8[i].n; i++) { name(b3, sizeof b3, h_cr8[i].key); fprintf(f, " %s %d;", b3, h_cr8[i].n); }
+            fputc('\n', f);
+        }
     }
     fprintf(f, "\nby module (where the thread was; who called into it):\n");
     int order[512]; for (int i = 0; i < p_nmods; i++) order[i] = i;

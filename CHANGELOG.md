@@ -1,5 +1,13 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.6 (2026-10-26)
+
+- `/xiperf profile` logs every texture made in the slow frames, in order (ms into the frame, size, time, whether
+  reuse handed it back), the time per texture by its place in its frames batch, and where the game thread was
+  (nearest d3d8/d3d9 returns) while one was being made; and texture reuses counts. 2.5s reuse took the 128-wide
+  textures from about 94 ms to 23 ms in a walk, but 64x64 ones went from 0.8 to 70: about 6 ms a batch, paid by
+  whichever texture is made anew first. This is to see what that is.
+
 ## 2.5 (2026-10-26)
 
 - Texture reuse (on by default; `/xiperf reuse off` to compare, remembered): a texture the game lets go of, of the

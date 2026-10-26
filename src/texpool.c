@@ -206,6 +206,7 @@ EXPORT int xiperf_texpool(void* dev, int on) {
     if (g_tvt && g_tvt[2] == (void*)tp_release) { Put(g_tvt, 2, (void*)g_release_orig); g_tvt = NULL; }
     return 1;
 }
+double texpool_reused(void) { return g_reused; }   // (profile.c: was a CreateTexture handed one back?)
 // out[0] on, [1] textures made, [2] handed back from the pool, [3] kept for later, [4] let go of (pool full or not
 // matching), [5] in the pool now, [6] its MB (pass at least 7 doubles)
 EXPORT void xiperf_texpool_stats(double* out) {
