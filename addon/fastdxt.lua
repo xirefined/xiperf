@@ -2,7 +2,7 @@
 * fastdxt - replaces FFXI's slow software DXT texture encoder (D3DX8, on the game's main thread)
 * with a faster one, and its bump-map generator with an exact faster copy, to shorten the freezes when
 * zones, other players' gear and NPCs load. Also records where the game is stuck during long frames
-* (stalls.log in this folder).
+* (stalls.log in this folder), and stops the game waiting on the GPU for its light glare (towns full of lamps).
 * Loads fastdxt-<version>.dll from this addon's folder (versioned: a running game keeps the old DLL loaded; older
 * ones are removed at load). Source: the fastdxt project (xiperf now).
 *
@@ -14,12 +14,14 @@
 *   /fastdxt mark <label>   a timestamped label (and the draw distances) in marks.log, for setting sweeps
 *   /fastdxt sample <ms> | off
 *                           log frames longer than <ms> (default 50) to stalls.log, or stop
+*   /fastdxt glare off | on the light glare read back the game's way (waiting for the GPU) / without waiting
+*   /fastdxt profile [s]    where the game's time goes over s seconds (default 5), to profile_<time>.txt
 --]]
 
 addon.name      = 'fastdxt';
 addon.author    = 'petreman';
-addon.version   = '1.7';
-addon.desc      = 'Faster DXT texture encoding for FFXI (shorter loading freezes), and a stall sampler.';
+addon.version   = '1.8';
+addon.desc      = 'Faster DXT texture encoding for FFXI (shorter loading freezes), no waiting on the GPU for light glare, and a stall sampler.';
 addon.link      = '';
 
 require 'common';
@@ -35,6 +37,9 @@ ffi.cdef[[
     int fastdxt_sampler_start(const char* logPath, int thresholdMs);
     void fastdxt_sampler_stop(void);
     int fastdxt_long_frames(void);
+    int fastdxt_glare(void* base, int on);
+    void fastdxt_glare_stats(double* out);
+    int fastdxt_profile(const char* path, int ms);
 ]]
 
 local lib = nil;
@@ -78,6 +83,10 @@ local function status()
     lib.fastdxt_stats(s);
     say(('encoder %s, no-compression %s; blocks DXT1 %d, DXT3 %d, DXT5 %d in %.1f ms; bump maps %d texels in %.1f ms; address space %.0f of %.0f MB; long frames logged %d')
         :fmt(s[4] == 1 and 'ON' or 'off', s[7] == 1 and 'ON' or 'off', s[0], s[1], s[2], s[3], s[8], s[9], s[5], s[6], lib.fastdxt_long_frames()));
+    local g = ffi.new('double[5]');
+    lib.fastdxt_glare_stats(g);
+    say(('light glare without waiting %s: %d read last frame, %d in all%s'):fmt(g[0] == 1 and 'ON' or 'off', g[1], g[2],
+        g[3] ~= 0 and (' (last passed on: reason %d, formats %d)'):fmt(g[3], g[4]) or ''));
 end
 
 -- Older builds' DLLs (fastdxt.dll, fastdxt-<x.y>.dll): one the game still has loaded fails to delete, harmlessly.
@@ -106,12 +115,14 @@ ashita.events.register('load', 'load_cb', function ()
         if (lib.fastdxt_uncompressed(nil, 1) == 1) then say('no compression ON (textures created from now on). /fastdxt uncompressed off to change.'); end
     end
     if (lib.fastdxt_sampler_start(log, 50) == 1) then say('logging frames over 50 ms to ' .. log); end
+    if (lib.fastdxt_glare(nil, 1) == 1) then say('light glare read without waiting for the GPU.'); end
 end);
 
 ashita.events.register('unload', 'unload_cb', function ()
     if (lib ~= nil) then
         lib.fastdxt_sampler_stop();
         lib.fastdxt_uncompressed(nil, 0);
+        lib.fastdxt_glare(nil, 0);
         lib.fastdxt_uninstall();   -- the DLL stays loaded (pinned), so this is safe even if it fails
     end
 end);
@@ -136,6 +147,16 @@ ashita.events.register('command', 'command_cb', function (e)
             say('no compression ' .. (on and 'ON for textures created from now on' or 'off') .. ' (remembered)');
         elseif (r == 0) then say('this FFXiMain.dll is not the build fastdxt knows; nothing changed.');
         else say('could not patch right now; try again.'); end
+    elseif (a2 == 'glare') then
+        local on = (args[3] or 'on'):lower() ~= 'off';
+        local r = lib.fastdxt_glare(nil, on and 1 or 0);
+        if (r == 1) then say(on and 'light glare read without waiting for the GPU.' or 'light glare read the game\'s way (waiting for the GPU).');
+        else say('this FFXiMain.dll is not the build fastdxt knows; nothing changed.'); end
+    elseif (a2 == 'profile') then
+        local secs = math.max(1, math.min(60, tonumber(args[3] or '') or 5));
+        local p = ('%s\\profile_%s.txt'):fmt(dir, os.date('%Y%m%d_%H%M%S'));
+        if (lib.fastdxt_profile(p, secs * 1000) == 0) then say(('profiling the game for %d s, to %s'):fmt(secs, p));
+        else say('a profile is already running.'); end
     elseif (a2 == 'mark') then
         local label = e.command:match('^%S+%s+%S+%s+(.+)$') or 'unnamed';
         mark(label);

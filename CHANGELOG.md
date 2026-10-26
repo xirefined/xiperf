@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.8 (2026-10-26)
+
+- Light glare without waiting for the GPU (on by default; `/fastdxt glare off` to compare). For each light, the game
+  read a 16x16 brightness sample back from the GPU and waited for it; in Al Zahbi (fifty and more lights) that was
+  about 60% of the game thread's time, at 40-50 fps. The game's CopyRects call at 0x6c8f9 now goes to fastdxt, which
+  gives the game each light's sample from a few frames before. `/fastdxt` shows how many were read.
+- `/fastdxt profile [seconds]`: where the game's time goes over every frame, to `profile_<time>.txt` (it was
+  briefly hdui's `/hdui profile`).
+- `build.sh` builds `src/glare.c` and `src/profile.c` too and runs the glare test on a real Direct3D 8 device.
+
 ## 1.7 (2026-10-25)
 
 - Its own project (it was xi-interp's tools/fastdxt): `src/`, `addon/`, `tests/`, `tools/`, `build.sh` (builds into

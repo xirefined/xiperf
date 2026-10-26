@@ -10,7 +10,7 @@ ver="$(sed -n "s/^addon.version *= *'\([^']*\)'.*/\1/p" "$here/addon/fastdxt.lua
 out="$here/build"
 mkdir -p "$out/fake"
 cc=i686-w64-mingw32-gcc
-$cc -O2 -msse2 -mfpmath=sse -Wall -shared -static-libgcc -s -o "$out/fastdxt-$ver.dll" "$here/src/fastdxt.c" -lwinmm
+$cc -O2 -msse2 -mfpmath=sse -Wall -shared -static-libgcc -s -o "$out/fastdxt-$ver.dll" "$here/src/fastdxt.c" "$here/src/glare.c" "$here/src/profile.c" -lwinmm -Wl,--kill-at
 $cc -O2 -msse2 -mfpmath=sse -o "$out/test.exe" "$here/tests/test.c" -lm
 $cc -O1 -shared -o "$out/fake/d3d9.dll" "$here/tests/fake_d3d9.c"
 echo "built build/fastdxt-$ver.dll"
@@ -23,4 +23,8 @@ for at in "" 0e8e0000; do
     grep -E "FAIL|failed|faster|cannot" "$out/test$at.log" || true
     grep -q "^0 failed" "$out/test$at.log"
 done
+# the glare read-back on a real Direct3D 8 device (its own run)
+"$out/test.exe" "$(win "$img")" "$(win "$out/fastdxt-$ver.dll")" 10000000 glare > "$out/test_glare.log" || true
+grep -E "FAIL" "$out/test_glare.log" || true
+grep -q "^0 failed" "$out/test_glare.log"
 echo "all tests passed"

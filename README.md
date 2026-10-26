@@ -1,7 +1,8 @@
 # fastdxt
 
 An Ashita v4 addon for retail FFXI (FFXiMain.dll 2026-10-05) that shortens the freezes when zones, other players'
-gear and NPCs load, and logs what the game is doing during any long frame.
+gear and NPCs load, stops the game waiting on the GPU for its light glare (towns full of lamps ran at 40-50 fps),
+and logs what the game is doing during any long frame.
 
 FFXI compresses each texture as it loads, in software, on its main thread. It uses the D3DX8 code it is built with
 (FFXiMain 0x2f2700-0x2f3800): x87 float code with error-diffusion dithering. A stall sampler found that code inside
@@ -16,6 +17,7 @@ It patches nothing on any other FFXiMain.dll build: it checks the bytes at every
 | Faster DXT encoder | on | D3DX's DXT1, DXT3 and DXT5 block encoders jump to fastdxt's: 3-4x faster, lower colour error, same block format and memory |
 | Faster bump maps | on | The height-map to normal-map generator (0x1e0a0) is replaced by an SSE copy giving identical texels, about 5x faster |
 | No compression | on (remembered) | Textures stay uncompressed: no encoding at all, sharper, 4x the memory per texture (2x for 16-bit) |
+| Light glare without waiting | on | The game's per-light 16x16 brightness read-back is given the sample from a few frames before instead of waiting for the GPU |
 | Stall sampler | on, 50 ms | Frames over the threshold are written to `stalls.log`: where the game thread was, and what DXVK's threads and any other thread inside Direct3D were doing |
 
 ### The encoder
@@ -44,6 +46,27 @@ A1R5G5B5), so D3DX converts straight to plain texels.
 
 It only affects textures created after the switch. FFXI is a 32-bit process (about 4 GB of address space, and
 managed textures keep a system-memory copy), so watch the address-space figure in `/fastdxt` in crowded zones.
+
+### Light glare
+
+For each light it may draw a glare for, FFXiMain (0x6c8b0) draws a 16x16 sample of the scene into a render target,
+copies it into a system-memory surface (CopyRects, 0x6c8fd) and locks that straight away (0x6c91c) to sum its
+brightness. The lock waits for the GPU to finish everything queued before it. Al Zahbi has fifty and more lights in
+view: the game's thread spent about 60% of its time in that wait, at 40-50 fps (`/fastdxt profile`).
+
+fastdxt rewrites the call (`mov ecx,[eax]; push edx; push eax; call [ecx+70h]`, 7 bytes) as
+`push edx; push eax; call fastdxt_glare_copy`, which takes the same arguments. It copies the sample into a surface
+of its own and writes into the game's surface, from the CPU, that light's sample from 3 frames before, so the game's
+lock does not wait. Its own surfaces are read 3 frames later, when the GPU is done with them. A glare's brightness
+follows about 4 frames late; nothing else changes. Lights are matched by their order in the frame. Until there is a
+sample for a light, the game's own copy is made, and waited for, as before.
+
+### Profile
+
+`/fastdxt profile [seconds]` samples the game thread over every frame (the stall sampler only looks at long ones),
+about once a millisecond, the same way the sampler does, and writes `profile_<time>.txt`: CPU per thread, time by
+module, the busiest addresses, who called into each module, and the nearest FFXiMain return address under each
+sample.
 
 ### Stall sampler
 
@@ -85,6 +108,8 @@ The encoder alone did not shorten that freeze much: the rest was the game's own 
 | `/fastdxt off`, `/fastdxt on` | Remove or restore the faster encoder and bump maps |
 | `/fastdxt uncompressed on`, `/fastdxt uncompressed off` | No compression for textures created from now on; remembered in `fastdxt.cfg` |
 | `/fastdxt sample <ms>`, `/fastdxt sample off` | Log frames longer than `<ms>` (default 50), or stop logging |
+| `/fastdxt glare off`, `/fastdxt glare on` | The light glare read back the game's way (waiting for the GPU), or without waiting (the default); not remembered |
+| `/fastdxt profile [s]` | Where the game's time goes over `s` seconds (default 5), to `profile_<time>.txt` |
 | `/fastdxt mark <label>` | A timestamped label (with the draw distances) in `marks.log`, for settings sweeps |
 
 `tools/sweep.py <marks.log> <truefps frames folder>` matches TrueFPS frame captures (`/truefps frames save`) to the

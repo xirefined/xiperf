@@ -2,7 +2,7 @@
 // game's own D3DX DXT encoders and fastdxt's on the same blocks, decodes both, and compares error,
 // DXT1 transparency and speed; then installs the patch into the image, checks the game's entry
 // points now produce fastdxt's output, and that undoing it restores the code exactly.
-//   test.exe <image.bin> <fastdxt.dll> [load address, hex]
+//   test.exe <image.bin> <fastdxt.dll> [load address, hex] [glare]
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -115,6 +115,85 @@ static DWORD WINAPI HolderMain(LPVOID p) { (void)p; g_spin(g_holderRun); return 
 
 static double Ms(LARGE_INTEGER a, LARGE_INTEGER b) { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return (b.QuadPart - a.QuadPart) * 1000.0 / f.QuadPart; }
 
+// test.exe <image> <fastdxt.dll> <load address> glare: the light glare read-back on a real Direct3D 8 device (its
+// own run: the stall sampler test loads a stand-in d3d9.dll). The patch goes into the mapped image's call site and
+// comes out again; a 16x16 render target cleared red, then blue, is copied to system memory through the replacement
+// and read at once, as the game does: the colour must come back right, a few frames late (not waited for).
+#include <d3d8.h>
+static int GlareTest(unsigned char* base, HMODULE m) {
+    int fails = 0;
+#define GCHECK(ok, ...) do { printf("%s ", (ok) ? "ok  " : "FAIL"); printf(__VA_ARGS__); printf("\n"); if (!(ok)) fails++; } while (0)
+    typedef HRESULT(__stdcall * CopyFn)(IDirect3DDevice8*, IDirect3DSurface8*, const RECT*, UINT, IDirect3DSurface8*, const POINT*);
+    typedef void (*VoidFn)(void);
+    typedef void (*StatsFn)(double*);
+    typedef int (*GlareFn)(void*, int);
+    CopyFn copy = (CopyFn)GetProcAddress(m, "fastdxt_glare_copy");
+    VoidFn frame = (VoidFn)GetProcAddress(m, "fastdxt_frame");
+    StatsFn stats = (StatsFn)GetProcAddress(m, "fastdxt_glare_stats");
+    GlareFn glare = (GlareFn)GetProcAddress(m, "fastdxt_glare");
+    typedef IDirect3D8*(WINAPI * CreateFn)(UINT);
+    HMODULE d8 = LoadLibraryA("d3d8.dll");
+    CreateFn create = d8 ? (CreateFn)GetProcAddress(d8, "Direct3DCreate8") : 0;
+    if (!copy || !frame || !stats || !glare || !create) { printf("FAIL glare: exports or d3d8 missing\n1 failed\n"); return 1; }
+    WNDCLASSA wc = { 0 }; wc.lpfnWndProc = DefWindowProcA; wc.hInstance = GetModuleHandleA(NULL); wc.lpszClassName = "fdxg";
+    RegisterClassA(&wc);
+    HWND w = CreateWindowA("fdxg", "fdxg", WS_OVERLAPPEDWINDOW, 0, 0, 320, 240, NULL, NULL, wc.hInstance, NULL);
+    IDirect3D8* d3d = create(D3D_SDK_VERSION);
+    D3DDISPLAYMODE dm; IDirect3D8_GetAdapterDisplayMode(d3d, 0, &dm);
+    D3DPRESENT_PARAMETERS pp = { 0 };
+    pp.BackBufferWidth = 320; pp.BackBufferHeight = 240; pp.BackBufferFormat = dm.Format; pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
+    pp.Windowed = TRUE; pp.hDeviceWindow = w;
+    IDirect3DDevice8* dev = NULL;
+    if (FAILED(IDirect3D8_CreateDevice(d3d, 0, D3DDEVTYPE_HAL, w, D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &dev))) { printf("FAIL glare: no device\n1 failed\n"); return 1; }
+    static uint8_t notgame[0x70000];
+    GCHECK(glare(notgame, 1) == 0, "glare: refused on code that is not FFXiMain's");
+    uint8_t* site = base + 0x6c8f9;
+    uint8_t orig[7]; memcpy(orig, site, 7);
+    GCHECK(glare(base, 1) == 1 && site[0] == 0x52 && site[1] == 0x50 && site[2] == 0xE8 &&
+           site + 7 + *(int32_t*)(site + 3) == (uint8_t*)copy, "glare: the game's CopyRects call at 0x6c8f9 now calls fastdxt_glare_copy");
+    IDirect3DSurface8 *rt = NULL, *sys = NULL, *bb = NULL;
+    IDirect3DDevice8_CreateRenderTarget(dev, 16, 16, D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, FALSE, &rt);
+    IDirect3DDevice8_CreateImageSurface(dev, 16, 16, D3DFMT_X8R8G8B8, &sys);
+    IDirect3DDevice8_GetRenderTarget(dev, &bb);
+    uint32_t got[2][8];
+    double st[5] = { 0 };
+    for (int phase = 0; phase < 2; phase++)
+        for (int f = 0; f < 8; f++) {
+            IDirect3DDevice8_SetRenderTarget(dev, rt, NULL);
+            IDirect3DDevice8_Clear(dev, 0, NULL, D3DCLEAR_TARGET, phase ? 0xff0000ff : 0xffff0000, 1, 0);
+            IDirect3DDevice8_SetRenderTarget(dev, bb, NULL);
+            RECT r = { 0, 0, 16, 16 };
+            HRESULT h = copy(dev, rt, &r, 1, sys, NULL);
+            D3DLOCKED_RECT l; got[phase][f] = 0;
+            if (SUCCEEDED(h) && SUCCEEDED(IDirect3DSurface8_LockRect(sys, &l, NULL, D3DLOCK_READONLY))) {
+                got[phase][f] = ((uint32_t*)((uint8_t*)l.pBits + 7 * l.Pitch))[9] & 0xffffff;
+                IDirect3DSurface8_UnlockRect(sys);
+            }
+            IDirect3DDevice8_Present(dev, NULL, NULL, NULL, NULL);
+            frame();
+            if (phase == 0 && f == 1) stats(st);
+        }
+    GCHECK(st[0] == 1 && st[1] == 1, "glare: on, one sample a frame (%g)", st[1]);
+    GCHECK(got[0][0] == 0xff0000 && got[0][7] == 0xff0000, "glare: red read back (first %06x, last %06x)", got[0][0], got[0][7]);
+    GCHECK(got[1][7] == 0x0000ff, "glare: blue read back once the GPU is done (%06x)", got[1][7]);
+    int late = 0; while (late < 8 && got[1][late] != 0x0000ff) late++;
+    GCHECK(late >= 1 && late <= 5, "glare: a few frames late, not waited for (%d)", late);
+    GCHECK(glare(base, 0) == 1 && memcmp(site, orig, 7) == 0, "glare off: the game's call back exactly");
+    // off: the copy is the game's own (straight through)
+    RECT r = { 0, 0, 16, 16 };
+    IDirect3DDevice8_SetRenderTarget(dev, rt, NULL);
+    IDirect3DDevice8_Clear(dev, 0, NULL, D3DCLEAR_TARGET, 0xff00ff00, 1, 0);
+    IDirect3DDevice8_SetRenderTarget(dev, bb, NULL);
+    D3DLOCKED_RECT l; uint32_t g = 0;
+    if (SUCCEEDED(copy(dev, rt, &r, 1, sys, NULL)) && SUCCEEDED(IDirect3DSurface8_LockRect(sys, &l, NULL, D3DLOCK_READONLY))) {
+        g = ((uint32_t*)((uint8_t*)l.pBits + 7 * l.Pitch))[9] & 0xffffff;
+        IDirect3DSurface8_UnlockRect(sys);
+    }
+    GCHECK(g == 0x00ff00, "glare off: copied straight through (%06x)", g);
+    printf("%d failed\n", fails);
+    return fails ? 1 : 0;
+}
+
 int main(int argc, char** argv) {
     if (argc < 3) { printf("usage: test image.bin fastdxt.dll [load address]\n"); return 2; }
     unsigned long want = argc > 3 ? strtoul(argv[3], NULL, 16) : 0x10000000;
@@ -131,6 +210,7 @@ int main(int argc, char** argv) {
     EncodeFn encode = (EncodeFn)GetProcAddress(m, "fastdxt_encode");
     UncompFn uncomp = (UncompFn)GetProcAddress(m, "fastdxt_uncompressed");
     if (!install || !uninstall || !encode || !uncomp) { printf("cannot load %s\n", argv[2]); return 2; }
+    if (argc > 4 && !strcmp(argv[4], "glare")) return GlareTest(base, m);
     int fails = 0;
 #define CHECK(ok, ...) do { printf("%s ", (ok) ? "ok  " : "FAIL"); printf(__VA_ARGS__); printf("\n"); if (!(ok)) fails++; } while (0)
 

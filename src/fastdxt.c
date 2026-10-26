@@ -807,8 +807,10 @@ static DWORD WINAPI SamplerMain(LPVOID p) {
     return 0;
 }
 
+void glare_frame(void);   // glare.c
 // Call from the game thread (the addon's Present callback).
 EXPORT void fastdxt_frame(void) {
+    glare_frame();
     LARGE_INTEGER t;
     QueryPerformanceCounter(&t);
     g_frameStart = t.QuadPart;
