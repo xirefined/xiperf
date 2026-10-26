@@ -120,6 +120,14 @@ static double Ms(LARGE_INTEGER a, LARGE_INTEGER b) { LARGE_INTEGER f; QueryPerfo
 // comes out again; a 16x16 render target cleared red, then blue, is copied to system memory through the replacement
 // and read at once, as the game does: the colour must come back right, a few frames late (not waited for).
 #include <d3d8.h>
+// the copy called as the game calls it: its arguments on the stack, the light's object in ebp
+typedef struct { const void* light; void* dev; void* src; const RECT* r; void* dst; void* fn; } CopyArgs;
+static HRESULT CopyAs(const CopyArgs* a) {
+    HRESULT h;
+    __asm__ volatile ("push %%ebp\n\tmovl 0(%1), %%ebp\n\tpushl $0\n\tpushl 16(%1)\n\tpushl $1\n\tpushl 12(%1)\n\tpushl 8(%1)\n\tpushl 4(%1)\n\t"
+                      "call *20(%1)\n\tpop %%ebp" : "=a"(h) : "b"(a) : "ecx", "edx", "memory");
+    return h;
+}
 static int GlareTest(unsigned char* base, HMODULE m) {
     int fails = 0;
 #define GCHECK(ok, ...) do { printf("%s ", (ok) ? "ok  " : "FAIL"); printf(__VA_ARGS__); printf("\n"); if (!(ok)) fails++; } while (0)
@@ -159,10 +167,16 @@ static int GlareTest(unsigned char* base, HMODULE m) {
            "glare: its LockRect call at 0x6c918 calls fastdxt_glare_lock");
     GCHECK(usite[0] == 0x57 && usite[1] == 0xE8 && usite + 6 + *(int32_t*)(usite + 2) == (uint8_t*)unlock,
            "glare: its UnlockRect call at 0x6c966 calls fastdxt_glare_unlock");
-    IDirect3DSurface8 *rt = NULL, *sys = NULL, *bb = NULL;
+    IDirect3DSurface8 *rt = NULL, *sys = NULL, *bb = NULL, *rt2 = NULL;
     IDirect3DDevice8_CreateRenderTarget(dev, 16, 16, D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, FALSE, &rt);
+    IDirect3DDevice8_CreateRenderTarget(dev, 16, 16, D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, FALSE, &rt2);
     IDirect3DDevice8_CreateImageSurface(dev, 16, 16, D3DFMT_X8R8G8B8, &sys);
     IDirect3DDevice8_GetRenderTarget(dev, &bb);
+    static int lightA, lightB;                         // two lights' objects (only their addresses matter)
+    RECT r = { 0, 0, 16, 16 };
+    // one light read the game's way through the replacements: its sample's colour (0 if the copy or lock failed)
+    #define READ_LIGHT(obj, from, out) do { CopyArgs ca_ = { obj, dev, from, &r, sys, (void*)copy }; D3DLOCKED_RECT l_; out = 0; \
+        if (SUCCEEDED(CopyAs(&ca_)) && SUCCEEDED(lock(sys, &l_, &r, D3DLOCK_READONLY))) { out = ((uint32_t*)((uint8_t*)l_.pBits + 7 * l_.Pitch))[9] & 0xffffff; unlock(sys); } } while (0)
     uint32_t got[2][8];
     double st[5] = { 0 };
     for (int phase = 0; phase < 2; phase++)
@@ -170,30 +184,40 @@ static int GlareTest(unsigned char* base, HMODULE m) {
             IDirect3DDevice8_SetRenderTarget(dev, rt, NULL);
             IDirect3DDevice8_Clear(dev, 0, NULL, D3DCLEAR_TARGET, phase ? 0xff0000ff : 0xffff0000, 1, 0);
             IDirect3DDevice8_SetRenderTarget(dev, bb, NULL);
-            RECT r = { 0, 0, 16, 16 };
-            HRESULT h = copy(dev, rt, &r, 1, sys, NULL);
-            D3DLOCKED_RECT l; got[phase][f] = 0;
-            if (SUCCEEDED(h) && SUCCEEDED(lock(sys, &l, &r, D3DLOCK_READONLY))) {
-                got[phase][f] = ((uint32_t*)((uint8_t*)l.pBits + 7 * l.Pitch))[9] & 0xffffff;
-                unlock(sys);
-            }
+            READ_LIGHT(&lightA, rt, got[phase][f]);
             IDirect3DDevice8_Present(dev, NULL, NULL, NULL, NULL);
             frame();
             if (phase == 0 && f == 1) stats(st);
         }
+    // two lights (A green, B white), drawn in the opposite order every other frame: each always reads its own colour
+    IDirect3DDevice8_SetRenderTarget(dev, rt, NULL);
+    IDirect3DDevice8_Clear(dev, 0, NULL, D3DCLEAR_TARGET, 0xff00ff00, 1, 0);
+    IDirect3DDevice8_SetRenderTarget(dev, rt2, NULL);
+    IDirect3DDevice8_Clear(dev, 0, NULL, D3DCLEAR_TARGET, 0xffffffff, 1, 0);
+    IDirect3DDevice8_SetRenderTarget(dev, bb, NULL);
+    int wrong = 0, served = 0;
+    for (int f = 0; f < 16; f++) {
+        uint32_t a, b;
+        if (f & 1) { READ_LIGHT(&lightB, rt2, b); READ_LIGHT(&lightA, rt, a); }
+        else { READ_LIGHT(&lightA, rt, a); READ_LIGHT(&lightB, rt2, b); }
+        if (f >= 6) { served++; if (a != 0x00ff00 || b != 0xffffff) wrong++; }
+        IDirect3DDevice8_Present(dev, NULL, NULL, NULL, NULL);
+        frame();
+    }
+    GCHECK(served && !wrong, "glare: each light keeps its own sample when the order changes (%d of %d frames wrong)", wrong, served);
     GCHECK(st[0] == 1 && st[1] == 1, "glare: on, one sample a frame (%g)", st[1]);
     GCHECK(got[0][0] == 0xff0000 && got[0][7] == 0xff0000, "glare: red read back (first %06x, last %06x)", got[0][0], got[0][7]);
     GCHECK(got[1][7] == 0x0000ff, "glare: blue read back once the GPU is done (%06x)", got[1][7]);
     int late = 0; while (late < 8 && got[1][late] != 0x0000ff) late++;
     GCHECK(late >= 1 && late <= 5, "glare: a few frames late, not waited for (%d)", late);
-    // the game's surface itself still holds the last colour the game's own copy put there (red): served from fastdxt's memory since
+    // the game's surface itself still holds the last colour the game's own copy put there (white: light B's first frames, before it had a sample)
     D3DLOCKED_RECT ls; uint32_t own = 0;
     if (SUCCEEDED(IDirect3DSurface8_LockRect(sys, &ls, NULL, D3DLOCK_READONLY))) { own = ((uint32_t*)((uint8_t*)ls.pBits + 7 * ls.Pitch))[9] & 0xffffff; IDirect3DSurface8_UnlockRect(sys); }
-    GCHECK(own == 0xff0000, "glare: the game's surface not written once served (%06x)", own);
+    GCHECK(own == 0xffffff, "glare: the game's surface not written once served (%06x)", own);
     GCHECK(glare(base, 0) == 1 && memcmp(site, orig, 7) == 0 && memcmp(lsite, lorig, 7) == 0 && memcmp(usite, uorig, 6) == 0,
            "glare off: the game's three calls back exactly");
     // off: the copy is the game's own (straight through)
-    RECT r = { 0, 0, 16, 16 };
+    /* (r as above) */
     IDirect3DDevice8_SetRenderTarget(dev, rt, NULL);
     IDirect3DDevice8_Clear(dev, 0, NULL, D3DCLEAR_TARGET, 0xff00ff00, 1, 0);
     IDirect3DDevice8_SetRenderTarget(dev, bb, NULL);

@@ -20,7 +20,7 @@
 
 addon.name      = 'fastdxt';
 addon.author    = 'petreman';
-addon.version   = '1.9';
+addon.version   = '1.10';
 addon.desc      = 'Faster DXT texture encoding for FFXI (shorter loading freezes), no waiting on the GPU for light glare, and a stall sampler.';
 addon.link      = '';
 

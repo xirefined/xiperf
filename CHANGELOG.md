@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.10 (2026-10-26)
+
+- Light glare no longer flickers. 1.8 and 1.9 matched each light to its sample by its order in the frame, so as
+  lights came into view, or the order changed, a light got another's brightness for a few frames. Samples are kept
+  per light now: the game's glare function runs with the light's object in ebp, which the copy's entry stub notes,
+  and the lock and unlock in the same call use that light's sample.
+
 ## 1.9 (2026-10-26)
 
 - The light glare fix in 1.8 still waited: it wrote each light's earlier sample into the game's surface, and DXVK

@@ -66,7 +66,8 @@ The copy goes into a surface of fastdxt's own (DXVK only queues it). For the gam
 light's sample from 3 frames before in its own memory, and the lock hands the game that memory: the game's surface is
 not touched, so nothing waits. (1.8 wrote the sample into the game's surface instead, and DXVK made that lock wait.)
 fastdxt's own surfaces are read 3 frames later, when the GPU is done with them. A glare's brightness
-follows about 4 frames late; nothing else changes. Lights are matched by their order in the frame. Until there is a
+follows about 4 frames late; nothing else changes. Samples are kept per light: the game's function runs with the
+light's object in ebp, which `fastdxt_glare_copy` (a two-instruction stub) notes before the copy. Until there is a
 sample for a light, the game's own copy is made, and waited for, as before.
 
 ### Profile

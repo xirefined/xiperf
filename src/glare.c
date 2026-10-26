@@ -13,7 +13,9 @@
 // surface, keeps that light's sample from GL_LAG frames before in memory of its own; glare_lock hands the game that
 // memory, so the game's surface is not touched (and nothing waits). fastdxt's own surfaces are read GL_LAG frames
 // later, when the GPU is long done with them. A glare's brightness follows a few frames late; nothing else changes.
-// Lights are matched by their order in the frame. Until there is a sample for one, the game's own copy and lock are
+// Each sample is kept for its light: the game's function runs with the light's object in ebp, which the copy's
+// entry stub notes (1.9 matched lights by their order in the frame, and a light given another's sample flickered as
+// lights came into view or the order changed). Until there is a sample for a light, the game's own copy and lock are
 // made, and waited for, as before.
 #include <windows.h>
 #include <d3d8.h>
@@ -23,7 +25,7 @@
 #define EXPORT __declspec(dllexport)
 #define GL_LAG 3
 #define GL_MAX 160
-#define GL_SRV 256
+#define GL_LIGHTS 512
 
 typedef struct { uint32_t rva, n; uint8_t orig[8]; } Site;
 static const Site kCopy = { 0x6c8f9, 7, { 0x8b, 0x08, 0x52, 0x50, 0xff, 0x51, 0x70 } };
@@ -34,12 +36,14 @@ static const uint8_t kBefore[16] = { 0x6a, 0x00, 0x52, 0x8b, 0x80, 0xbc, 0x0e, 0
 static const uint8_t kRead[13] = { 0x85, 0xc0, 0x75, 0x4a, 0x8b, 0x4c, 0x24, 0x14, 0xc7, 0x44, 0x24, 0x0c, 0x08 };   // 0x6c91f
 
 static IDirect3DSurface8* g_stage[GL_LAG + 1][GL_MAX];
+static const void* g_stkey[GL_LAG + 1][GL_MAX];      // whose sample each is (the light)
 static int g_n[GL_LAG + 1], g_slot, g_idx, g_last;
-static uint8_t g_cache[GL_MAX][16 * 16 * 4];
-static D3DFORMAT g_cfmt[GL_MAX];
-// the game's surfaces given a sample: what glare_lock hands back for each
-typedef struct { IDirect3DSurface8* s; int bpp, held; uint8_t d[16 * 16 * 4]; } Served;
-static Served g_srv[GL_SRV];
+static unsigned g_fr;
+// each light's latest sample read back (fmt 0: none yet)
+typedef struct { const void* key; unsigned used; D3DFORMAT fmt; int bpp; uint8_t d[16 * 16 * 4]; } Light;
+static Light g_lights[GL_LIGHTS];
+static Light* g_cur;                                 // the light the game is copying, locking and unlocking now
+const void* volatile g_glare_light;                  // ebp at the game's CopyRects call (entry stub)
 static uint8_t* g_gbase;
 static int g_on;
 static double g_total, g_why_fmt;
@@ -50,67 +54,77 @@ static int Bpp(D3DFORMAT f) {
     if (f == D3DFMT_R5G6B5 || f == D3DFMT_X1R5G5B5 || f == D3DFMT_A1R5G5B5 || f == D3DFMT_A4R4G4B4) return 2;
     return 0;
 }
-static Served* Find(IDirect3DSurface8* s, int add) {
-    unsigned h = ((uintptr_t)s >> 4) * 2654435761u % GL_SRV;
-    for (int t = 0; t < GL_SRV; t++, h = (h + 1) % GL_SRV) {
-        if (g_srv[h].s == s) return &g_srv[h];
-        if (!g_srv[h].s) { if (!add) return NULL; g_srv[h].s = s; return &g_srv[h]; }
+// a light's entry (add: made, in place of an empty one or the one unused longest)
+static Light* FindLight(const void* key, int add) {
+    Light* old = &g_lights[0];
+    for (int i = 0; i < GL_LIGHTS; i++) {
+        if (g_lights[i].key == key && key) return &g_lights[i];
+        if (g_lights[i].used < old->used) old = &g_lights[i];
     }
-    return NULL;
+    if (!add) return NULL;
+    memset(old, 0, sizeof *old);
+    old->key = key; old->used = g_fr;
+    return old;
 }
 
-// In place of IDirect3DDevice8::CopyRects at 0x6c8fd.
-EXPORT HRESULT __stdcall fastdxt_glare_copy(IDirect3DDevice8* dev, IDirect3DSurface8* src, const RECT* r, UINT n, IDirect3DSurface8* dst, const POINT* pt) {
+// The copy itself (the stub below jumps here once it has noted the light).
+__attribute__((used)) static HRESULT __stdcall glare_copy(IDirect3DDevice8* dev, IDirect3DSurface8* src, const RECT* r, UINT n, IDirect3DSurface8* dst, const POINT* pt) {
     D3DSURFACE_DESC sd = { 0 }, dd = { 0 };
     int bpp = 0;
-    Served* sv = dst ? Find(dst, 0) : NULL;
-    if (sv) sv->held = 0;                            // (a copy into it: the game's own data again, unless served below)
+    g_cur = NULL;
     int why = !g_on ? 1 : (n != 1 || !r || pt || !src || !dst) ? 2 : (r->left || r->top || r->right != 16 || r->bottom != 16) ? 3 :
               (FAILED(IDirect3DSurface8_GetDesc(src, &sd)) || FAILED(IDirect3DSurface8_GetDesc(dst, &dd))) ? 4 :
               (dd.Width != 16 || dd.Height != 16) ? 5 : dd.Format != sd.Format ? 6 : !(bpp = Bpp(dd.Format)) ? 7 : g_idx >= GL_MAX ? 8 : 0;
     if (why) { g_why = why; g_why_fmt = (double)sd.Format * 1000 + dd.Format; return IDirect3DDevice8_CopyRects(dev, src, r, n, dst, pt); }
     int i = g_idx++;
     g_total++;
+    g_stkey[g_slot][i] = g_glare_light;
     IDirect3DSurface8** st = &g_stage[g_slot][i];
     D3DSURFACE_DESC td;
     if (*st && (FAILED(IDirect3DSurface8_GetDesc(*st, &td)) || td.Format != dd.Format)) { IDirect3DSurface8_Release(*st); *st = NULL; }
     if (!*st && FAILED(IDirect3DDevice8_CreateImageSurface(dev, 16, 16, dd.Format, st))) *st = NULL;
     if (*st && SUCCEEDED(IDirect3DDevice8_CopyRects(dev, src, r, 1, *st, NULL))) g_n[g_slot] = i + 1;
-    if (g_cfmt[i] != dd.Format || !(sv = Find(dst, 1)))
-        return IDirect3DDevice8_CopyRects(dev, src, r, n, dst, pt);   // no sample yet: the game's own copy
-    memcpy(sv->d, g_cache[i], 16 * 16 * bpp);
-    sv->bpp = bpp; sv->held = 1;
+    Light* l = FindLight(g_glare_light, 0);
+    if (!l || l->fmt != dd.Format) return IDirect3DDevice8_CopyRects(dev, src, r, n, dst, pt);   // no sample yet: the game's own copy
+    l->used = g_fr;
+    g_cur = l;
     return D3D_OK;
 }
-// In place of IDirect3DSurface8::LockRect at 0x6c91c: a surface given a sample hands back fastdxt's copy of it.
+// In place of IDirect3DDevice8::CopyRects at 0x6c8fd: notes the light (the game's ebp), then the copy.
+EXPORT __attribute__((naked)) void fastdxt_glare_copy(void) {
+    __asm__ volatile ("movl %%ebp, %0\n\tjmp %P1" :: "m"(g_glare_light), "i"(glare_copy));
+}
+// In place of IDirect3DSurface8::LockRect at 0x6c91c: while the light being read has a sample, fastdxt's copy of it.
 EXPORT HRESULT __stdcall fastdxt_glare_lock(IDirect3DSurface8* s, D3DLOCKED_RECT* lr, const RECT* r, DWORD flags) {
-    Served* sv = s ? Find(s, 0) : NULL;
-    if (!sv || !sv->held || !lr || (r && (r->left || r->top || r->right > 16 || r->bottom > 16))) return IDirect3DSurface8_LockRect(s, lr, r, flags);
-    lr->Pitch = 16 * sv->bpp;
-    lr->pBits = sv->d + (r ? r->top * lr->Pitch + r->left * sv->bpp : 0);
+    Light* l = g_cur;
+    if (!l || !lr || (r && (r->left < 0 || r->top < 0 || r->right > 16 || r->bottom > 16))) return IDirect3DSurface8_LockRect(s, lr, r, flags);
+    lr->Pitch = 16 * l->bpp;
+    lr->pBits = l->d + (r ? r->top * lr->Pitch + r->left * l->bpp : 0);
     return D3D_OK;
 }
 // In place of IDirect3DSurface8::UnlockRect at 0x6c969.
 EXPORT HRESULT __stdcall fastdxt_glare_unlock(IDirect3DSurface8* s) {
-    Served* sv = s ? Find(s, 0) : NULL;
-    return sv && sv->held ? D3D_OK : IDirect3DSurface8_UnlockRect(s);
+    if (g_cur) { g_cur = NULL; return D3D_OK; }
+    return IDirect3DSurface8_UnlockRect(s);
 }
 
 // Each frame (game thread): the samples copied GL_LAG frames ago into the cache; their surfaces reused for this one's.
 void glare_frame(void) {
     if (!g_on) return;
     g_last = g_idx;
+    g_fr++;
     int k = (g_slot + 1) % (GL_LAG + 1);
     for (int i = 0; i < g_n[k]; i++) {
         IDirect3DSurface8* st = g_stage[k][i];
         D3DSURFACE_DESC d;
         D3DLOCKED_RECT lr;
-        g_cfmt[i] = 0;
-        if (!st || FAILED(IDirect3DSurface8_GetDesc(st, &d)) || FAILED(IDirect3DSurface8_LockRect(st, &lr, NULL, D3DLOCK_READONLY))) continue;
+        Light* l;
+        if (!st || FAILED(IDirect3DSurface8_GetDesc(st, &d)) || !(l = FindLight(g_stkey[k][i], 1)) ||
+            FAILED(IDirect3DSurface8_LockRect(st, &lr, NULL, D3DLOCK_READONLY))) continue;
         int bpp = Bpp(d.Format);
-        for (int y = 0; y < 16; y++) memcpy(g_cache[i] + y * 16 * bpp, (const uint8_t*)lr.pBits + y * lr.Pitch, 16 * bpp);
+        for (int y = 0; y < 16; y++) memcpy(l->d + y * 16 * bpp, (const uint8_t*)lr.pBits + y * lr.Pitch, 16 * bpp);
         IDirect3DSurface8_UnlockRect(st);
-        g_cfmt[i] = d.Format;
+        l->fmt = d.Format; l->bpp = bpp; l->used = g_fr;
     }
     g_n[k] = 0; g_slot = k; g_idx = 0;
 }
@@ -144,8 +158,8 @@ EXPORT int fastdxt_glare(void* base, int on) {
             Patch(g_gbase + kUnlock.rva, kUnlock.orig, kUnlock.n);
         }
         g_on = 0;
-        memset(g_cfmt, 0, sizeof g_cfmt);
-        for (int i = 0; i < GL_SRV; i++) g_srv[i].held = 0;
+        memset(g_lights, 0, sizeof g_lights);
+        g_cur = NULL;
         return 1;
     }
     if (g_on) return 1;
@@ -154,7 +168,7 @@ EXPORT int fastdxt_glare(void* base, int on) {
     HMODULE self;
     GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)&fastdxt_glare, &self);
     g_gbase = b; g_idx = 0;
-    memset(g_srv, 0, sizeof g_srv);
+    memset(g_lights, 0, sizeof g_lights); g_cur = NULL;
     PatchCall(b, &kCopy, (void*)fastdxt_glare_copy);
     PatchCall(b, &kLock, (void*)fastdxt_glare_lock);
     PatchCall(b, &kUnlock, (void*)fastdxt_glare_unlock);
