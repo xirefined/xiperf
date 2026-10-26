@@ -3,10 +3,13 @@
 // Walking into new areas, the game makes textures as models and gear load (D3DX's CreateTexture), and lets go of
 // others. DXVK makes each one anew, and for the 128-wide ones that took about 1 ms each, up to 7 (fresh GPU memory):
 // batches of 5-11 in one frame were half the remaining dropped frames (/xiperf profile, 2.4). Nearly all are a few
-// kinds (A8R8G8B8, managed, 6 levels, 128x64 to 128x256).
+// kinds (A8R8G8B8, managed, 6 levels, 32x32 to 128x256). 2.6's log showed what the cost is: DXVK waits about 6 ms
+// once a frame, on the first texture made anew in it (the game thread in a kernel wait under d3d9.dll), whatever its
+// size; the rest made in that frame take 0.03 ms. With only 128x64 and up kept (2.5), the first one made anew was a
+// 64x64 and paid it. So every size from 32x32 is kept: past the first minutes nearly none is made anew.
 //
 // So: the device's CreateTexture and textures' Release are hooked (a vtable entry each, on top of what is there).
-// A texture made through the hook, of a kind worth keeping (managed, no usage flags, at least 128x64, at most 512 a
+// A texture made through the hook, of a kind worth keeping (managed, no usage flags, at least 32x32, at most 512 a
 // side), is noted. When the game lets go of its last reference to one, it is kept instead (the game is told 0), in a
 // pool by kind (at most TP_PER_KIND of a kind, TP_BYTES in all; past that it is let go of as before). The next
 // CreateTexture of that kind gets it back: same size, levels, format and pool, its level of detail and priority set
@@ -82,7 +85,7 @@ static uint32_t Bytes(UINT w, UINT h, UINT lv, D3DFORMAT f) {
 }
 // the kind a request (or a texture) is, -1 if not one kept
 static int KindOf(UINT w, UINT h, UINT lv_req, DWORD usage, D3DFORMAT fmt, D3DPOOL pool, int add) {
-    if (pool != D3DPOOL_MANAGED || usage || w * h < 128 * 64 || w > 512 || h > 512) return -1;
+    if (pool != D3DPOOL_MANAGED || usage || w < 32 || h < 32 || w > 512 || h > 512) return -1;
     for (int i = 0; i < g_nkinds; i++)
         if (g_kinds[i].w == w && g_kinds[i].h == h && g_kinds[i].lv_req == lv_req && g_kinds[i].fmt == fmt) return i;
     if (!add || g_nkinds >= TP_KINDS) return -1;

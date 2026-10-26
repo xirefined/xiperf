@@ -264,11 +264,11 @@ static int GlareTest(unsigned char* base, HMODULE m) {
             if (b) IDirect3DTexture8_GetLevelDesc(b, 0, &dd);
             GCHECK(got == 0xff0000ff && dd.Width == 128 && dd.Height == 128 && b && IDirect3DTexture8_GetLevelCount(b) == 6,
                    "reuse: it is 128x128, 6 levels, and takes what the game writes (%08x)", got);
-            // a small one (64x64) is not a kind kept
-            MK(64, 64, &c);
+            // a small one (16x16) is not a kind kept
+            IDirect3DDevice8_CreateTexture(dev, 16, 16, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &c);
             ULONG rcz = c ? IDirect3DTexture8_Release(c) : 99;
             pst(ps);
-            GCHECK(c && rcz == 0 && ps[3] == 1 && ps[5] == 0, "reuse: a 64x64 is let go of as before (kept %g)", ps[3]);
+            GCHECK(c && rcz == 0 && ps[3] == 1 && ps[5] == 0, "reuse: a 16x16 is let go of as before (kept %g)", ps[3]);
             // bound to a stage, the game's Release is not the last: not kept while the device holds it
             IDirect3DDevice8_SetTexture(dev, 0, (IDirect3DBaseTexture8*)b);
             ULONG rb = IDirect3DTexture8_Release(b);

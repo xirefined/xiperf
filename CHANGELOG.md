@@ -1,5 +1,12 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.7 (2026-10-26)
+
+- Texture reuse keeps every size from 32x32 (was 128x64 and up). 2.6's log of each texture made: DXVK waits about
+  6 ms once a frame, on the first texture made anew in it, whatever its size, and the others in that frame take
+  0.03 ms; textures reuse handed back took 0.00. With the small ones not kept, the first made anew in a batch was a
+  64x64, and it paid the wait (18 of the 45 slow frames in a 30 s walk).
+
 ## 2.6 (2026-10-26)
 
 - `/xiperf profile` logs every texture made in the slow frames, in order (ms into the frame, size, time, whether

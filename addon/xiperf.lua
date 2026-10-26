@@ -24,7 +24,7 @@
 
 addon.name      = 'xiperf';
 addon.author    = 'petreman';
-addon.version   = '2.6';
+addon.version   = '2.7';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU for light glare, textures reused, a stall sampler and a profiler.';
 addon.link      = '';
 
