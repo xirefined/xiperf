@@ -1,12 +1,13 @@
-# fastdxt
+# xiperf
 
-An Ashita v4 addon for retail FFXI (FFXiMain.dll 2026-10-05) that shortens the freezes when zones, other players'
-gear and NPCs load, stops the game waiting on the GPU for its light glare (towns full of lamps ran at 40-50 fps),
-and logs what the game is doing during any long frame.
+An Ashita v4 addon of performance fixes for retail FFXI (FFXiMain.dll 2026-10-05), each a byte-checked patch to the
+game's own code on its main thread. It shortens the freezes when zones, other players' gear and NPCs load, stops the
+game waiting on the GPU for its light glare (towns full of lamps ran at 40-50 fps), and logs what the game is doing
+during any long frame. It was called fastdxt until 2.0, when it had become more than the texture encoder.
 
 FFXI compresses each texture as it loads, in software, on its main thread. It uses the D3DX8 code it is built with
 (FFXiMain 0x2f2700-0x2f3800): x87 float code with error-diffusion dithering. A stall sampler found that code inside
-the 500-700 ms freezes in Jeuno. fastdxt replaces it, and one other slow loader, with faster code of its own.
+the 500-700 ms freezes in Jeuno. xiperf replaces it, and one other slow loader, with faster code of its own.
 
 It patches nothing on any other FFXiMain.dll build: it checks the bytes at every site first.
 
@@ -14,7 +15,7 @@ It patches nothing on any other FFXiMain.dll build: it checks the bytes at every
 
 | Part | Default | What changes |
 |---|---|---|
-| Faster DXT encoder | on | D3DX's DXT1, DXT3 and DXT5 block encoders jump to fastdxt's: 3-4x faster, lower colour error, same block format and memory |
+| Faster DXT encoder | on | D3DX's DXT1, DXT3 and DXT5 block encoders jump to xiperf's: 3-4x faster, lower colour error, same block format and memory |
 | Faster bump maps | on | The height-map to normal-map generator (0x1e0a0) is replaced by an SSE copy giving identical texels, about 5x faster |
 | No compression | on (remembered) | Textures stay uncompressed: no encoding at all, sharper, 4x the memory per texture (2x for 16-bit) |
 | Light glare without waiting | on | The game's per-light 16x16 brightness read-back is given the sample from a few frames before instead of waiting for the GPU |
@@ -30,7 +31,7 @@ D3DX calls one encoder per format through a codec object, each as `encode(out, 1
 | DXT3 | 0x2f37b4 (DXT2's wrapper calls it) |
 | DXT5 | 0x2f38c8 (DXT4's wrapper calls it) |
 
-Each entry gets a `jmp` into fastdxt's DLL. The encoder is written for this project:
+Each entry gets a `jmp` into xiperf's DLL. The encoder is written for this project:
 - principal-axis endpoints;
 - one least-squares refinement, skipped when the fit is already within about 2 levels per channel;
 - exact-match tables for single-colour blocks;
@@ -41,38 +42,38 @@ Each entry gets a `jmp` into fastdxt's DLL. The encoder is written for this proj
 
 FFXiMain's texture creation (0x39a80) sends most textures to its compressed path: every palette texture that has a
 palette goes there, whatever its category (0x39b5e). That path asks D3DX for a 'DXT3' texture (0x39c68) or a 'DXT1'
-one (0x39cf9). fastdxt rewrites those two format constants to the uncompressed path's formats (A8R8G8B8 and
+one (0x39cf9). xiperf rewrites those two format constants to the uncompressed path's formats (A8R8G8B8 and
 A1R5G5B5), so D3DX converts straight to plain texels.
 
 It only affects textures created after the switch. FFXI is a 32-bit process (about 4 GB of address space, and
-managed textures keep a system-memory copy), so watch the address-space figure in `/fastdxt` in crowded zones.
+managed textures keep a system-memory copy), so watch the address-space figure in `/xiperf` in crowded zones.
 
 ### Light glare
 
 For each light it may draw a glare for, FFXiMain (0x6c8b0) draws a 16x16 sample of the scene into a render target,
 copies it into a system-memory surface (CopyRects, 0x6c8fd) and locks that straight away (0x6c91c) to sum its
 brightness. The lock waits for the GPU to finish everything queued before it. Al Zahbi has fifty and more lights in
-view: the game's thread spent about 60% of its time in that wait, at 40-50 fps (`/fastdxt profile`).
+view: the game's thread spent about 60% of its time in that wait, at 40-50 fps (`/xiperf profile`).
 
-fastdxt rewrites the three calls, each keeping its pushes and calling fastdxt directly with the same arguments:
+xiperf rewrites the three calls, each keeping its pushes and calling xiperf directly with the same arguments:
 
 | Site | Game's code | Becomes |
 |---|---|---|
-| 0x6c8f9 | `mov ecx,[eax]; push edx; push eax; call [ecx+70h]` (CopyRects) | `push edx; push eax; call fastdxt_glare_copy` |
-| 0x6c918 | `mov edx,[edi]; push eax; push edi; call [edx+24h]` (LockRect) | `push eax; push edi; call fastdxt_glare_lock` |
-| 0x6c966 | `mov eax,[edi]; push edi; call [eax+28h]` (UnlockRect) | `push edi; call fastdxt_glare_unlock` |
+| 0x6c8f9 | `mov ecx,[eax]; push edx; push eax; call [ecx+70h]` (CopyRects) | `push edx; push eax; call xiperf_glare_copy` |
+| 0x6c918 | `mov edx,[edi]; push eax; push edi; call [edx+24h]` (LockRect) | `push eax; push edi; call xiperf_glare_lock` |
+| 0x6c966 | `mov eax,[edi]; push edi; call [eax+28h]` (UnlockRect) | `push edi; call xiperf_glare_unlock` |
 
-The copy goes into a surface of fastdxt's own (DXVK only queues it). For the game's surface, fastdxt keeps that
+The copy goes into a surface of xiperf's own (DXVK only queues it). For the game's surface, xiperf keeps that
 light's sample from 3 frames before in its own memory, and the lock hands the game that memory: the game's surface is
 not touched, so nothing waits. (1.8 wrote the sample into the game's surface instead, and DXVK made that lock wait.)
-fastdxt's own surfaces are read 3 frames later, when the GPU is done with them. A glare's brightness
+xiperf's own surfaces are read 3 frames later, when the GPU is done with them. A glare's brightness
 follows about 4 frames late; nothing else changes. Samples are kept per light: the game's function runs with the
-light's object in ebp, which `fastdxt_glare_copy` (a two-instruction stub) notes before the copy. Until there is a
+light's object in ebp, which `xiperf_glare_copy` (a two-instruction stub) notes before the copy. Until there is a
 sample for a light, the game's own copy is made, and waited for, as before.
 
 ### Profile
 
-`/fastdxt profile [seconds]` samples the game thread over every frame (the stall sampler only looks at long ones),
+`/xiperf profile [seconds]` samples the game thread over every frame (the stall sampler only looks at long ones),
 about once a millisecond, the same way the sampler does, and writes `profile_<time>.txt`: CPU per thread, time by
 module, the busiest addresses, who called into each module, and the nearest FFXiMain return address under each
 sample.
@@ -102,8 +103,8 @@ In game, on a Port Bastok zone-in in one session:
 
 | Setting | Worst frame |
 |---|---|
-| D3DX (before fastdxt) | 322-355 ms |
-| fastdxt's encoder | 341 ms |
+| D3DX (before xiperf) | 322-355 ms |
+| xiperf's encoder | 341 ms |
 | No compression | 127-129 ms |
 
 The encoder alone did not shorten that freeze much: the rest was the game's own loading. No compression cut it by
@@ -113,13 +114,13 @@ The encoder alone did not shorten that freeze much: the rest was the game's own 
 
 | Command | Effect |
 |---|---|
-| `/fastdxt` | Status: blocks encoded per format, time spent, bump-map texels, address space, long frames logged |
-| `/fastdxt off`, `/fastdxt on` | Remove or restore the faster encoder and bump maps |
-| `/fastdxt uncompressed on`, `/fastdxt uncompressed off` | No compression for textures created from now on; remembered in `fastdxt.cfg` |
-| `/fastdxt sample <ms>`, `/fastdxt sample off` | Log frames longer than `<ms>` (default 50), or stop logging |
-| `/fastdxt glare off`, `/fastdxt glare on` | The light glare read back the game's way (waiting for the GPU), or without waiting (the default); not remembered |
-| `/fastdxt profile [s]` | Where the game's time goes over `s` seconds (default 5), to `profile_<time>.txt` |
-| `/fastdxt mark <label>` | A timestamped label (with the draw distances) in `marks.log`, for settings sweeps |
+| `/xiperf` | Status: blocks encoded per format, time spent, bump-map texels, address space, long frames logged |
+| `/xiperf off`, `/xiperf on` | Remove or restore the faster encoder and bump maps |
+| `/xiperf uncompressed on`, `/xiperf uncompressed off` | No compression for textures created from now on; remembered in `xiperf.cfg` |
+| `/xiperf sample <ms>`, `/xiperf sample off` | Log frames longer than `<ms>` (default 50), or stop logging |
+| `/xiperf glare off`, `/xiperf glare on` | The light glare read back the game's way (waiting for the GPU), or without waiting (the default); not remembered |
+| `/xiperf profile [s]` | Where the game's time goes over `s` seconds (default 5), to `profile_<time>.txt` |
+| `/xiperf mark <label>` | A timestamped label (with the draw distances) in `marks.log`, for settings sweeps |
 
 `tools/sweep.py <marks.log> <truefps frames folder>` matches TrueFPS frame captures (`/truefps frames save`) to the
 marks and compares the settings.
@@ -130,12 +131,12 @@ marks and compares the settings.
 bash build.sh [unpacked FFXiMain image]
 ```
 
-Builds `build/fastdxt-<version>.dll` (the version is `addon/fastdxt.lua`'s). It needs `i686-w64-mingw32-gcc`, from
+Builds `build/xiperf-<version>.dll` (the version is `addon/xiperf.lua`'s). It needs `i686-w64-mingw32-gcc`, from
 WSL here. The test runs against an unpacked FFXiMain.dll image at both load addresses the game uses (0x10000000 and
 0x0E8E0000). The default image is the xi-interp project's copy. Images of the game's code are never committed.
 
 The test checks:
-- the three entry points return fastdxt's blocks;
+- the three entry points return xiperf's blocks;
 - the DXT2 wrapper goes through the patched DXT3 entry;
 - uninstalling leaves the code byte-identical;
 - the no-compression switch sets its values and restores the game's;
@@ -146,8 +147,8 @@ The test checks:
 .\install.ps1
 ```
 
-Builds, tests, then copies `fastdxt.lua` and the DLL to `ashita\addons\fastdxt\`. Load it with
-`/addon load fastdxt`, or put that line in `scripts\xi.txt`. After an update, run `/addon reload fastdxt`.
+Builds, tests, then copies `xiperf.lua` and the DLL to `ashita\addons\xiperf\`. Load it with
+`/addon load xiperf`, or put that line in `scripts\xi.txt`. After an update, run `/addon reload xiperf`.
 
 The DLL pins itself while patched, so unloading the addon is safe. The game keeps a pinned DLL loaded, so each
 build has its own filename. The addon removes older ones at load (any the game still has loaded stay until it
@@ -159,7 +160,7 @@ restarts).
   identical results for every input, but was no faster in real code: 3.00 ms per million calls either way. The CPU
   hides the control-word loads. It was removed in 1.7; the measurements are in xi-interp's PLAN.md.
 - **The object-list cleanup** (0x71fd0, a quadratic find-predecessor, up to 188 ms): a cache would go stale through
-  list changes fastdxt cannot see, and could corrupt the game's object list.
+  list changes xiperf cannot see, and could corrupt the game's object list.
 - **The ~53 ms waits in Clear**: DXVK synchronising with its command-stream thread. They need a change inside DXVK.
 
 Everything here is written for this project; no third-party code.

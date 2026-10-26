@@ -1,8 +1,8 @@
-// fastdxt test: maps an unpacked FFXiMain.dll image (relocated, as the game loads it), then runs the
-// game's own D3DX DXT encoders and fastdxt's on the same blocks, decodes both, and compares error,
+// xiperf test: maps an unpacked FFXiMain.dll image (relocated, as the game loads it), then runs the
+// game's own D3DX DXT encoders and xiperf's on the same blocks, decodes both, and compares error,
 // DXT1 transparency and speed; then installs the patch into the image, checks the game's entry
-// points now produce fastdxt's output, and that undoing it restores the code exactly.
-//   test.exe <image.bin> <fastdxt.dll> [load address, hex] [glare]
+// points now produce xiperf's output, and that undoing it restores the code exactly.
+//   test.exe <image.bin> <xiperf.dll> [load address, hex] [glare]
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -115,7 +115,7 @@ static DWORD WINAPI HolderMain(LPVOID p) { (void)p; g_spin(g_holderRun); return 
 
 static double Ms(LARGE_INTEGER a, LARGE_INTEGER b) { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return (b.QuadPart - a.QuadPart) * 1000.0 / f.QuadPart; }
 
-// test.exe <image> <fastdxt.dll> <load address> glare: the light glare read-back on a real Direct3D 8 device (its
+// test.exe <image> <xiperf.dll> <load address> glare: the light glare read-back on a real Direct3D 8 device (its
 // own run: the stall sampler test loads a stand-in d3d9.dll). The patch goes into the mapped image's call site and
 // comes out again; a 16x16 render target cleared red, then blue, is copied to system memory through the replacement
 // and read at once, as the game does: the colour must come back right, a few frames late (not waited for).
@@ -135,14 +135,14 @@ static int GlareTest(unsigned char* base, HMODULE m) {
     typedef void (*VoidFn)(void);
     typedef void (*StatsFn)(double*);
     typedef int (*GlareFn)(void*, int);
-    CopyFn copy = (CopyFn)GetProcAddress(m, "fastdxt_glare_copy");
-    VoidFn frame = (VoidFn)GetProcAddress(m, "fastdxt_frame");
-    StatsFn stats = (StatsFn)GetProcAddress(m, "fastdxt_glare_stats");
-    GlareFn glare = (GlareFn)GetProcAddress(m, "fastdxt_glare");
+    CopyFn copy = (CopyFn)GetProcAddress(m, "xiperf_glare_copy");
+    VoidFn frame = (VoidFn)GetProcAddress(m, "xiperf_frame");
+    StatsFn stats = (StatsFn)GetProcAddress(m, "xiperf_glare_stats");
+    GlareFn glare = (GlareFn)GetProcAddress(m, "xiperf_glare");
     typedef HRESULT(__stdcall * LockFn)(IDirect3DSurface8*, D3DLOCKED_RECT*, const RECT*, DWORD);
     typedef HRESULT(__stdcall * UnlockFn)(IDirect3DSurface8*);
-    LockFn lock = (LockFn)GetProcAddress(m, "fastdxt_glare_lock");
-    UnlockFn unlock = (UnlockFn)GetProcAddress(m, "fastdxt_glare_unlock");
+    LockFn lock = (LockFn)GetProcAddress(m, "xiperf_glare_lock");
+    UnlockFn unlock = (UnlockFn)GetProcAddress(m, "xiperf_glare_unlock");
     typedef IDirect3D8*(WINAPI * CreateFn)(UINT);
     HMODULE d8 = LoadLibraryA("d3d8.dll");
     CreateFn create = d8 ? (CreateFn)GetProcAddress(d8, "Direct3DCreate8") : 0;
@@ -162,11 +162,11 @@ static int GlareTest(unsigned char* base, HMODULE m) {
     uint8_t* site = base + 0x6c8f9, *lsite = base + 0x6c918, *usite = base + 0x6c966;
     uint8_t orig[7], lorig[7], uorig[6]; memcpy(orig, site, 7); memcpy(lorig, lsite, 7); memcpy(uorig, usite, 6);
     GCHECK(glare(base, 1) == 1 && site[0] == 0x52 && site[1] == 0x50 && site[2] == 0xE8 &&
-           site + 7 + *(int32_t*)(site + 3) == (uint8_t*)copy, "glare: the game's CopyRects call at 0x6c8f9 now calls fastdxt_glare_copy");
+           site + 7 + *(int32_t*)(site + 3) == (uint8_t*)copy, "glare: the game's CopyRects call at 0x6c8f9 now calls xiperf_glare_copy");
     GCHECK(lsite[0] == 0x50 && lsite[1] == 0x57 && lsite[2] == 0xE8 && lsite + 7 + *(int32_t*)(lsite + 3) == (uint8_t*)lock,
-           "glare: its LockRect call at 0x6c918 calls fastdxt_glare_lock");
+           "glare: its LockRect call at 0x6c918 calls xiperf_glare_lock");
     GCHECK(usite[0] == 0x57 && usite[1] == 0xE8 && usite + 6 + *(int32_t*)(usite + 2) == (uint8_t*)unlock,
-           "glare: its UnlockRect call at 0x6c966 calls fastdxt_glare_unlock");
+           "glare: its UnlockRect call at 0x6c966 calls xiperf_glare_unlock");
     IDirect3DSurface8 *rt = NULL, *sys = NULL, *bb = NULL, *rt2 = NULL;
     IDirect3DDevice8_CreateRenderTarget(dev, 16, 16, D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, FALSE, &rt);
     IDirect3DDevice8_CreateRenderTarget(dev, 16, 16, D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, FALSE, &rt2);
@@ -232,7 +232,7 @@ static int GlareTest(unsigned char* base, HMODULE m) {
 }
 
 int main(int argc, char** argv) {
-    if (argc < 3) { printf("usage: test image.bin fastdxt.dll [load address]\n"); return 2; }
+    if (argc < 3) { printf("usage: test image.bin xiperf.dll [load address]\n"); return 2; }
     unsigned long want = argc > 3 ? strtoul(argv[3], NULL, 16) : 0x10000000;
     FILE* f = fopen(argv[1], "rb");
     if (!f) { printf("cannot open %s\n", argv[1]); return 2; }
@@ -242,10 +242,10 @@ int main(int argc, char** argv) {
     fread(base, 1, n, f); fclose(f);
     printf("image at 0x%08lx (%d relocations applied)\n", want, Relocate(base));
     HMODULE m = LoadLibraryA(argv[2]);
-    InstallFn install = (InstallFn)GetProcAddress(m, "fastdxt_install");
-    UninstallFn uninstall = (UninstallFn)GetProcAddress(m, "fastdxt_uninstall");
-    EncodeFn encode = (EncodeFn)GetProcAddress(m, "fastdxt_encode");
-    UncompFn uncomp = (UncompFn)GetProcAddress(m, "fastdxt_uncompressed");
+    InstallFn install = (InstallFn)GetProcAddress(m, "xiperf_install");
+    UninstallFn uninstall = (UninstallFn)GetProcAddress(m, "xiperf_uninstall");
+    EncodeFn encode = (EncodeFn)GetProcAddress(m, "xiperf_encode");
+    UncompFn uncomp = (UncompFn)GetProcAddress(m, "xiperf_uncompressed");
     if (!install || !uninstall || !encode || !uncomp) { printf("cannot load %s\n", argv[2]); return 2; }
     if (argc > 4 && !strcmp(argv[4], "glare")) return GlareTest(base, m);
     int fails = 0;
@@ -298,21 +298,21 @@ int main(int argc, char** argv) {
             mism += memcmp(outA + 16 * i, outB + 16 * i, bsz[fi]) != 0;
         }
         double ta = Ms(t0, t1), tb = Ms(t1, t2);
-        printf("DXT%d: D3DX %.1f ms, fastdxt %.1f ms for %d blocks (%.1fx faster); %d blocks differ\n", fmt, ta, tb, N, ta / tb, mism);
+        printf("DXT%d: D3DX %.1f ms, xiperf %.1f ms for %d blocks (%.1fx faster); %d blocks differ\n", fmt, ta, tb, N, ta / tb, mism);
         const char* kinds[5] = { "smooth", "textured", "edges", "noise", "flat" };
         double worstRatio = 0;
         for (int k = 0; k < 5; k++) {
             double ra = sqrt(se[0][k] / cnt[k]), rb = sqrt(se[1][k] / cnt[k]);
-            printf("      %-9s colour RMSE  D3DX %6.2f  fastdxt %6.2f\n", kinds[k], ra, rb);
+            printf("      %-9s colour RMSE  D3DX %6.2f  xiperf %6.2f\n", kinds[k], ra, rb);
             if (k != 3 && rb / (ra + 0.5) > worstRatio) worstRatio = rb / (ra + 0.5);
         }
         CHECK(!bad, "DXT%d: the game's encoder ran on every block (returned 0)", fmt);
-        CHECK(tb * (fmt == 5 ? 2 : 3) < ta, "DXT%d: fastdxt at least %dx faster (FFXI asks for DXT1 and DXT3)", fmt, fmt == 5 ? 2 : 3);
+        CHECK(tb * (fmt == 5 ? 2 : 3) < ta, "DXT%d: xiperf at least %dx faster (FFXI asks for DXT1 and DXT3)", fmt, fmt == 5 ? 2 : 3);
         CHECK(worstRatio < 1.25, "DXT%d: colour error no worse than D3DX's (+25%%) on real-world block kinds", fmt);
-        if (fmt == 1) CHECK(transWrong[1] == 0, "DXT1: transparency exact (D3DX %d texels wrong, fastdxt %d)", transWrong[0], transWrong[1]);
+        if (fmt == 1) CHECK(transWrong[1] == 0, "DXT1: transparency exact (D3DX %d texels wrong, xiperf %d)", transWrong[0], transWrong[1]);
         else {
             double ra = sqrt(sa[0] / (16.0 * N)), rb = sqrt(sa[1] / (16.0 * N));
-            printf("      alpha RMSE  D3DX %6.2f  fastdxt %6.2f\n", ra, rb);
+            printf("      alpha RMSE  D3DX %6.2f  xiperf %6.2f\n", ra, rb);
             CHECK(rb <= ra * 1.25 + 0.5, "DXT%d: alpha error no worse than D3DX's", fmt);
         }
     }
@@ -362,7 +362,7 @@ int main(int argc, char** argv) {
             same &= ret == 0 && memcmp(a, b, bsz[fi]) == 0;
         }
     }
-    CHECK(same, "the game's three entry points now give fastdxt's blocks (and return 0)");
+    CHECK(same, "the game's three entry points now give xiperf's blocks (and return 0)");
     {
         int exact = 1, texels = 0;
         double fastMs = 0;
@@ -383,7 +383,7 @@ int main(int argc, char** argv) {
             texels += w * h;
             free(out);
         }
-        printf("      bump maps: %d texels, game %.2f ms, fastdxt %.2f ms (%.1fx faster)\n", texels, bumpOrigMs, fastMs, bumpOrigMs / fastMs);
+        printf("      bump maps: %d texels, game %.2f ms, xiperf %.2f ms (%.1fx faster)\n", texels, bumpOrigMs, fastMs, bumpOrigMs / fastMs);
         CHECK(texels > 0 && exact, "bump maps: every texel identical to the game's own generator (6 sizes, 4x4 to 256x256)");
         CHECK(texels > 0 && fastMs * 2 < bumpOrigMs, "bump maps: at least 2x faster");
     }
@@ -409,12 +409,12 @@ int main(int argc, char** argv) {
         typedef int (*StartFn)(const char*, int);
         typedef void (*VoidFn)(void);
         typedef int (*IntFn)(void);
-        StartFn sstart = (StartFn)GetProcAddress(m, "fastdxt_sampler_start");
-        VoidFn sframe = (VoidFn)GetProcAddress(m, "fastdxt_frame"), sstop = (VoidFn)GetProcAddress(m, "fastdxt_sampler_stop");
-        IntFn slong = (IntFn)GetProcAddress(m, "fastdxt_long_frames");
+        StartFn sstart = (StartFn)GetProcAddress(m, "xiperf_sampler_start");
+        VoidFn sframe = (VoidFn)GetProcAddress(m, "xiperf_frame"), sstop = (VoidFn)GetProcAddress(m, "xiperf_sampler_stop");
+        IntFn slong = (IntFn)GetProcAddress(m, "xiperf_long_frames");
         char logp[MAX_PATH];
         GetTempPathA(MAX_PATH, logp);
-        strcat(logp, "fastdxt-test-stalls.log");
+        strcat(logp, "xiperf-test-stalls.log");
         DeleteFileA(logp);
         // a named worker like DXVK's, busy in the game's DXT1 encoder while the "game" frame runs long
         g_workBase = base; g_workBlocks = blocks; g_workRun = 1;

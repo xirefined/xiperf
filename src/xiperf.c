@@ -1,4 +1,5 @@
-// fastdxt.dll - a fast replacement for the software DXT (S3TC) block encoder that FFXI's statically
+// xiperf.dll (fastdxt until 2.0) - performance fixes for FFXI's main thread. This file: a fast replacement for the
+// software DXT (S3TC) block encoder that FFXI's statically
 // linked D3DX8 runs on its main thread whenever a texture loads (other players' gear, NPCs, zone
 // textures). That encoder (FFXiMain 0x2f2700-0x2f3800) works in x87 floats with error-diffusion
 // dithering and showed up as the in-world freeze in our stall sampler (500-700 ms in Jeuno).
@@ -12,12 +13,13 @@
 // Own implementation (written for this project; no third-party code).
 //
 // Also: the bump-map generator (0x1e0a0) replaced by an exact faster copy, an optional switch that turns
-// texture compression off, and a stall sampler that logs where the game is during long frames.
+// texture compression off, and a stall sampler that logs where the game is during long frames. glare.c: the
+// light glare without waiting for the GPU. profile.c: whole-frame profiles.
 //
-// Exports (cdecl): fastdxt_install(base) 1 = patched, 0 = not this FFXiMain build (nothing changed),
-// -1 = could not write; fastdxt_uninstall(); fastdxt_uncompressed(base, on); fastdxt_stats(double[10]);
-// fastdxt_frame(), fastdxt_sampler_start(log, ms), fastdxt_sampler_stop(), fastdxt_long_frames();
-// fastdxt_encode(fmt, out, in) for tests. Loaded by the Ashita addon addons/fastdxt (LuaJIT FFI).
+// Exports (cdecl): xiperf_install(base) 1 = patched, 0 = not this FFXiMain build (nothing changed),
+// -1 = could not write; xiperf_uninstall(); xiperf_uncompressed(base, on); xiperf_stats(double[10]);
+// xiperf_frame(), xiperf_sampler_start(log, ms), xiperf_sampler_stop(), xiperf_long_frames();
+// xiperf_encode(fmt, out, in) for tests. Loaded by the Ashita addon addons/xiperf (LuaJIT FFI).
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <tlhelp32.h>
@@ -323,7 +325,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved) {
     return TRUE;
 }
 
-EXPORT int fastdxt_encode(int fmt, uint8_t* out, const float* in) {
+EXPORT int xiperf_encode(int fmt, uint8_t* out, const float* in) {
     if (fmt == 1) Dxt1(out, in); else if (fmt == 3) Dxt3(out, in); else if (fmt == 5) Dxt5(out, in); else return -1;
     return 0;
 }
@@ -425,7 +427,7 @@ static void Write(uint8_t* at, const uint8_t* b, int n) {
     FlushInstructionCache(GetCurrentProcess(), at, n);
 }
 
-EXPORT int fastdxt_install(void* base) {
+EXPORT int xiperf_install(void* base) {
     if (g_installed) return 1;
     uint8_t* b = base ? (uint8_t*)base : (uint8_t*)GetModuleHandleA("FFXiMain.dll");
     if (!b) return 0;
@@ -433,7 +435,7 @@ EXPORT int fastdxt_install(void* base) {
     if (*(const float*)(b + 0x32a348) != -255.0f || *(const float*)(b + 0x32a34c) != 127.0f) return 0;   // the bump constants
     // the jumps point into this DLL: keep it loaded for the life of the process
     HMODULE self;
-    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)&fastdxt_install, &self);
+    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)&xiperf_install, &self);
     for (int attempt = 0; attempt < 50; attempt++) {
         if (SuspendOthersSites(b)) {
             for (int i = 0; i < XN_SITES; i++) {
@@ -453,7 +455,7 @@ EXPORT int fastdxt_install(void* base) {
     return -1;
 }
 
-EXPORT int fastdxt_uninstall(void) {
+EXPORT int xiperf_uninstall(void) {
     if (!g_installed) return 1;
     for (int attempt = 0; attempt < 50; attempt++) {
         if (SuspendOthersSites(g_base)) {
@@ -478,7 +480,7 @@ EXPORT int fastdxt_uninstall(void) {
 // uncompressed path uses (A8R8G8B8 = 0x15, A1R5G5B5 = 0x19) makes D3DX convert straight to plain
 // texels: no encoding at all, for every path. Fastest and sharpest, but 4x the memory per texture
 // (2x for 16-bit), and FFXI is a 32-bit process (about 4 GB of address space; managed textures keep a
-// system-memory copy), so watch fastdxt_stats out[5] in crowded zones. Only textures created after the
+// system-memory copy), so watch xiperf_stats out[5] in crowded zones. Only textures created after the
 // switch change. Code, so the game never rewrites it (unlike its compression settings).
 static const struct { uint32_t rva; uint8_t orig[8]; uint32_t plain; } kFormatSites[2] = {
     { 0x39c68, { 0xc7, 0x44, 0x24, 0x1c, 0x44, 0x58, 0x54, 0x33 }, 0x15 },   // mov [esp+1Ch],'DXT3' -> A8R8G8B8
@@ -486,14 +488,14 @@ static const struct { uint32_t rva; uint8_t orig[8]; uint32_t plain; } kFormatSi
 };
 static int g_uncompressed = 0;
 static uint8_t* g_ubase = 0;
-EXPORT int fastdxt_uncompressed(void* base, int on) {
+EXPORT int xiperf_uncompressed(void* base, int on) {
     uint8_t* b = base ? (uint8_t*)base : (uint8_t*)GetModuleHandleA("FFXiMain.dll");
     if (!b) return 0;
     if (!!on == g_uncompressed) return 1;
     if (on) {
         for (int i = 0; i < 2; i++) if (memcmp(b + kFormatSites[i].rva, kFormatSites[i].orig, 8) != 0) return 0;   // not this build
         HMODULE self;
-        GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)&fastdxt_uncompressed, &self);
+        GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)&xiperf_uncompressed, &self);
     } else {
         b = g_ubase;
     }
@@ -518,7 +520,7 @@ EXPORT int fastdxt_uncompressed(void* base, int on) {
 // out[0..2] blocks DXT1/DXT3/DXT5, out[3] total ms spent encoding, out[4] encoder installed,
 // out[5] MB of the process's address space in use, out[6] MB total, out[7] uncompressed mode,
 // out[8] bump-map texels made, out[9] ms spent on them (pass at least 10 doubles).
-EXPORT void fastdxt_stats(double* out) {
+EXPORT void xiperf_stats(double* out) {
     LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);
     out[0] = (double)g_blocks[0]; out[1] = (double)g_blocks[1]; out[2] = (double)g_blocks[2];
@@ -537,7 +539,7 @@ EXPORT void fastdxt_stats(double* out) {
 // ---- stall sampler ----
 // Names what the game thread is doing during a long frame, and what DXVK's own threads are doing at the
 // same time (the game sometimes waits for them: DXVK makes a D3D call wait when its worker thread has
-// too much queued). The addon calls fastdxt_frame() at every Present; a background thread, once a frame
+// too much queued). The addon calls xiperf_frame() at every Present; a background thread, once a frame
 // has run longer than half the threshold, pauses each watched thread about once a millisecond, copies
 // its instruction pointer and the top of its stack, and lets it go. While a thread is paused only kernel
 // calls are made (no allocation, no locks), so it cannot deadlock on a lock that thread holds. When the
@@ -809,7 +811,7 @@ static DWORD WINAPI SamplerMain(LPVOID p) {
 
 void glare_frame(void);   // glare.c
 // Call from the game thread (the addon's Present callback).
-EXPORT void fastdxt_frame(void) {
+EXPORT void xiperf_frame(void) {
     glare_frame();
     LARGE_INTEGER t;
     QueryPerformanceCounter(&t);
@@ -817,7 +819,7 @@ EXPORT void fastdxt_frame(void) {
     InterlockedIncrement(&g_frameId);
 }
 // Call from the game thread: it is the one sampled. threshold in ms; log appended to logPath.
-EXPORT int fastdxt_sampler_start(const char* logPath, int thresholdMs) {
+EXPORT int xiperf_sampler_start(const char* logPath, int thresholdMs) {
     if (g_samplerRun) return 1;
     lstrcpynA(g_logPath, logPath, MAX_PATH);
     g_thresholdMs = thresholdMs > 5 ? thresholdMs : 50;
@@ -830,13 +832,13 @@ EXPORT int fastdxt_sampler_start(const char* logPath, int thresholdMs) {
     LoadModules();
     FindDxvkThreads();
     HMODULE self;
-    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)&fastdxt_sampler_start, &self);
-    fastdxt_frame();
+    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)&xiperf_sampler_start, &self);
+    xiperf_frame();
     g_samplerRun = 1;
     g_samplerThread = CreateThread(0, 0, SamplerMain, 0, 0, 0);
     return g_samplerThread != 0;
 }
-EXPORT void fastdxt_sampler_stop(void) {
+EXPORT void xiperf_sampler_stop(void) {
     if (!g_samplerRun) return;
     g_samplerRun = 0;
     WaitForSingleObject(g_samplerThread, 2000);
@@ -845,5 +847,5 @@ EXPORT void fastdxt_sampler_stop(void) {
     g_nwatch = 0;
     g_samplerThread = 0;
 }
-EXPORT int fastdxt_long_frames(void) { return g_longFrames; }
-EXPORT int fastdxt_watched_threads(void) { return g_nwatch; }
+EXPORT int xiperf_long_frames(void) { return g_longFrames; }
+EXPORT int xiperf_watched_threads(void) { return g_nwatch; }

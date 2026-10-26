@@ -1,17 +1,17 @@
-// fastdxt: the game's light glare without waiting for the GPU.
+// xiperf: the game's light glare without waiting for the GPU.
 //
 // For each light it may draw a glare for (street lamps: Al Zahbi has fifty and more in view), FFXiMain (0x6c8b0)
 // draws a 16x16 sample of the scene, copies it into a system-memory surface (CopyRects, 0x6c8fd), locks that
 // straight away (LockRect, 0x6c91c) and counts its bright texels, then unlocks it (0x6c969). The lock waits for the GPU
 // to finish everything queued before it: in Al Zahbi the game's thread spent about 60% of its time in that wait.
 //
-// The three calls go to fastdxt instead, each with the same arguments (stdcall, like the methods):
-//   0x6c8f9  mov ecx,[eax]; push edx; push eax; call [ecx+70h]   ->  push edx; push eax; call fastdxt_glare_copy
-//   0x6c918  mov edx,[edi]; push eax; push edi; call [edx+24h]   ->  push eax; push edi; call fastdxt_glare_lock
-//   0x6c966  mov eax,[edi]; push edi; call [eax+28h]             ->  push edi; call fastdxt_glare_unlock
-// glare_copy copies the sample into a surface of fastdxt's own (DXVK only queues that copy) and, for the game's
+// The three calls go to xiperf instead, each with the same arguments (stdcall, like the methods):
+//   0x6c8f9  mov ecx,[eax]; push edx; push eax; call [ecx+70h]   ->  push edx; push eax; call xiperf_glare_copy
+//   0x6c918  mov edx,[edi]; push eax; push edi; call [edx+24h]   ->  push eax; push edi; call xiperf_glare_lock
+//   0x6c966  mov eax,[edi]; push edi; call [eax+28h]             ->  push edi; call xiperf_glare_unlock
+// glare_copy copies the sample into a surface of xiperf's own (DXVK only queues that copy) and, for the game's
 // surface, keeps that light's sample from GL_LAG frames before in memory of its own; glare_lock hands the game that
-// memory, so the game's surface is not touched (and nothing waits). fastdxt's own surfaces are read GL_LAG frames
+// memory, so the game's surface is not touched (and nothing waits). xiperf's own surfaces are read GL_LAG frames
 // later, when the GPU is long done with them. A glare's brightness follows a few frames late; nothing else changes.
 // Each sample is kept for its light: the game's function runs with the light's object in ebp, which the copy's
 // entry stub notes (1.9 matched lights by their order in the frame, and a light given another's sample flickered as
@@ -47,7 +47,7 @@ const void* volatile g_glare_light;                  // ebp at the game's CopyRe
 static uint8_t* g_gbase;
 static int g_on;
 static double g_total, g_why_fmt;
-static int g_why;                    // why the last call was passed on unchanged (0 none; see fastdxt_glare_copy)
+static int g_why;                    // why the last call was passed on unchanged (0 none; see xiperf_glare_copy)
 
 static int Bpp(D3DFORMAT f) {
     if (f == D3DFMT_A8R8G8B8 || f == D3DFMT_X8R8G8B8) return 4;
@@ -91,11 +91,11 @@ __attribute__((used)) static HRESULT __stdcall glare_copy(IDirect3DDevice8* dev,
     return D3D_OK;
 }
 // In place of IDirect3DDevice8::CopyRects at 0x6c8fd: notes the light (the game's ebp), then the copy.
-EXPORT __attribute__((naked)) void fastdxt_glare_copy(void) {
+EXPORT __attribute__((naked)) void xiperf_glare_copy(void) {
     __asm__ volatile ("movl %%ebp, %0\n\tjmp %P1" :: "m"(g_glare_light), "i"(glare_copy));
 }
-// In place of IDirect3DSurface8::LockRect at 0x6c91c: while the light being read has a sample, fastdxt's copy of it.
-EXPORT HRESULT __stdcall fastdxt_glare_lock(IDirect3DSurface8* s, D3DLOCKED_RECT* lr, const RECT* r, DWORD flags) {
+// In place of IDirect3DSurface8::LockRect at 0x6c91c: while the light being read has a sample, xiperf's copy of it.
+EXPORT HRESULT __stdcall xiperf_glare_lock(IDirect3DSurface8* s, D3DLOCKED_RECT* lr, const RECT* r, DWORD flags) {
     Light* l = g_cur;
     if (!l || !lr || (r && (r->left < 0 || r->top < 0 || r->right > 16 || r->bottom > 16))) return IDirect3DSurface8_LockRect(s, lr, r, flags);
     lr->Pitch = 16 * l->bpp;
@@ -103,7 +103,7 @@ EXPORT HRESULT __stdcall fastdxt_glare_lock(IDirect3DSurface8* s, D3DLOCKED_RECT
     return D3D_OK;
 }
 // In place of IDirect3DSurface8::UnlockRect at 0x6c969.
-EXPORT HRESULT __stdcall fastdxt_glare_unlock(IDirect3DSurface8* s) {
+EXPORT HRESULT __stdcall xiperf_glare_unlock(IDirect3DSurface8* s) {
     if (g_cur) { g_cur = NULL; return D3D_OK; }
     return IDirect3DSurface8_UnlockRect(s);
 }
@@ -149,7 +149,7 @@ static void PatchCall(uint8_t* b, const Site* s, void* fn) {
 
 // on 1 / off 0. Returns 1 done, 0 not this FFXiMain build (nothing changed). Called on the game thread, the only
 // one that runs this function of the game's, so no thread is inside the bytes while they change.
-EXPORT int fastdxt_glare(void* base, int on) {
+EXPORT int xiperf_glare(void* base, int on) {
     uint8_t* b = base ? (uint8_t*)base : (uint8_t*)GetModuleHandleA("FFXiMain.dll");
     if (!on) {
         if (g_on && g_gbase) {
@@ -166,15 +166,15 @@ EXPORT int fastdxt_glare(void* base, int on) {
     if (!b || memcmp(b + 0x6c8e5, kBefore, 16) || memcmp(b + kCopy.rva, kCopy.orig, kCopy.n) || memcmp(b + kLock.rva, kLock.orig, kLock.n) ||
         memcmp(b + 0x6c91f, kRead, 13) || memcmp(b + kUnlock.rva, kUnlock.orig, kUnlock.n)) return 0;
     HMODULE self;
-    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)&fastdxt_glare, &self);
+    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)&xiperf_glare, &self);
     g_gbase = b; g_idx = 0;
     memset(g_lights, 0, sizeof g_lights); g_cur = NULL;
-    PatchCall(b, &kCopy, (void*)fastdxt_glare_copy);
-    PatchCall(b, &kLock, (void*)fastdxt_glare_lock);
-    PatchCall(b, &kUnlock, (void*)fastdxt_glare_unlock);
+    PatchCall(b, &kCopy, (void*)xiperf_glare_copy);
+    PatchCall(b, &kLock, (void*)xiperf_glare_lock);
+    PatchCall(b, &kUnlock, (void*)xiperf_glare_unlock);
     g_on = 1;
     return 1;
 }
 // out[0] on, out[1] samples last frame, out[2] samples in all, out[3] why the last one passed on was (0 none),
 // out[4] its formats (source * 1000 + destination) (pass at least 5 doubles)
-EXPORT void fastdxt_glare_stats(double* out) { out[0] = g_on; out[1] = g_last; out[2] = g_total; out[3] = g_why; out[4] = g_why_fmt; }
+EXPORT void xiperf_glare_stats(double* out) { out[0] = g_on; out[1] = g_last; out[2] = g_total; out[3] = g_why; out[4] = g_why_fmt; }

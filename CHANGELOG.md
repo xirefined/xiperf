@@ -1,4 +1,10 @@
-# Changelog
+# Changelog (fastdxt until 2.0)
+
+## 2.0 (2026-10-26)
+
+- Renamed from fastdxt to xiperf: it is performance fixes for the game as a whole now, not just the texture encoder.
+  The addon, its DLL (`xiperf-<version>.dll`), its exports (`xiperf_*`), its commands (`/xiperf`) and its folder
+  (`addons\xiperf`) all changed; nothing else did. Entries below keep the old name.
 
 ## 1.10 (2026-10-26)
 

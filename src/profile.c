@@ -1,6 +1,6 @@
-// fastdxt: /fastdxt profile - where the game's frame time goes, sampled from inside the game (an outside tool
+// xiperf: /xiperf profile - where the game's frame time goes, sampled from inside the game (an outside tool
 // cannot open a game run as administrator). A background thread suspends the game thread (the one that called
-// fastdxt_profile: the addon's command handler runs on it) about once a millisecond, reads where it is (EIP) and the
+// xiperf_profile: the addon's command handler runs on it) about once a millisecond, reads where it is (EIP) and the
 // return addresses on its stack, and resumes it; nothing is changed. Between suspend and resume nothing that could
 // take a lock (the heap, stdio) is called: the suspended thread may hold it. The report (CPU per thread, time by
 // module, the busiest addresses, who called into each module, and the game's code under each sample) is written
@@ -26,9 +26,9 @@ typedef struct { DWORD key; int n; } Ent;
 #define HN 32768
 static Ent h_ip[HN], h_call[HN], h_game[HN];
 /* for samples where the thread is waiting (in ntdll or KERNELBASE): the nearest return address in each of these */
-static const char *const kWaitIn[3] = { "d3d8.dll", "d3d9.dll", "fastdxt" };
+static const char *const kWaitIn[3] = { "d3d8.dll", "d3d9.dll", "xiperf" };
 static Ent h_wait[3][HN];
-void fastdxt_glare_stats(double *out);   /* glare.c */
+void xiperf_glare_stats(double *out);   /* glare.c */
 static int m_n[512], m_from[512][512];
 static void add(Ent *h, DWORD k) { unsigned i = (k * 2654435761u) % HN; for (int t = 0; t < HN && h[i].n && h[i].key != k; t++) i = (i + 1) % HN; h[i].key = k; h[i].n++; }
 static int cmp(const void *a, const void *b) { return ((const Ent *)b)->n - ((const Ent *)a)->n; }
@@ -100,7 +100,7 @@ static DWORD WINAPI prof_thread(void *unused) {
     }
     timeEndPeriod(1);
     double wall = (GetTickCount() - start) / 1000.0;
-    fprintf(f, "fastdxt profile: %d samples of thread %lu over %.1f s (%d failed)\n\nthreads, CPU over the run:\n", n, (unsigned long)g_prof_tid, wall, nfail);
+    fprintf(f, "xiperf profile: %d samples of thread %lu over %.1f s (%d failed)\n\nthreads, CPU over the run:\n", n, (unsigned long)g_prof_tid, wall, nfail);
     for (int i = 0; i < nt; i++) {
         double pc = (cpu(ths[i]) - t0[i]) / 1e7 / wall * 100;
         if (pc >= 1) fprintf(f, "  %6lu %5.1f%%%s\n", (unsigned long)tids[i], pc, tids[i] == g_prof_tid ? "  (game)" : "");
@@ -119,7 +119,7 @@ static DWORD WINAPI prof_thread(void *unused) {
     char b[96];
     qsort(h_ip, HN, sizeof h_ip[0], cmp); qsort(h_call, HN, sizeof h_call[0], cmp); qsort(h_game, HN, sizeof h_game[0], cmp);
     for (int j = 0; j < 3; j++) qsort(h_wait[j], HN, sizeof h_wait[j][0], cmp);
-    double gs[5]; fastdxt_glare_stats(gs);
+    double gs[5]; xiperf_glare_stats(gs);
     fprintf(f, "\nlight glare: %s, %g read last frame, %g in all, last passed on: reason %g formats %g\n", gs[0] ? "on" : "off", gs[1], gs[2], gs[3], gs[4]);
     for (int j = 0; j < 3; j++) {
         fprintf(f, "\nwhile waiting, the nearest return address in %s:\n", kWaitIn[j]);
@@ -138,7 +138,7 @@ static DWORD WINAPI prof_thread(void *unused) {
 
 /* starts a profile of the calling (game) thread for ms milliseconds, written to path when done. 0, or -1 (one
  * already running) */
-EXPORT int fastdxt_profile(const char *path, int ms) {
+EXPORT int xiperf_profile(const char *path, int ms) {
     if (InterlockedExchange(&g_prof_busy, 1)) return -1;
     g_prof_tid = GetCurrentThreadId();
     strncpy(g_prof_path, path, MAX_PATH - 1); g_prof_ms = ms < 500 ? 500 : ms > 60000 ? 60000 : ms;

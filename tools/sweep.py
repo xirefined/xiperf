@@ -1,4 +1,4 @@
-"""Settings sweep: match TrueFPS frame captures to `/fastdxt mark` labels and compare them.
+"""Settings sweep: match TrueFPS frame captures to `/xiperf mark` labels and compare them.
 
 usage: python sweep.py <marks.log> <truefps frames folder> [skip seconds after a mark, default 5]
 
