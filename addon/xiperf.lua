@@ -16,12 +16,12 @@
 *   /xiperf sample <ms> | off
 *                           log frames longer than <ms> (default 50) to stalls.log, or stop
 *   /xiperf glare off | on the light glare read back the game's way (waiting for the GPU) / without waiting
-*   /xiperf profile [s]    where the game's time goes over s seconds (default 5), to profile_<time>.txt
+*   /xiperf profile [s]    where the game's time goes and how even the frames are, over s seconds (default 30), to profile_<time>.txt
 --]]
 
 addon.name      = 'xiperf';
 addon.author    = 'petreman';
-addon.version   = '2.0';
+addon.version   = '2.1';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU for light glare, a stall sampler and a profiler.';
 addon.link      = '';
 
@@ -154,7 +154,7 @@ ashita.events.register('command', 'command_cb', function (e)
         if (r == 1) then say(on and 'light glare read without waiting for the GPU.' or 'light glare read the game\'s way (waiting for the GPU).');
         else say('this FFXiMain.dll is not the build xiperf knows; nothing changed.'); end
     elseif (a2 == 'profile') then
-        local secs = math.max(1, math.min(60, tonumber(args[3] or '') or 5));
+        local secs = math.max(1, math.min(60, tonumber(args[3] or '') or 30));
         local p = ('%s\\profile_%s.txt'):fmt(dir, os.date('%Y%m%d_%H%M%S'));
         if (lib.xiperf_profile(p, secs * 1000) == 0) then say(('profiling the game for %d s, to %s'):fmt(secs, p));
         else say('a profile is already running.'); end

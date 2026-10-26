@@ -810,9 +810,11 @@ static DWORD WINAPI SamplerMain(LPVOID p) {
 }
 
 void glare_frame(void);   // glare.c
+void profile_frame(void); // profile.c
 // Call from the game thread (the addon's Present callback).
 EXPORT void xiperf_frame(void) {
     glare_frame();
+    profile_frame();
     LARGE_INTEGER t;
     QueryPerformanceCounter(&t);
     g_frameStart = t.QuadPart;

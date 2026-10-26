@@ -11,7 +11,7 @@ out="$here/build"
 mkdir -p "$out/fake"
 cc=i686-w64-mingw32-gcc
 $cc -O2 -msse2 -mfpmath=sse -Wall -shared -static-libgcc -s -o "$out/xiperf-$ver.dll" "$here/src/xiperf.c" "$here/src/glare.c" "$here/src/profile.c" -lwinmm -Wl,--kill-at
-$cc -O2 -msse2 -mfpmath=sse -o "$out/test.exe" "$here/tests/test.c" -lm
+$cc -O2 -msse2 -mfpmath=sse -o "$out/test.exe" "$here/tests/test.c" -lm -lwinmm
 $cc -O1 -shared -o "$out/fake/d3d9.dll" "$here/tests/fake_d3d9.c"
 echo "built build/xiperf-$ver.dll"
 [ "$1" = "--no-test" ] && exit 0

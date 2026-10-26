@@ -1,5 +1,11 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.1 (2026-10-26)
+
+- `/xiperf profile` also records every frames time: median, 95% and 99%, the worst, how many were over 20, 25, 33
+  and 50 ms, and the slow frames (over 1.5x the median and 4 ms more) with when they came and what the game was
+  doing in them. For hitches too short for the stall sampler. It runs 30 s by default (was 5).
+
 ## 2.0 (2026-10-26)
 
 - Renamed from fastdxt to xiperf: it is performance fixes for the game as a whole now, not just the texture encoder.

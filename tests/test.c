@@ -469,6 +469,28 @@ int main(int argc, char** argv) {
         CHECK(own && !strstr(txt, "(started at d3d9.dll+"), "stall sampler: a thread that started inside d3d9.dll (like DXVK's own) is not reported");
         (void)want;
     }
+    // profile: frames of 16 ms with one of 60 in the middle: the frame times and that one slow frame reported
+    {
+        typedef int (*ProfFn)(const char*, int);
+        typedef void (*VoidFn)(void);
+        ProfFn prof = (ProfFn)GetProcAddress(m, "xiperf_profile");
+        VoidFn pframe = (VoidFn)GetProcAddress(m, "xiperf_frame");
+        char pp[MAX_PATH]; GetTempPathA(MAX_PATH, pp); strcat(pp, "xiperf-test-profile.txt"); DeleteFileA(pp);
+        int ok = prof && pframe && prof(pp, 1500) == 0;
+        timeBeginPeriod(1);
+        for (int k = 0; k < 60; k++) { Sleep(k == 30 ? 60 : 16); pframe(); }
+        timeEndPeriod(1);
+        Sleep(1500);
+        char txt[16384] = { 0 };
+        FILE* pf = fopen(pp, "rb");
+        if (pf) { fread(txt, 1, sizeof(txt) - 1, pf); fclose(pf); }
+        const char* fl = strstr(txt, "frames: ");
+        const char* sl = strstr(txt, "slow frames (over ");
+        int nslow = -1;
+        if (sl) { const char* c = strchr(sl, ':'); if (c) nslow = atoi(c + 1); }
+        printf("      %.200s\n", fl ? fl : "(no frames line)");
+        CHECK(ok && fl && nslow == 1, "profile: frame times recorded, the one 60 ms frame reported as slow (%d)", nslow);
+    }
     printf("%d failed\n", fails);
     return fails ? 1 : 0;
 }

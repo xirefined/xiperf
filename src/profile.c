@@ -34,6 +34,21 @@ static void add(Ent *h, DWORD k) { unsigned i = (k * 2654435761u) % HN; for (int
 static int cmp(const void *a, const void *b) { return ((const Ent *)b)->n - ((const Ent *)a)->n; }
 static void name(char *o, size_t on, DWORD a) { int m = modof(a); if (m >= 0) snprintf(o, on, "%s+%lx", p_mods[m].name, (unsigned long)(a - p_mods[m].base)); else snprintf(o, on, "?%08lx", (unsigned long)a); }
 
+/* frame times over the run (xiperf_frame calls profile_frame at every Present), and which frame each sample fell
+ * in: the slow frames' samples are reported on their own (a hitch: what the game was doing in it) */
+#define PFR_MAX 16384
+#define PS_MAX 65536
+static double g_pf_ms[PFR_MAX];
+static volatile LONG g_pf_n; static volatile int g_pf_on; static LONGLONG g_pf_last;
+static int s_fr[PS_MAX], s_mod[PS_MAX]; static DWORD s_game[PS_MAX], s_ip[PS_MAX];
+void profile_frame(void) {
+    if (!g_pf_on) return;
+    LARGE_INTEGER t, fq; QueryPerformanceCounter(&t); QueryPerformanceFrequency(&fq);
+    if (g_pf_last && g_pf_n < PFR_MAX) { g_pf_ms[g_pf_n] = (t.QuadPart - g_pf_last) * 1000.0 / fq.QuadPart; InterlockedIncrement(&g_pf_n); }
+    g_pf_last = t.QuadPart;
+}
+static int dcmp(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return x < y ? -1 : x > y; }
+
 static ULONGLONG cpu(HANDLE t) { FILETIME c, e, k, u; GetThreadTimes(t, &c, &e, &k, &u); return ((ULONGLONG)k.dwHighDateTime << 32 | k.dwLowDateTime) + ((ULONGLONG)u.dwHighDateTime << 32 | u.dwLowDateTime); }
 
 static DWORD WINAPI prof_thread(void *unused) {
@@ -69,6 +84,7 @@ static DWORD WINAPI prof_thread(void *unused) {
     }
     CloseHandle(sn);
     timeBeginPeriod(1);
+    g_pf_last = 0; g_pf_n = 0; g_pf_on = 1;
     DWORD start = GetTickCount(), end = start + g_prof_ms; int n = 0, nfail = 0;
     static DWORD stk[1024];
     while (GetTickCount() < end) {
@@ -79,8 +95,11 @@ static DWORD WINAPI prof_thread(void *unused) {
         if (ok) ReadProcessMemory(GetCurrentProcess(), (LPCVOID)(uintptr_t)cx.Esp, stk, sizeof stk, &got);
         ResumeThread(t);
         if (!ok) { nfail++; Sleep(1); continue; }
+        int fr = g_pf_n;                            /* (the frame under way: stored at this index when it ends) */
         n++;
         int m = modof(cx.Eip);
+        int si = n - 1 < PS_MAX ? n - 1 : -1;
+        if (si >= 0) { s_fr[si] = fr; s_mod[si] = m; s_game[si] = m == game ? cx.Eip : 0; s_ip[si] = cx.Eip; }
         add(h_ip, cx.Eip);
         if (m >= 0) m_n[m]++;
         int seen_other = 0, seen_game = m == game, waiting = m >= 0 && (m == ntdll || m == kbase), seen_w = waiting ? 0 : 7;
@@ -93,18 +112,56 @@ static DWORD WINAPI prof_thread(void *unused) {
                        (c[-3] == 0xFF && (c[-2] & 0x38) == 0x10) || (c[-7] == 0xFF && (c[-6] & 0x38) == 0x10);
             if (!call) continue;
             if (!seen_other && mm != m) { add(h_call, stk[i]); if (m >= 0) m_from[m][mm]++; seen_other = 1; }
-            if (!seen_game && mm == game) { add(h_game, stk[i]); seen_game = 1; }
+            if (!seen_game && mm == game) { add(h_game, stk[i]); seen_game = 1; if (si >= 0) s_game[si] = stk[i]; }
             for (int j = 0; j < 3; j++) if (!(seen_w & 1 << j) && mm == waitmod[j]) { add(h_wait[j], stk[i]); seen_w |= 1 << j; }
         }
         Sleep(1);
     }
     timeEndPeriod(1);
+    g_pf_on = 0;
     double wall = (GetTickCount() - start) / 1000.0;
     fprintf(f, "xiperf profile: %d samples of thread %lu over %.1f s (%d failed)\n\nthreads, CPU over the run:\n", n, (unsigned long)g_prof_tid, wall, nfail);
     for (int i = 0; i < nt; i++) {
         double pc = (cpu(ths[i]) - t0[i]) / 1e7 / wall * 100;
         if (pc >= 1) fprintf(f, "  %6lu %5.1f%%%s\n", (unsigned long)tids[i], pc, tids[i] == g_prof_tid ? "  (game)" : "");
         CloseHandle(ths[i]);
+    }
+    /* frame times: how even, and the slow frames (over 1.5x the median and 4 ms more): what the game did in them */
+    int nf = g_pf_n;
+    if (nf > 10) {
+        static double sorted[PFR_MAX];
+        memcpy(sorted, g_pf_ms, nf * sizeof(double)); qsort(sorted, nf, sizeof(double), dcmp);
+        double med = sorted[nf / 2], sum = 0; for (int i = 0; i < nf; i++) sum += sorted[i];
+        int over20 = 0, over25 = 0, over33 = 0, over50 = 0;
+        for (int i = 0; i < nf; i++) { double v = g_pf_ms[i]; over20 += v > 20; over25 += v > 25; over33 += v > 33.4; over50 += v > 50; }
+        double slow = med * 1.5 > med + 4 ? med * 1.5 : med + 4;
+        fprintf(f, "\nframes: %d, %.1f fps; median %.2f ms, 95%% %.2f, 99%% %.2f, max %.2f; over 20 ms %d, over 25 %d, over 33 %d, over 50 %d\n",
+                nf, nf / (sum / 1000), med, sorted[nf * 95 / 100], sorted[nf * 99 / 100], sorted[nf - 1], over20, over25, over33, over50);
+        static unsigned char isslow[PFR_MAX]; int nslow = 0; double tslow = 0;
+        for (int i = 0; i < nf; i++) { isslow[i] = g_pf_ms[i] > slow; nslow += isslow[i]; tslow += isslow[i] ? g_pf_ms[i] : 0; }
+        fprintf(f, "slow frames (over %.1f ms): %d, %.0f ms in all; at (seconds in) / ms:", slow, nslow, tslow);
+        double at = 0; int listed = 0;
+        for (int i = 0; i < nf; i++) { if (isslow[i] && listed++ < 60) fprintf(f, " %.1f/%.0f", at / 1000, g_pf_ms[i]); at += g_pf_ms[i]; }
+        fputc('\n', f);
+        if (nslow) {
+            static int sm[512]; static Ent hs[HN], hsi[HN]; memset(sm, 0, sizeof sm); memset(hs, 0, sizeof hs); memset(hsi, 0, sizeof hsi);
+            int ns = 0, lim = n < PS_MAX ? n : PS_MAX;
+            for (int i = 0; i < lim; i++) {
+                if (s_fr[i] >= nf || !isslow[s_fr[i]]) continue;
+                ns++; if (s_mod[i] >= 0) sm[s_mod[i]]++;
+                if (s_game[i]) add(hs, s_game[i]);
+                add(hsi, s_ip[i]);
+            }
+            fprintf(f, "in the slow frames (%d samples), by module:", ns);
+            for (int i = 0; i < p_nmods; i++) if (sm[i] * 50 >= ns && ns) fprintf(f, " %s %.0f%%", p_mods[i].name, sm[i] * 100.0 / ns);
+            fputc('\n', f);
+            char b2[96];
+            qsort(hs, HN, sizeof hs[0], cmp); qsort(hsi, HN, sizeof hsi[0], cmp);
+            fprintf(f, "  the game's code under them:\n");
+            for (int i = 0; i < 20 && hs[i].n; i++) { name(b2, sizeof b2, hs[i].key); fprintf(f, "    %5d  %s\n", hs[i].n, b2); }
+            fprintf(f, "  where the thread was:\n");
+            for (int i = 0; i < 15 && hsi[i].n; i++) { name(b2, sizeof b2, hsi[i].key); fprintf(f, "    %5d  %s\n", hsi[i].n, b2); }
+        }
     }
     fprintf(f, "\nby module (where the thread was; who called into it):\n");
     int order[512]; for (int i = 0; i < p_nmods; i++) order[i] = i;
