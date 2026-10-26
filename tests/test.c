@@ -131,10 +131,14 @@ static int GlareTest(unsigned char* base, HMODULE m) {
     VoidFn frame = (VoidFn)GetProcAddress(m, "fastdxt_frame");
     StatsFn stats = (StatsFn)GetProcAddress(m, "fastdxt_glare_stats");
     GlareFn glare = (GlareFn)GetProcAddress(m, "fastdxt_glare");
+    typedef HRESULT(__stdcall * LockFn)(IDirect3DSurface8*, D3DLOCKED_RECT*, const RECT*, DWORD);
+    typedef HRESULT(__stdcall * UnlockFn)(IDirect3DSurface8*);
+    LockFn lock = (LockFn)GetProcAddress(m, "fastdxt_glare_lock");
+    UnlockFn unlock = (UnlockFn)GetProcAddress(m, "fastdxt_glare_unlock");
     typedef IDirect3D8*(WINAPI * CreateFn)(UINT);
     HMODULE d8 = LoadLibraryA("d3d8.dll");
     CreateFn create = d8 ? (CreateFn)GetProcAddress(d8, "Direct3DCreate8") : 0;
-    if (!copy || !frame || !stats || !glare || !create) { printf("FAIL glare: exports or d3d8 missing\n1 failed\n"); return 1; }
+    if (!copy || !frame || !stats || !glare || !lock || !unlock || !create) { printf("FAIL glare: exports or d3d8 missing\n1 failed\n"); return 1; }
     WNDCLASSA wc = { 0 }; wc.lpfnWndProc = DefWindowProcA; wc.hInstance = GetModuleHandleA(NULL); wc.lpszClassName = "fdxg";
     RegisterClassA(&wc);
     HWND w = CreateWindowA("fdxg", "fdxg", WS_OVERLAPPEDWINDOW, 0, 0, 320, 240, NULL, NULL, wc.hInstance, NULL);
@@ -147,10 +151,14 @@ static int GlareTest(unsigned char* base, HMODULE m) {
     if (FAILED(IDirect3D8_CreateDevice(d3d, 0, D3DDEVTYPE_HAL, w, D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &dev))) { printf("FAIL glare: no device\n1 failed\n"); return 1; }
     static uint8_t notgame[0x70000];
     GCHECK(glare(notgame, 1) == 0, "glare: refused on code that is not FFXiMain's");
-    uint8_t* site = base + 0x6c8f9;
-    uint8_t orig[7]; memcpy(orig, site, 7);
+    uint8_t* site = base + 0x6c8f9, *lsite = base + 0x6c918, *usite = base + 0x6c966;
+    uint8_t orig[7], lorig[7], uorig[6]; memcpy(orig, site, 7); memcpy(lorig, lsite, 7); memcpy(uorig, usite, 6);
     GCHECK(glare(base, 1) == 1 && site[0] == 0x52 && site[1] == 0x50 && site[2] == 0xE8 &&
            site + 7 + *(int32_t*)(site + 3) == (uint8_t*)copy, "glare: the game's CopyRects call at 0x6c8f9 now calls fastdxt_glare_copy");
+    GCHECK(lsite[0] == 0x50 && lsite[1] == 0x57 && lsite[2] == 0xE8 && lsite + 7 + *(int32_t*)(lsite + 3) == (uint8_t*)lock,
+           "glare: its LockRect call at 0x6c918 calls fastdxt_glare_lock");
+    GCHECK(usite[0] == 0x57 && usite[1] == 0xE8 && usite + 6 + *(int32_t*)(usite + 2) == (uint8_t*)unlock,
+           "glare: its UnlockRect call at 0x6c966 calls fastdxt_glare_unlock");
     IDirect3DSurface8 *rt = NULL, *sys = NULL, *bb = NULL;
     IDirect3DDevice8_CreateRenderTarget(dev, 16, 16, D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, FALSE, &rt);
     IDirect3DDevice8_CreateImageSurface(dev, 16, 16, D3DFMT_X8R8G8B8, &sys);
@@ -165,9 +173,9 @@ static int GlareTest(unsigned char* base, HMODULE m) {
             RECT r = { 0, 0, 16, 16 };
             HRESULT h = copy(dev, rt, &r, 1, sys, NULL);
             D3DLOCKED_RECT l; got[phase][f] = 0;
-            if (SUCCEEDED(h) && SUCCEEDED(IDirect3DSurface8_LockRect(sys, &l, NULL, D3DLOCK_READONLY))) {
+            if (SUCCEEDED(h) && SUCCEEDED(lock(sys, &l, &r, D3DLOCK_READONLY))) {
                 got[phase][f] = ((uint32_t*)((uint8_t*)l.pBits + 7 * l.Pitch))[9] & 0xffffff;
-                IDirect3DSurface8_UnlockRect(sys);
+                unlock(sys);
             }
             IDirect3DDevice8_Present(dev, NULL, NULL, NULL, NULL);
             frame();
@@ -178,16 +186,21 @@ static int GlareTest(unsigned char* base, HMODULE m) {
     GCHECK(got[1][7] == 0x0000ff, "glare: blue read back once the GPU is done (%06x)", got[1][7]);
     int late = 0; while (late < 8 && got[1][late] != 0x0000ff) late++;
     GCHECK(late >= 1 && late <= 5, "glare: a few frames late, not waited for (%d)", late);
-    GCHECK(glare(base, 0) == 1 && memcmp(site, orig, 7) == 0, "glare off: the game's call back exactly");
+    // the game's surface itself still holds the last colour the game's own copy put there (red): served from fastdxt's memory since
+    D3DLOCKED_RECT ls; uint32_t own = 0;
+    if (SUCCEEDED(IDirect3DSurface8_LockRect(sys, &ls, NULL, D3DLOCK_READONLY))) { own = ((uint32_t*)((uint8_t*)ls.pBits + 7 * ls.Pitch))[9] & 0xffffff; IDirect3DSurface8_UnlockRect(sys); }
+    GCHECK(own == 0xff0000, "glare: the game's surface not written once served (%06x)", own);
+    GCHECK(glare(base, 0) == 1 && memcmp(site, orig, 7) == 0 && memcmp(lsite, lorig, 7) == 0 && memcmp(usite, uorig, 6) == 0,
+           "glare off: the game's three calls back exactly");
     // off: the copy is the game's own (straight through)
     RECT r = { 0, 0, 16, 16 };
     IDirect3DDevice8_SetRenderTarget(dev, rt, NULL);
     IDirect3DDevice8_Clear(dev, 0, NULL, D3DCLEAR_TARGET, 0xff00ff00, 1, 0);
     IDirect3DDevice8_SetRenderTarget(dev, bb, NULL);
     D3DLOCKED_RECT l; uint32_t g = 0;
-    if (SUCCEEDED(copy(dev, rt, &r, 1, sys, NULL)) && SUCCEEDED(IDirect3DSurface8_LockRect(sys, &l, NULL, D3DLOCK_READONLY))) {
+    if (SUCCEEDED(copy(dev, rt, &r, 1, sys, NULL)) && SUCCEEDED(lock(sys, &l, &r, D3DLOCK_READONLY))) {
         g = ((uint32_t*)((uint8_t*)l.pBits + 7 * l.Pitch))[9] & 0xffffff;
-        IDirect3DSurface8_UnlockRect(sys);
+        unlock(sys);
     }
     GCHECK(g == 0x00ff00, "glare off: copied straight through (%06x)", g);
     printf("%d failed\n", fails);

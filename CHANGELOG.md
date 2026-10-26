@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.9 (2026-10-26)
+
+- The light glare fix in 1.8 still waited: it wrote each light's earlier sample into the game's surface, and DXVK
+  made that lock wait for the copies queued into the surface before. The game's LockRect (0x6c918) and UnlockRect
+  (0x6c966) calls there now go to fastdxt too: a surface given a sample hands the game fastdxt's own copy of it, so
+  the game's surface is not touched at all.
+- `/fastdxt profile` also lists, for samples where the game is waiting, the nearest return address in d3d8.dll,
+  d3d9.dll and fastdxt, and the light glare's counts.
+
 ## 1.8 (2026-10-26)
 
 - Light glare without waiting for the GPU (on by default; `/fastdxt glare off` to compare). For each light, the game

@@ -25,6 +25,10 @@ static int modof(DWORD a) { for (int i = 0; i < p_nmods; i++) if (a - p_mods[i].
 typedef struct { DWORD key; int n; } Ent;
 #define HN 32768
 static Ent h_ip[HN], h_call[HN], h_game[HN];
+/* for samples where the thread is waiting (in ntdll or KERNELBASE): the nearest return address in each of these */
+static const char *const kWaitIn[3] = { "d3d8.dll", "d3d9.dll", "fastdxt" };
+static Ent h_wait[3][HN];
+void fastdxt_glare_stats(double *out);   /* glare.c */
 static int m_n[512], m_from[512][512];
 static void add(Ent *h, DWORD k) { unsigned i = (k * 2654435761u) % HN; for (int t = 0; t < HN && h[i].n && h[i].key != k; t++) i = (i + 1) % HN; h[i].key = k; h[i].n++; }
 static int cmp(const void *a, const void *b) { return ((const Ent *)b)->n - ((const Ent *)a)->n; }
@@ -34,7 +38,7 @@ static ULONGLONG cpu(HANDLE t) { FILETIME c, e, k, u; GetThreadTimes(t, &c, &e, 
 
 static DWORD WINAPI prof_thread(void *unused) {
     (void)unused;
-    memset(h_ip, 0, sizeof h_ip); memset(h_call, 0, sizeof h_call); memset(h_game, 0, sizeof h_game);
+    memset(h_ip, 0, sizeof h_ip); memset(h_call, 0, sizeof h_call); memset(h_game, 0, sizeof h_game); memset(h_wait, 0, sizeof h_wait);
     memset(m_n, 0, sizeof m_n); memset(m_from, 0, sizeof m_from); p_nmods = 0;
     HANDLE sn = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, 0);
     MODULEENTRY32 me = { .dwSize = sizeof me };
@@ -45,6 +49,12 @@ static DWORD WINAPI prof_thread(void *unused) {
     CloseHandle(sn);
     int game = -1;
     for (int i = 0; i < p_nmods; i++) if (!_stricmp(p_mods[i].name, "FFXiMain.dll")) game = i;
+    int waitmod[3] = { -1, -1, -1 }, ntdll = -1, kbase = -1;
+    for (int i = 0; i < p_nmods; i++) {
+        for (int j = 0; j < 3; j++) if (!_strnicmp(p_mods[i].name, kWaitIn[j], strlen(kWaitIn[j]))) waitmod[j] = i;
+        if (!_stricmp(p_mods[i].name, "ntdll.dll")) ntdll = i;
+        if (!_stricmp(p_mods[i].name, "KERNELBASE.dll")) kbase = i;
+    }
     HANDLE t = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, g_prof_tid);
     FILE *f = fopen(g_prof_path, "w");
     if (!t || !f) { if (t) CloseHandle(t); if (f) fclose(f); InterlockedExchange(&g_prof_busy, 0); return 0; }
@@ -73,8 +83,8 @@ static DWORD WINAPI prof_thread(void *unused) {
         int m = modof(cx.Eip);
         add(h_ip, cx.Eip);
         if (m >= 0) m_n[m]++;
-        int seen_other = 0, seen_game = m == game;
-        for (unsigned i = 0; i < got / 4 && !(seen_other && seen_game); i++) {
+        int seen_other = 0, seen_game = m == game, waiting = m >= 0 && (m == ntdll || m == kbase), seen_w = waiting ? 0 : 7;
+        for (unsigned i = 0; i < got / 4 && !(seen_other && seen_game && seen_w == 7); i++) {
             int mm = modof(stk[i]);
             if (mm < 0) continue;
             const uint8_t *c = (const uint8_t *)(uintptr_t)stk[i];
@@ -84,6 +94,7 @@ static DWORD WINAPI prof_thread(void *unused) {
             if (!call) continue;
             if (!seen_other && mm != m) { add(h_call, stk[i]); if (m >= 0) m_from[m][mm]++; seen_other = 1; }
             if (!seen_game && mm == game) { add(h_game, stk[i]); seen_game = 1; }
+            for (int j = 0; j < 3; j++) if (!(seen_w & 1 << j) && mm == waitmod[j]) { add(h_wait[j], stk[i]); seen_w |= 1 << j; }
         }
         Sleep(1);
     }
@@ -107,6 +118,13 @@ static DWORD WINAPI prof_thread(void *unused) {
     }
     char b[96];
     qsort(h_ip, HN, sizeof h_ip[0], cmp); qsort(h_call, HN, sizeof h_call[0], cmp); qsort(h_game, HN, sizeof h_game[0], cmp);
+    for (int j = 0; j < 3; j++) qsort(h_wait[j], HN, sizeof h_wait[j][0], cmp);
+    double gs[5]; fastdxt_glare_stats(gs);
+    fprintf(f, "\nlight glare: %s, %g read last frame, %g in all, last passed on: reason %g formats %g\n", gs[0] ? "on" : "off", gs[1], gs[2], gs[3], gs[4]);
+    for (int j = 0; j < 3; j++) {
+        fprintf(f, "\nwhile waiting, the nearest return address in %s:\n", kWaitIn[j]);
+        for (int i = 0; i < 12 && h_wait[j][i].n; i++) { name(b, sizeof b, h_wait[j][i].key); fprintf(f, "  %5d  %s\n", h_wait[j][i].n, b); }
+    }
     fprintf(f, "\nbusiest addresses:\n");
     for (int i = 0; i < 40 && h_ip[i].n; i++) { name(b, sizeof b, h_ip[i].key); fprintf(f, "  %5d  %s\n", h_ip[i].n, b); }
     fprintf(f, "\ncalls into another module (return addresses):\n");

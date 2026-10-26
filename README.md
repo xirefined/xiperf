@@ -54,10 +54,18 @@ copies it into a system-memory surface (CopyRects, 0x6c8fd) and locks that strai
 brightness. The lock waits for the GPU to finish everything queued before it. Al Zahbi has fifty and more lights in
 view: the game's thread spent about 60% of its time in that wait, at 40-50 fps (`/fastdxt profile`).
 
-fastdxt rewrites the call (`mov ecx,[eax]; push edx; push eax; call [ecx+70h]`, 7 bytes) as
-`push edx; push eax; call fastdxt_glare_copy`, which takes the same arguments. It copies the sample into a surface
-of its own and writes into the game's surface, from the CPU, that light's sample from 3 frames before, so the game's
-lock does not wait. Its own surfaces are read 3 frames later, when the GPU is done with them. A glare's brightness
+fastdxt rewrites the three calls, each keeping its pushes and calling fastdxt directly with the same arguments:
+
+| Site | Game's code | Becomes |
+|---|---|---|
+| 0x6c8f9 | `mov ecx,[eax]; push edx; push eax; call [ecx+70h]` (CopyRects) | `push edx; push eax; call fastdxt_glare_copy` |
+| 0x6c918 | `mov edx,[edi]; push eax; push edi; call [edx+24h]` (LockRect) | `push eax; push edi; call fastdxt_glare_lock` |
+| 0x6c966 | `mov eax,[edi]; push edi; call [eax+28h]` (UnlockRect) | `push edi; call fastdxt_glare_unlock` |
+
+The copy goes into a surface of fastdxt's own (DXVK only queues it). For the game's surface, fastdxt keeps that
+light's sample from 3 frames before in its own memory, and the lock hands the game that memory: the game's surface is
+not touched, so nothing waits. (1.8 wrote the sample into the game's surface instead, and DXVK made that lock wait.)
+fastdxt's own surfaces are read 3 frames later, when the GPU is done with them. A glare's brightness
 follows about 4 frames late; nothing else changes. Lights are matched by their order in the frame. Until there is a
 sample for a light, the game's own copy is made, and waited for, as before.
 
