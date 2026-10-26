@@ -21,7 +21,7 @@
 
 addon.name      = 'xiperf';
 addon.author    = 'petreman';
-addon.version   = '2.1';
+addon.version   = '2.2';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU for light glare, a stall sampler and a profiler.';
 addon.link      = '';
 
@@ -84,9 +84,9 @@ local function status()
     lib.xiperf_stats(s);
     say(('encoder %s, no-compression %s; blocks DXT1 %d, DXT3 %d, DXT5 %d in %.1f ms; bump maps %d texels in %.1f ms; address space %.0f of %.0f MB; long frames logged %d')
         :fmt(s[4] == 1 and 'ON' or 'off', s[7] == 1 and 'ON' or 'off', s[0], s[1], s[2], s[3], s[8], s[9], s[5], s[6], lib.xiperf_long_frames()));
-    local g = ffi.new('double[5]');
+    local g = ffi.new('double[6]');
     lib.xiperf_glare_stats(g);
-    say(('light glare without waiting %s: %d read last frame, %d in all%s'):fmt(g[0] == 1 and 'ON' or 'off', g[1], g[2],
+    say(('light glare without waiting %s: %d read last frame, %d in all, %d new lights%s'):fmt(g[0] == 1 and 'ON' or 'off', g[1], g[2], g[5],
         g[3] ~= 0 and (' (last passed on: reason %d, formats %d)'):fmt(g[3], g[4]) or ''));
 end
 

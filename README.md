@@ -68,8 +68,9 @@ light's sample from 3 frames before in its own memory, and the lock hands the ga
 not touched, so nothing waits. (1.8 wrote the sample into the game's surface instead, and DXVK made that lock wait.)
 xiperf's own surfaces are read 3 frames later, when the GPU is done with them. A glare's brightness
 follows about 4 frames late; nothing else changes. Samples are kept per light: the game's function runs with the
-light's object in ebp, which `xiperf_glare_copy` (a two-instruction stub) notes before the copy. Until there is a
-sample for a light, the game's own copy is made, and waited for, as before.
+light's object in ebp, which `xiperf_glare_copy` (a two-instruction stub) notes before the copy. A light seen for the
+first time gets a blank sample (not visible) until its own comes back, so it too appears about 4 frames late instead
+of making the game wait.
 
 ### Profile
 

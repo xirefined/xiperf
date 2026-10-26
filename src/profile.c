@@ -176,8 +176,8 @@ static DWORD WINAPI prof_thread(void *unused) {
     char b[96];
     qsort(h_ip, HN, sizeof h_ip[0], cmp); qsort(h_call, HN, sizeof h_call[0], cmp); qsort(h_game, HN, sizeof h_game[0], cmp);
     for (int j = 0; j < 3; j++) qsort(h_wait[j], HN, sizeof h_wait[j][0], cmp);
-    double gs[5]; xiperf_glare_stats(gs);
-    fprintf(f, "\nlight glare: %s, %g read last frame, %g in all, last passed on: reason %g formats %g\n", gs[0] ? "on" : "off", gs[1], gs[2], gs[3], gs[4]);
+    double gs[6]; xiperf_glare_stats(gs);
+    fprintf(f, "\nlight glare: %s, %g read last frame, %g in all, %g new lights, last passed on: reason %g formats %g\n", gs[0] ? "on" : "off", gs[1], gs[2], gs[5], gs[3], gs[4]);
     for (int j = 0; j < 3; j++) {
         fprintf(f, "\nwhile waiting, the nearest return address in %s:\n", kWaitIn[j]);
         for (int i = 0; i < 12 && h_wait[j][i].n; i++) { name(b, sizeof b, h_wait[j][i].key); fprintf(f, "  %5d  %s\n", h_wait[j][i].n, b); }

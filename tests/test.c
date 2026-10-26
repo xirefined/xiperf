@@ -178,7 +178,7 @@ static int GlareTest(unsigned char* base, HMODULE m) {
     #define READ_LIGHT(obj, from, out) do { CopyArgs ca_ = { obj, dev, from, &r, sys, (void*)copy }; D3DLOCKED_RECT l_; out = 0; \
         if (SUCCEEDED(CopyAs(&ca_)) && SUCCEEDED(lock(sys, &l_, &r, D3DLOCK_READONLY))) { out = ((uint32_t*)((uint8_t*)l_.pBits + 7 * l_.Pitch))[9] & 0xffffff; unlock(sys); } } while (0)
     uint32_t got[2][8];
-    double st[5] = { 0 };
+    double st[6] = { 0 };
     for (int phase = 0; phase < 2; phase++)
         for (int f = 0; f < 8; f++) {
             IDirect3DDevice8_SetRenderTarget(dev, rt, NULL);
@@ -206,14 +206,14 @@ static int GlareTest(unsigned char* base, HMODULE m) {
     }
     GCHECK(served && !wrong, "glare: each light keeps its own sample when the order changes (%d of %d frames wrong)", wrong, served);
     GCHECK(st[0] == 1 && st[1] == 1, "glare: on, one sample a frame (%g)", st[1]);
-    GCHECK(got[0][0] == 0xff0000 && got[0][7] == 0xff0000, "glare: red read back (first %06x, last %06x)", got[0][0], got[0][7]);
+    GCHECK(got[0][0] == 0 && got[0][7] == 0xff0000, "glare: a new light blank at first, then red read back (first %06x, last %06x)", got[0][0], got[0][7]);
     GCHECK(got[1][7] == 0x0000ff, "glare: blue read back once the GPU is done (%06x)", got[1][7]);
     int late = 0; while (late < 8 && got[1][late] != 0x0000ff) late++;
     GCHECK(late >= 1 && late <= 5, "glare: a few frames late, not waited for (%d)", late);
-    // the game's surface itself still holds the last colour the game's own copy put there (white: light B's first frames, before it had a sample)
+    // the game's own copy never made: its surface holds neither colour
     D3DLOCKED_RECT ls; uint32_t own = 0;
     if (SUCCEEDED(IDirect3DSurface8_LockRect(sys, &ls, NULL, D3DLOCK_READONLY))) { own = ((uint32_t*)((uint8_t*)ls.pBits + 7 * ls.Pitch))[9] & 0xffffff; IDirect3DSurface8_UnlockRect(sys); }
-    GCHECK(own == 0xffffff, "glare: the game's surface not written once served (%06x)", own);
+    GCHECK(own != 0xffffff && own != 0xff0000 && own != 0x0000ff, "glare: the game's surface never written, nor waited for (%06x)", own);
     GCHECK(glare(base, 0) == 1 && memcmp(site, orig, 7) == 0 && memcmp(lsite, lorig, 7) == 0 && memcmp(usite, uorig, 6) == 0,
            "glare off: the game's three calls back exactly");
     // off: the copy is the game's own (straight through)

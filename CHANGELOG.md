@@ -1,5 +1,12 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.2 (2026-10-26)
+
+- No hitches from lights coming into view. A light seen for the first time had the game's own read-back, waited for
+  (2.1 profile: the bursts of 21-24 ms frames walking into a new area). It is given a blank sample (not visible) now
+  until its own comes back, a few frames on: it shows up that late, as every light's brightness already follows.
+  `/xiperf` and the profile count the new lights.
+
 ## 2.1 (2026-10-26)
 
 - `/xiperf profile` also records every frame's time: median, 95% and 99%, the worst, how many were over 20, 25, 33

@@ -15,8 +15,10 @@
 // later, when the GPU is long done with them. A glare's brightness follows a few frames late; nothing else changes.
 // Each sample is kept for its light: the game's function runs with the light's object in ebp, which the copy's
 // entry stub notes (1.9 matched lights by their order in the frame, and a light given another's sample flickered as
-// lights came into view or the order changed). Until there is a sample for a light, the game's own copy and lock are
-// made, and waited for, as before.
+// lights came into view or the order changed). A light seen for the first time is given a blank sample (not visible)
+// until its own is read back, GL_LAG frames on: 2.1 made the game's own copy and lock for it, and waited, and walking
+// into a new area brought a burst of new lights (the hitches). It shows up those few frames late, as every light's
+// brightness already follows. (The same check may decide whether a character is drawn: one appears as late.)
 #include <windows.h>
 #include <d3d8.h>
 #include <stdint.h>
@@ -46,7 +48,7 @@ static Light* g_cur;                                 // the light the game is co
 const void* volatile g_glare_light;                  // ebp at the game's CopyRects call (entry stub)
 static uint8_t* g_gbase;
 static int g_on;
-static double g_total, g_why_fmt;
+static double g_total, g_why_fmt, g_new;
 static int g_why;                    // why the last call was passed on unchanged (0 none; see xiperf_glare_copy)
 
 static int Bpp(D3DFORMAT f) {
@@ -83,9 +85,16 @@ __attribute__((used)) static HRESULT __stdcall glare_copy(IDirect3DDevice8* dev,
     D3DSURFACE_DESC td;
     if (*st && (FAILED(IDirect3DSurface8_GetDesc(*st, &td)) || td.Format != dd.Format)) { IDirect3DSurface8_Release(*st); *st = NULL; }
     if (!*st && FAILED(IDirect3DDevice8_CreateImageSurface(dev, 16, 16, dd.Format, st))) *st = NULL;
-    if (*st && SUCCEEDED(IDirect3DDevice8_CopyRects(dev, src, r, 1, *st, NULL))) g_n[g_slot] = i + 1;
+    int queued = *st && SUCCEEDED(IDirect3DDevice8_CopyRects(dev, src, r, 1, *st, NULL));
+    if (queued) g_n[g_slot] = i + 1; else g_stkey[g_slot][i] = NULL;   // (nothing to read back for this one)
     Light* l = FindLight(g_glare_light, 0);
-    if (!l || l->fmt != dd.Format) return IDirect3DDevice8_CopyRects(dev, src, r, n, dst, pt);   // no sample yet: the game's own copy
+    if (!l || l->fmt != dd.Format) {
+        // new: a blank sample until its own comes back (only when that is on its way: else the game's own copy)
+        if (!queued || !g_glare_light || !(l = FindLight(g_glare_light, 1))) return IDirect3DDevice8_CopyRects(dev, src, r, n, dst, pt);
+        memset(l->d, 0, sizeof l->d);
+        l->fmt = dd.Format; l->bpp = bpp;
+        g_new++;
+    }
     l->used = g_fr;
     g_cur = l;
     return D3D_OK;
@@ -119,7 +128,7 @@ void glare_frame(void) {
         D3DSURFACE_DESC d;
         D3DLOCKED_RECT lr;
         Light* l;
-        if (!st || FAILED(IDirect3DSurface8_GetDesc(st, &d)) || !(l = FindLight(g_stkey[k][i], 1)) ||
+        if (!st || !g_stkey[k][i] || FAILED(IDirect3DSurface8_GetDesc(st, &d)) || !(l = FindLight(g_stkey[k][i], 1)) ||
             FAILED(IDirect3DSurface8_LockRect(st, &lr, NULL, D3DLOCK_READONLY))) continue;
         int bpp = Bpp(d.Format);
         for (int y = 0; y < 16; y++) memcpy(l->d + y * 16 * bpp, (const uint8_t*)lr.pBits + y * lr.Pitch, 16 * bpp);
@@ -176,5 +185,5 @@ EXPORT int xiperf_glare(void* base, int on) {
     return 1;
 }
 // out[0] on, out[1] samples last frame, out[2] samples in all, out[3] why the last one passed on was (0 none),
-// out[4] its formats (source * 1000 + destination) (pass at least 5 doubles)
-EXPORT void xiperf_glare_stats(double* out) { out[0] = g_on; out[1] = g_last; out[2] = g_total; out[3] = g_why; out[4] = g_why_fmt; }
+// out[4] its formats (source * 1000 + destination), out[5] lights seen for the first time (pass at least 6 doubles)
+EXPORT void xiperf_glare_stats(double* out) { out[0] = g_on; out[1] = g_last; out[2] = g_total; out[3] = g_why; out[4] = g_why_fmt; out[5] = g_new; }
