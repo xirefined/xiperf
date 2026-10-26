@@ -111,6 +111,19 @@ In game, on a Port Bastok zone-in in one session:
 The encoder alone did not shorten that freeze much: the rest was the game's own loading. No compression cut it by
 2.6x.
 
+Walking in Al Zahbi with the light glare fix on (2.2, `/xiperf profile 30`, 120 fps cap; one walk each, so not the
+same route), compression on against off:
+
+| Setting | Slow frames (over ~12.6 ms) in 30 s | 95% | 99% | Worst | Game thread busy |
+|---|---|---|---|---|---|
+| No compression | 47 | 9.1 ms | 14.1 ms | 17.7 ms | 65% |
+| Compression (xiperf's encoder) | 20 | 9.8 ms | 11.3 ms | 19.4 ms | 79% |
+
+The slow frames that are left are the game creating textures as new models and gear load (FFXiMain 0x2d3033:
+D3DX's call to CreateTexture). Uncompressed textures are 4x the data for DXVK to allocate and upload, so with
+compression the single-frame hitches came less than half as often, for more CPU spent encoding. No compression stays
+the default for its sharper textures (the user's choice, 2026-10-26); `/xiperf uncompressed off` is the smoother one.
+
 ## Commands
 
 | Command | Effect |
