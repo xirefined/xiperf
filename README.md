@@ -17,7 +17,7 @@ It patches nothing on any other FFXiMain.dll build: it checks the bytes at every
 |---|---|---|
 | Faster DXT encoder | on | D3DX's DXT1, DXT3 and DXT5 block encoders jump to xiperf's: 3-4x faster, lower colour error, same block format and memory |
 | Faster bump maps | on | The height-map to normal-map generator (0x1e0a0) is replaced by an SSE copy giving identical texels, about 5x faster |
-| No compression | on (remembered) | Textures stay uncompressed: no encoding at all, sharper, 4x the memory per texture (2x for 16-bit) |
+| Compression off | on (remembered; `/xiperf compression on` turns compression back on) | Textures stay uncompressed: no encoding at all, sharper, 4x the memory per texture (2x for 16-bit) |
 | Light glare without waiting | on | The game's per-light 16x16 brightness read-back is given the sample from a few frames before instead of waiting for the GPU |
 | Stall sampler | on, 50 ms | Frames over the threshold are written to `stalls.log`: where the game thread was, and what DXVK's threads and any other thread inside Direct3D were doing |
 
@@ -122,7 +122,7 @@ same route), compression on against off:
 The slow frames that are left are the game creating textures as new models and gear load (FFXiMain 0x2d3033:
 D3DX's call to CreateTexture). Uncompressed textures are 4x the data for DXVK to allocate and upload, so with
 compression the single-frame hitches came less than half as often, for more CPU spent encoding. No compression stays
-the default for its sharper textures (the user's choice, 2026-10-26); `/xiperf uncompressed off` is the smoother one.
+the default for its sharper textures (the user's choice, 2026-10-26); `/xiperf compression on` is the smoother one.
 
 ## Commands
 
@@ -130,7 +130,7 @@ the default for its sharper textures (the user's choice, 2026-10-26); `/xiperf u
 |---|---|
 | `/xiperf` | Status: blocks encoded per format, time spent, bump-map texels, address space, long frames logged |
 | `/xiperf off`, `/xiperf on` | Remove or restore the faster encoder and bump maps |
-| `/xiperf uncompressed on`, `/xiperf uncompressed off` | No compression for textures created from now on; remembered in `xiperf.cfg` |
+| `/xiperf compression off`, `/xiperf compression on` | Texture compression off (the default) or on, for textures created from now on; remembered in `xiperf.cfg` |
 | `/xiperf sample <ms>`, `/xiperf sample off` | Log frames longer than `<ms>` (default 50), or stop logging |
 | `/xiperf glare off`, `/xiperf glare on` | The light glare read back the game's way (waiting for the GPU), or without waiting (the default); not remembered |
 | `/xiperf profile [s]` | Where the game's time goes over `s` seconds (default 5), to `profile_<time>.txt` |

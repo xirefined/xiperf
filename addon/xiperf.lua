@@ -9,9 +9,10 @@
 *
 *   /xiperf                status: blocks encoded, time spent, address space, long frames logged
 *   /xiperf off | on       remove / put back the faster encoder
-*   /xiperf uncompressed on | off   (remembered in xiperf.cfg; on by default)
-*                           no compression at all for textures created from now on (fastest,
-*                           4x the memory per texture; FFXI is 32-bit: watch the address space)
+*   /xiperf compression off | on   (remembered in xiperf.cfg; off by default)
+*                           off: no texture compression for textures created from now on (sharper, shorter
+*                           loading freezes, 4x the memory per texture; FFXI is 32-bit: watch the address
+*                           space); on: the game compresses them (xiperf's faster encoder; fewer small hitches)
 *   /xiperf mark <label>   a timestamped label (and the draw distances) in marks.log, for setting sweeps
 *   /xiperf sample <ms> | off
 *                           log frames longer than <ms> (default 50) to stalls.log, or stop
@@ -21,7 +22,7 @@
 
 addon.name      = 'xiperf';
 addon.author    = 'petreman';
-addon.version   = '2.2';
+addon.version   = '2.3';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU for light glare, a stall sampler and a profiler.';
 addon.link      = '';
 
@@ -48,17 +49,18 @@ local dir = addon.path:gsub('[\\/]+$', '');
 local log = dir .. '\\stalls.log';
 local cfg = dir .. '\\xiperf.cfg';
 
--- The no-compression choice, kept across reloads and restarts (on unless turned off).
-local function want_uncompressed()
+-- Texture compression, kept across reloads and restarts (off unless turned on). Before 2.3 the file said
+-- uncompressed=0 for compression on.
+local function want_compression()
     local f = io.open(cfg, 'r');
-    if (f == nil) then return true; end
+    if (f == nil) then return false; end
     local t = f:read('*a') or '';
     f:close();
-    return not t:find('uncompressed=0', 1, true);
+    return t:find('compression=on', 1, true) ~= nil or t:find('uncompressed=0', 1, true) ~= nil;
 end
-local function save_uncompressed(on)
+local function save_compression(on)
     local f = io.open(cfg, 'w');
-    if (f ~= nil) then f:write(on and 'uncompressed=1\n' or 'uncompressed=0\n'); f:close(); end
+    if (f ~= nil) then f:write(on and 'compression=on\n' or 'compression=off\n'); f:close(); end
 end
 
 local function say(msg) print(chat.header(addon.name):append(chat.message(msg))); end
@@ -82,8 +84,8 @@ end
 local function status()
     local s = ffi.new('double[10]');
     lib.xiperf_stats(s);
-    say(('encoder %s, no-compression %s; blocks DXT1 %d, DXT3 %d, DXT5 %d in %.1f ms; bump maps %d texels in %.1f ms; address space %.0f of %.0f MB; long frames logged %d')
-        :fmt(s[4] == 1 and 'ON' or 'off', s[7] == 1 and 'ON' or 'off', s[0], s[1], s[2], s[3], s[8], s[9], s[5], s[6], lib.xiperf_long_frames()));
+    say(('encoder %s, compression %s; blocks DXT1 %d, DXT3 %d, DXT5 %d in %.1f ms; bump maps %d texels in %.1f ms; address space %.0f of %.0f MB; long frames logged %d')
+        :fmt(s[4] == 1 and 'ON' or 'off', s[7] == 1 and 'off' or 'ON', s[0], s[1], s[2], s[3], s[8], s[9], s[5], s[6], lib.xiperf_long_frames()));
     local g = ffi.new('double[6]');
     lib.xiperf_glare_stats(g);
     say(('light glare without waiting %s: %d read last frame, %d in all, %d new lights%s'):fmt(g[0] == 1 and 'ON' or 'off', g[1], g[2], g[5],
@@ -112,8 +114,8 @@ ashita.events.register('load', 'load_cb', function ()
     if (r == 1) then say('faster texture encoder on.');
     elseif (r == 0) then say('this FFXiMain.dll is not the build xiperf knows; nothing changed.');
     else say('could not patch (a thread was inside the encoder); try /xiperf on.'); end
-    if (want_uncompressed()) then
-        if (lib.xiperf_uncompressed(nil, 1) == 1) then say('no compression ON (textures created from now on). /xiperf uncompressed off to change.'); end
+    if (not want_compression()) then
+        if (lib.xiperf_uncompressed(nil, 1) == 1) then say('texture compression off (textures created from now on). /xiperf compression on to change.'); end
     end
     if (lib.xiperf_sampler_start(log, 50) == 1) then say('logging frames over 50 ms to ' .. log); end
     if (lib.xiperf_glare(nil, 1) == 1) then say('light glare read without waiting for the GPU.'); end
@@ -140,12 +142,12 @@ ashita.events.register('command', 'command_cb', function (e)
     local a2 = (args[2] or ''):lower();
     if (a2 == 'off') then say(lib.xiperf_uninstall() == 1 and 'encoder off (the game\'s own again).' or 'could not undo; try again.');
     elseif (a2 == 'on') then say(lib.xiperf_install(nil) == 1 and 'encoder on.' or 'could not patch.');
-    elseif (a2 == 'uncompressed') then
+    elseif (a2 == 'compression') then
         local on = (args[3] or ''):lower() == 'on';
-        local r = lib.xiperf_uncompressed(nil, on and 1 or 0);
+        local r = lib.xiperf_uncompressed(nil, on and 0 or 1);
         if (r == 1) then
-            save_uncompressed(on);
-            say('no compression ' .. (on and 'ON for textures created from now on' or 'off') .. ' (remembered)');
+            save_compression(on);
+            say('texture compression ' .. (on and 'on' or 'off') .. ' for textures created from now on (remembered)');
         elseif (r == 0) then say('this FFXiMain.dll is not the build xiperf knows; nothing changed.');
         else say('could not patch right now; try again.'); end
     elseif (a2 == 'glare') then

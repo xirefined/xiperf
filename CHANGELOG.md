@@ -1,5 +1,11 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.3 (2026-10-26)
+
+- `/xiperf uncompressed on | off` is `/xiperf compression off | on` now (off, the default, is what "uncompressed on"
+  was). `xiperf.cfg` says `compression=on` or `compression=off`; the old `uncompressed=0` is still read as
+  compression on. The status line says "compression on/off".
+
 ## 2.2 (2026-10-26)
 
 - No hitches from lights coming into view. A light seen for the first time had the game's own read-back, waited for
