@@ -1,5 +1,11 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.4 (2026-10-26)
+
+- `/xiperf profile` also times the textures the game makes while it runs (the devices CreateTexture, and
+  textures LockRect and UnlockRect, hooked for the run only): how many, of which sizes, formats and pools, how long
+  making and filling them took, and how much of that fell in the slow frames.
+
 ## 2.3 (2026-10-26)
 
 - `/xiperf uncompressed on | off` is `/xiperf compression off | on` now (off, the default, is what "uncompressed on"

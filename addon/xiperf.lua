@@ -22,7 +22,7 @@
 
 addon.name      = 'xiperf';
 addon.author    = 'petreman';
-addon.version   = '2.3';
+addon.version   = '2.4';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU for light glare, a stall sampler and a profiler.';
 addon.link      = '';
 
@@ -41,7 +41,7 @@ ffi.cdef[[
     int xiperf_long_frames(void);
     int xiperf_glare(void* base, int on);
     void xiperf_glare_stats(double* out);
-    int xiperf_profile(const char* path, int ms);
+    int xiperf_profile(const char* path, int ms, void* dev);
 ]]
 
 local lib = nil;
@@ -158,7 +158,7 @@ ashita.events.register('command', 'command_cb', function (e)
     elseif (a2 == 'profile') then
         local secs = math.max(1, math.min(60, tonumber(args[3] or '') or 30));
         local p = ('%s\\profile_%s.txt'):fmt(dir, os.date('%Y%m%d_%H%M%S'));
-        if (lib.xiperf_profile(p, secs * 1000) == 0) then say(('profiling the game for %d s, to %s'):fmt(secs, p));
+        if (lib.xiperf_profile(p, secs * 1000, ffi.cast('void*', AshitaCore:GetDirect3DDevice())) == 0) then say(('profiling the game for %d s, to %s'):fmt(secs, p));
         else say('a profile is already running.'); end
     elseif (a2 == 'mark') then
         local label = e.command:match('^%S+%s+%S+%s+(.+)$') or 'unnamed';

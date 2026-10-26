@@ -227,6 +227,37 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         unlock(sys);
     }
     GCHECK(g == 0x00ff00, "glare off: copied straight through (%06x)", g);
+    // profile with the device: textures made and filled during it are counted, by kind; the hooks come off after
+    {
+        typedef int (*ProfFn)(const char*, int, void*);
+        ProfFn prof = (ProfFn)GetProcAddress(m, "xiperf_profile");
+        void** dvt = *(void***)dev; void* ct0 = dvt[20];
+        char pp[MAX_PATH]; GetTempPathA(MAX_PATH, pp); strcat(pp, "xiperf-test-texprofile.txt"); DeleteFileA(pp);
+        int ok = prof && prof(pp, 800, dev) == 0;
+        for (int k = 0; k < 30; k++) {
+            if (k % 3 == 0) {
+                IDirect3DTexture8* t = NULL;
+                if (SUCCEEDED(IDirect3DDevice8_CreateTexture(dev, 64, 32, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t)) && t) {
+                    D3DLOCKED_RECT l;
+                    if (SUCCEEDED(IDirect3DTexture8_LockRect(t, 0, &l, NULL, 0))) { memset(l.pBits, 0x7f, l.Pitch * 32); IDirect3DTexture8_UnlockRect(t, 0); }
+                    IDirect3DTexture8_Release(t);
+                }
+            }
+            Sleep(16);
+            frame();
+        }
+        Sleep(1200);
+        char txt[16384] = { 0 };
+        FILE* pf = fopen(pp, "rb");
+        if (pf) { fread(txt, 1, sizeof(txt) - 1, pf); fclose(pf); }
+        const char* tm = strstr(txt, "textures made: ");
+        int made = tm ? atoi(tm + 15) : -1;
+        const char* lk = strstr(txt, "texture locks: ");
+        int locks = lk ? atoi(lk + 15) : -1;
+        GCHECK(ok && made == 10 && locks == 10 && strstr(txt, "  64x32 ") && strstr(txt, "A8R8G8B8") && strstr(txt, "managed"),
+               "profile: 10 textures made and filled counted, by kind (made %d, locks %d)", made, locks);
+        GCHECK(dvt[20] == ct0, "profile: CreateTexture back as it was after the run");
+    }
     printf("%d failed\n", fails);
     return fails ? 1 : 0;
 }
@@ -471,12 +502,12 @@ int main(int argc, char** argv) {
     }
     // profile: frames of 16 ms with one of 60 in the middle: the frame times and that one slow frame reported
     {
-        typedef int (*ProfFn)(const char*, int);
+        typedef int (*ProfFn)(const char*, int, void*);
         typedef void (*VoidFn)(void);
         ProfFn prof = (ProfFn)GetProcAddress(m, "xiperf_profile");
         VoidFn pframe = (VoidFn)GetProcAddress(m, "xiperf_frame");
         char pp[MAX_PATH]; GetTempPathA(MAX_PATH, pp); strcat(pp, "xiperf-test-profile.txt"); DeleteFileA(pp);
-        int ok = prof && pframe && prof(pp, 1500) == 0;
+        int ok = prof && pframe && prof(pp, 1500, NULL) == 0;
         timeBeginPeriod(1);
         for (int k = 0; k < 60; k++) { Sleep(k == 30 ? 60 : 16); pframe(); }
         timeEndPeriod(1);

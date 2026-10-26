@@ -5,7 +5,12 @@
 // take a lock (the heap, stdio) is called: the suspended thread may hold it. The report (CPU per thread, time by
 // module, the busiest addresses, who called into each module, and the game's code under each sample) is written
 // when it is done. Unlike the stall sampler, it covers every frame, not just long ones.
+//
+// While it runs, the device's CreateTexture and textures' LockRect and UnlockRect are also timed (a vtable entry each,
+// put on top of what is there for the run and taken off after): how many textures the game makes, of which sizes and
+// formats, and how long making and filling them takes, per frame, so the slow frames can be set against the rest.
 #include <windows.h>
+#include <d3d8.h>
 #include <tlhelp32.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -47,6 +52,85 @@ void profile_frame(void) {
     if (g_pf_last && g_pf_n < PFR_MAX) { g_pf_ms[g_pf_n] = (t.QuadPart - g_pf_last) * 1000.0 / fq.QuadPart; InterlockedIncrement(&g_pf_n); }
     g_pf_last = t.QuadPart;
 }
+/* texture timing (game thread only) */
+typedef HRESULT(__stdcall *CreateTex_t)(IDirect3DDevice8 *, UINT, UINT, UINT, DWORD, D3DFORMAT, D3DPOOL, IDirect3DTexture8 **);
+typedef HRESULT(__stdcall *TLock_t)(IDirect3DTexture8 *, UINT, D3DLOCKED_RECT *, const RECT *, DWORD);
+typedef HRESULT(__stdcall *TUnlock_t)(IDirect3DTexture8 *, UINT);
+static void **g_dvt, **g_tvt;
+static CreateTex_t g_ct_orig; static TLock_t g_tl_orig; static TUnlock_t g_tu_orig;
+static volatile int g_tx_on;
+static double g_pf_ct[PFR_MAX], g_pf_lk[PFR_MAX]; static int g_pf_cn[PFR_MAX];
+typedef struct { UINT w, h, lv; DWORD usage; D3DFORMAT fmt; D3DPOOL pool; int n; double ms, max; } TexKind;
+#define TK_MAX 96
+static TexKind g_tk[TK_MAX]; static int g_ntk;
+static double g_ct_ms, g_ct_max, g_lk_ms, g_lk_max, g_ul_ms, g_ul_max; static int g_ct_n, g_lk_n, g_ul_n, g_ct_fail;
+static double qms(void) { LARGE_INTEGER t, f; QueryPerformanceCounter(&t); QueryPerformanceFrequency(&f); return t.QuadPart * 1000.0 / f.QuadPart; }
+static void slot_put(void **vt, int i, void *fn) {
+    DWORD old;
+    if (!VirtualProtect(&vt[i], sizeof(void *), PAGE_EXECUTE_READWRITE, &old)) return;
+    vt[i] = fn;
+    VirtualProtect(&vt[i], sizeof(void *), old, &old);
+}
+static HRESULT __stdcall tx_lock(IDirect3DTexture8 *t, UINT lv, D3DLOCKED_RECT *lr, const RECT *r, DWORD fl) {
+    if (!g_tx_on) return g_tl_orig(t, lv, lr, r, fl);
+    double a = qms(); HRESULT hr = g_tl_orig(t, lv, lr, r, fl); double d = qms() - a;
+    g_lk_n++; g_lk_ms += d; if (d > g_lk_max) g_lk_max = d;
+    if (g_pf_n < PFR_MAX) g_pf_lk[g_pf_n] += d;
+    return hr;
+}
+static HRESULT __stdcall tx_unlock(IDirect3DTexture8 *t, UINT lv) {
+    if (!g_tx_on) return g_tu_orig(t, lv);
+    double a = qms(); HRESULT hr = g_tu_orig(t, lv); double d = qms() - a;
+    g_ul_n++; g_ul_ms += d; if (d > g_ul_max) g_ul_max = d;
+    if (g_pf_n < PFR_MAX) g_pf_lk[g_pf_n] += d;
+    return hr;
+}
+static HRESULT __stdcall tx_create(IDirect3DDevice8 *dev, UINT w, UINT h, UINT lv, DWORD usage, D3DFORMAT fmt, D3DPOOL pool, IDirect3DTexture8 **out) {
+    if (!g_tx_on) return g_ct_orig(dev, w, h, lv, usage, fmt, pool, out);
+    double a = qms(); HRESULT hr = g_ct_orig(dev, w, h, lv, usage, fmt, pool, out); double d = qms() - a;
+    if (FAILED(hr)) { g_ct_fail++; return hr; }
+    g_ct_n++; g_ct_ms += d; if (d > g_ct_max) g_ct_max = d;
+    if (g_pf_n < PFR_MAX) { g_pf_ct[g_pf_n] += d; g_pf_cn[g_pf_n]++; }
+    UINT lvs = out && *out ? IDirect3DTexture8_GetLevelCount(*out) : lv;
+    int k = 0;
+    while (k < g_ntk && !(g_tk[k].w == w && g_tk[k].h == h && g_tk[k].lv == lvs && g_tk[k].usage == usage && g_tk[k].fmt == fmt && g_tk[k].pool == pool)) k++;
+    if (k == g_ntk && g_ntk < TK_MAX) { TexKind z = { w, h, lvs, usage, fmt, pool, 0, 0, 0 }; g_tk[g_ntk++] = z; }
+    if (k < g_ntk) { g_tk[k].n++; g_tk[k].ms += d; if (d > g_tk[k].max) g_tk[k].max = d; }
+    /* the textures' own methods: hooked once the first one is seen (all of a kind share one vtable) */
+    if (!g_tvt && out && *out) {
+        g_tvt = *(void ***)*out;
+        g_tl_orig = (TLock_t)g_tvt[16]; g_tu_orig = (TUnlock_t)g_tvt[17];
+        slot_put(g_tvt, 16, (void *)tx_lock); slot_put(g_tvt, 17, (void *)tx_unlock);
+    }
+    return hr;
+}
+static void tex_hooks_on(void *dev) {
+    g_ntk = 0; g_ct_ms = g_ct_max = g_lk_ms = g_lk_max = g_ul_ms = g_ul_max = 0; g_ct_n = g_lk_n = g_ul_n = g_ct_fail = 0;
+    memset(g_pf_ct, 0, sizeof g_pf_ct); memset(g_pf_lk, 0, sizeof g_pf_lk); memset(g_pf_cn, 0, sizeof g_pf_cn);
+    if (!dev) return;
+    if (!g_dvt) { g_dvt = *(void ***)dev; g_ct_orig = (CreateTex_t)g_dvt[20]; slot_put(g_dvt, 20, (void *)tx_create); }
+    g_tx_on = 1;
+}
+/* off: the hooks pass straight through; taken out of the vtables when still on top (else left, passing through) */
+static void tex_hooks_off(void) {
+    g_tx_on = 0;
+    if (g_dvt && g_dvt[20] == (void *)tx_create) { slot_put(g_dvt, 20, (void *)g_ct_orig); g_dvt = NULL; }
+    if (g_tvt && g_tvt[16] == (void *)tx_lock && g_tvt[17] == (void *)tx_unlock) {
+        slot_put(g_tvt, 16, (void *)g_tl_orig); slot_put(g_tvt, 17, (void *)g_tu_orig); g_tvt = NULL;
+    }
+}
+static const char *fmtname(D3DFORMAT f) {
+    switch ((int)f) {
+        case D3DFMT_A8R8G8B8: return "A8R8G8B8"; case D3DFMT_X8R8G8B8: return "X8R8G8B8"; case D3DFMT_A1R5G5B5: return "A1R5G5B5";
+        case D3DFMT_R5G6B5: return "R5G6B5"; case D3DFMT_A4R4G4B4: return "A4R4G4B4"; case D3DFMT_P8: return "P8";
+        case D3DFMT_DXT1: return "DXT1"; case D3DFMT_DXT3: return "DXT3"; case D3DFMT_DXT5: return "DXT5";
+    }
+    static char b[16]; snprintf(b, sizeof b, "fmt %d", (int)f); return b;
+}
+static const char *poolname(D3DPOOL p) { return p == D3DPOOL_MANAGED ? "managed" : p == D3DPOOL_DEFAULT ? "default" : p == D3DPOOL_SYSTEMMEM ? "sysmem" : "scratch"; }
+static int tkcmp(const void *a, const void *b) { double x = ((const TexKind *)a)->ms, y = ((const TexKind *)b)->ms; return x < y ? 1 : x > y ? -1 : 0; }
+static void *g_prof_dev;
+
 static int dcmp(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return x < y ? -1 : x > y; }
 
 static ULONGLONG cpu(HANDLE t) { FILETIME c, e, k, u; GetThreadTimes(t, &c, &e, &k, &u); return ((ULONGLONG)k.dwHighDateTime << 32 | k.dwLowDateTime) + ((ULONGLONG)u.dwHighDateTime << 32 | u.dwLowDateTime); }
@@ -119,6 +203,8 @@ static DWORD WINAPI prof_thread(void *unused) {
     }
     timeEndPeriod(1);
     g_pf_on = 0;
+    tex_hooks_off();
+    Sleep(20);                                      /* (a hook call under way finishes its sums) */
     double wall = (GetTickCount() - start) / 1000.0;
     fprintf(f, "xiperf profile: %d samples of thread %lu over %.1f s (%d failed)\n\nthreads, CPU over the run:\n", n, (unsigned long)g_prof_tid, wall, nfail);
     for (int i = 0; i < nt; i++) {
@@ -163,6 +249,32 @@ static DWORD WINAPI prof_thread(void *unused) {
             for (int i = 0; i < 15 && hsi[i].n; i++) { name(b2, sizeof b2, hsi[i].key); fprintf(f, "    %5d  %s\n", hsi[i].n, b2); }
         }
     }
+    /* the textures made over the run */
+    if (nf > 10) {
+        static unsigned char sl2[PFR_MAX];
+        static double s2[PFR_MAX]; memcpy(s2, g_pf_ms, nf * sizeof(double)); qsort(s2, nf, sizeof(double), dcmp);
+        double med = s2[nf / 2], slow = med * 1.5 > med + 4 ? med * 1.5 : med + 4;
+        int nsl = 0, csl = 0, cfr = 0, cfrsl = 0; double ctsl = 0, ctot = 0, lksl = 0, lktot = 0;
+        for (int i = 0; i < nf; i++) {
+            sl2[i] = g_pf_ms[i] > slow; nsl += sl2[i];
+            ctot += g_pf_ct[i]; lktot += g_pf_lk[i]; cfr += g_pf_cn[i] > 0;
+            if (sl2[i]) { csl += g_pf_cn[i]; ctsl += g_pf_ct[i]; lksl += g_pf_lk[i]; cfrsl += g_pf_cn[i] > 0; }
+        }
+        fprintf(f, "\ntextures made: %d (%d failed) in %.1f ms, the longest %.2f ms; in %d of %d frames\n", g_ct_n, g_ct_fail, g_ct_ms, g_ct_max, cfr, nf);
+        fprintf(f, "texture locks: %d in %.1f ms (longest %.2f), unlocks: %d in %.1f ms (longest %.2f)\n", g_lk_n, g_lk_ms, g_lk_max, g_ul_n, g_ul_ms, g_ul_max);
+        fprintf(f, "in the %d slow frames: %d textures made (in %d of them) in %.1f ms, locks and unlocks %.1f ms; in the other %d: %d made in %.1f ms, locks %.1f ms\n",
+                nsl, csl, cfrsl, ctsl, lksl, nf - nsl, g_ct_n - csl, ctot - ctsl, lktot - lksl);
+        /* each slow frame: its time, and what making and filling textures took in it */
+        fprintf(f, "slow frames, ms: total / textures made, ms making them / ms locking:");
+        int shown = 0;
+        for (int i = 0; i < nf && shown < 40; i++) if (sl2[i]) { fprintf(f, " %.0f/%d,%.1f/%.1f", g_pf_ms[i], g_pf_cn[i], g_pf_ct[i], g_pf_lk[i]); shown++; }
+        fputc('\n', f);
+        qsort(g_tk, g_ntk, sizeof g_tk[0], tkcmp);
+        fprintf(f, "by kind (most time first): size, levels, format, pool, usage: made, ms in all, longest\n");
+        for (int i = 0; i < g_ntk && i < 20; i++)
+            fprintf(f, "  %4ux%-4u %2u %-9s %-8s %4lx: %4d, %7.1f ms, %.2f\n", g_tk[i].w, g_tk[i].h, g_tk[i].lv, fmtname(g_tk[i].fmt), poolname(g_tk[i].pool),
+                    (unsigned long)g_tk[i].usage, g_tk[i].n, g_tk[i].ms, g_tk[i].max);
+    }
     fprintf(f, "\nby module (where the thread was; who called into it):\n");
     int order[512]; for (int i = 0; i < p_nmods; i++) order[i] = i;
     for (int i = 0; i < p_nmods; i++) for (int j = i + 1; j < p_nmods; j++) if (m_n[order[j]] > m_n[order[i]]) { int x = order[i]; order[i] = order[j]; order[j] = x; }
@@ -195,9 +307,11 @@ static DWORD WINAPI prof_thread(void *unused) {
 
 /* starts a profile of the calling (game) thread for ms milliseconds, written to path when done. 0, or -1 (one
  * already running) */
-EXPORT int xiperf_profile(const char *path, int ms) {
+EXPORT int xiperf_profile(const char *path, int ms, void *dev) {
     if (InterlockedExchange(&g_prof_busy, 1)) return -1;
     g_prof_tid = GetCurrentThreadId();
+    g_prof_dev = dev;
+    tex_hooks_on(dev);                              /* (on the game thread: before any frame of the run) */
     strncpy(g_prof_path, path, MAX_PATH - 1); g_prof_ms = ms < 500 ? 500 : ms > 60000 ? 60000 : ms;
     HANDLE h = CreateThread(NULL, 0, prof_thread, NULL, 0, NULL);
     if (!h) { InterlockedExchange(&g_prof_busy, 0); return -1; }
