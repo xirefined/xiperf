@@ -18,6 +18,7 @@ It patches nothing on any other FFXiMain.dll build: it checks the bytes at every
 | Faster DXT encoder | on | D3DX's DXT1, DXT3 and DXT5 block encoders jump to xiperf's: 3-4x faster, lower colour error, same block format and memory |
 | Faster bump maps | on | The height-map to normal-map generator (0x1e0a0) is replaced by an SSE copy giving identical texels, about 5x faster |
 | Compression off | on (remembered; `/xiperf compression on` turns compression back on) | Textures stay uncompressed: no encoding at all, sharper, 4x the memory per texture (2x for 16-bit) |
+| Texture reuse | on (remembered) | A texture the game lets go of, of the kinds it makes most (managed, 128x64 and up), is kept and handed back the next time it makes one of that kind, instead of DXVK making one anew |
 | Light glare without waiting | on | The game's per-light 16x16 brightness read-back is given the sample from a few frames before instead of waiting for the GPU |
 | Stall sampler | on, 50 ms | Frames over the threshold are written to `stalls.log`: where the game thread was, and what DXVK's threads and any other thread inside Direct3D were doing |
 
@@ -71,6 +72,27 @@ follows about 4 frames late; nothing else changes. Samples are kept per light: t
 light's object in ebp, which `xiperf_glare_copy` (a two-instruction stub) notes before the copy. A light seen for the
 first time gets a blank sample (not visible) until its own comes back, so it too appears about 4 frames late instead
 of making the game wait.
+
+### Texture reuse
+
+Walking into new areas, the game makes textures as models and gear load (D3DX's CreateTexture) and lets go of
+others. A profile (2.4) found the making was half the frames still dropped at 120 fps: 152 textures in 30 s, and 101
+of their 103 ms fell in the slow frames, in batches of 5-11 (3-7.5 ms a frame). Filling them was negligible (7,337
+locks, 9 ms). Nearly all were A8R8G8B8, managed, 6 levels: 128x128, 128x64 and 128x256, about 1 ms each and up to 7
+(DXVK getting fresh memory); 64x64 ones took 0.02 ms.
+
+xiperf hooks the device's CreateTexture and the textures' Release (one vtable entry each, on top of what is there).
+A texture of a kind it keeps (managed, no usage flags, at least 128x64, at most 512 a side) made through the hook is
+noted; when the game lets go of its last reference to it, xiperf keeps it instead (the game is told 0), at most 48
+of a kind and 48 MB in all. The next CreateTexture of that kind gets it back, its level of detail and priority set to
+0, after its description is checked again. The game (D3DX) writes every level of a new texture before using it, so
+what it held before never shows. A texture still bound to a texture stage is never kept: binding takes no reference
+the game sees, with Windows' Direct3D 8 and with DXVK alike. Off (`/xiperf reuse off`), the kept ones are let go of
+and every call goes straight through.
+
+Tested on a real device with Windows' Direct3D 8 and with the game's DXVK (`build.sh` runs both when it finds the
+game's `d3d8.dll`/`d3d9.dll`): kept and handed back, one reference, the right size and levels, small ones and bound
+ones let go of, a profile's hooks on top and off again, off putting everything back.
 
 ### Profile
 
@@ -133,6 +155,7 @@ the default for its sharper textures (the user's choice, 2026-10-26); `/xiperf c
 | `/xiperf compression off`, `/xiperf compression on` | Texture compression off (the default) or on, for textures created from now on; remembered in `xiperf.cfg` |
 | `/xiperf sample <ms>`, `/xiperf sample off` | Log frames longer than `<ms>` (default 50), or stop logging |
 | `/xiperf glare off`, `/xiperf glare on` | The light glare read back the game's way (waiting for the GPU), or without waiting (the default); not remembered |
+| `/xiperf reuse off`, `/xiperf reuse on` | Texture reuse off or on (the default); remembered in `xiperf.cfg` |
 | `/xiperf profile [s]` | Where the game's time goes over `s` seconds (default 5), to `profile_<time>.txt` |
 | `/xiperf mark <label>` | A timestamped label (with the draw distances) in `marks.log`, for settings sweeps |
 

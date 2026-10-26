@@ -1,0 +1,215 @@
+// xiperf: textures reused instead of made anew.
+//
+// Walking into new areas, the game makes textures as models and gear load (D3DX's CreateTexture), and lets go of
+// others. DXVK makes each one anew, and for the 128-wide ones that took about 1 ms each, up to 7 (fresh GPU memory):
+// batches of 5-11 in one frame were half the remaining dropped frames (/xiperf profile, 2.4). Nearly all are a few
+// kinds (A8R8G8B8, managed, 6 levels, 128x64 to 128x256).
+//
+// So: the device's CreateTexture and textures' Release are hooked (a vtable entry each, on top of what is there).
+// A texture made through the hook, of a kind worth keeping (managed, no usage flags, at least 128x64, at most 512 a
+// side), is noted. When the game lets go of its last reference to one, it is kept instead (the game is told 0), in a
+// pool by kind (at most TP_PER_KIND of a kind, TP_BYTES in all; past that it is let go of as before). The next
+// CreateTexture of that kind gets it back: same size, levels, format and pool, its level of detail and priority set
+// back to 0. The game, and D3DX for it, writes every level of a new texture before using it, so what it held before
+// never shows. Everything else, and every call while off, goes straight through.
+//
+// A texture is only pooled or handed out after its description is checked against its kind again (an address noted
+// once may be another texture's later, if one was freed without going through the hooked Release). Nor is one kept
+// while a texture stage still holds it: binding takes no reference the game sees (Windows' Direct3D 8 and DXVK's
+// alike), so the game's last Release can come while it is bound; the device lets go of it later by itself, without
+// the hooked Release. The table of noted textures is cleared when it fills (such textures leave stale addresses in
+// it): a texture no longer noted is just let go of as before.
+#include <windows.h>
+#include <d3d8.h>
+#include <stdint.h>
+#include <string.h>
+
+#define EXPORT __declspec(dllexport)
+#define TP_KINDS 32
+#define TP_PER_KIND 48
+#define TP_BYTES (48u << 20)
+#define TP_NOTED 8192
+
+typedef HRESULT(__stdcall* CreateTex_t)(IDirect3DDevice8*, UINT, UINT, UINT, DWORD, D3DFORMAT, D3DPOOL, IDirect3DTexture8**);
+typedef ULONG(__stdcall* Ref_t)(IDirect3DTexture8*);
+
+typedef struct { UINT w, h, lv_req, lv; D3DFORMAT fmt; uint32_t bytes; int n; IDirect3DTexture8* t[TP_PER_KIND]; } Kind;
+static Kind g_kinds[TP_KINDS];
+static int g_nkinds;
+typedef struct { IDirect3DTexture8* t; int kind; } Noted;   // textures made through the hook, of a kind kept
+static Noted g_noted[TP_NOTED];
+static int g_nnoted;
+static void** g_dvt;   // the device's vtable, and the textures'
+static void** g_tvt;
+static CreateTex_t g_create_orig;
+static Ref_t g_release_orig, g_addref;
+static int g_on;
+static IDirect3DDevice8* g_dev;
+static uint32_t g_bytes;
+static double g_made, g_reused, g_kept, g_let_go;
+
+static unsigned Slot(IDirect3DTexture8* t) { return (unsigned)(((uintptr_t)t >> 4) * 2654435761u) % TP_NOTED; }
+static Noted* FindNoted(IDirect3DTexture8* t, int add) {
+    unsigned h = Slot(t);
+    for (int i = 0; i < TP_NOTED; i++, h = (h + 1) % TP_NOTED) {
+        if (g_noted[h].t == t) return &g_noted[h];
+        if (!g_noted[h].t) {
+            if (!add) return NULL;
+            if (g_nnoted >= TP_NOTED * 3 / 4) { memset(g_noted, 0, sizeof g_noted); g_nnoted = 0; return FindNoted(t, 1); }
+            g_noted[h].t = t; g_nnoted++;
+            return &g_noted[h];
+        }
+    }
+    return NULL;
+}
+static void Forget(IDirect3DTexture8* t) {   // (open addressing: the run after it put back in place)
+    unsigned h = Slot(t);
+    int i;
+    for (i = 0; i < TP_NOTED && g_noted[h].t != t; i++, h = (h + 1) % TP_NOTED) if (!g_noted[h].t) return;
+    if (i == TP_NOTED) return;
+    g_noted[h].t = NULL; g_nnoted--;
+    for (unsigned j = (h + 1) % TP_NOTED; g_noted[j].t; j = (j + 1) % TP_NOTED) {
+        Noted e = g_noted[j]; g_noted[j].t = NULL; g_nnoted--;
+        Noted* n = FindNoted(e.t, 1); n->kind = e.kind;
+    }
+}
+static uint32_t Bytes(UINT w, UINT h, UINT lv, D3DFORMAT f) {
+    uint32_t bpp8 = f == D3DFMT_DXT1 ? 4 : (f == D3DFMT_DXT2 || f == D3DFMT_DXT3 || f == D3DFMT_DXT4 || f == D3DFMT_DXT5) ? 8 :
+                    (f == D3DFMT_A8R8G8B8 || f == D3DFMT_X8R8G8B8) ? 32 : 16;
+    uint64_t b = 0;
+    for (UINT i = 0; i < lv && (w || h); i++) { b += (uint64_t)(w ? w : 1) * (h ? h : 1) * bpp8 / 8; w >>= 1; h >>= 1; }
+    return (uint32_t)b;
+}
+// the kind a request (or a texture) is, -1 if not one kept
+static int KindOf(UINT w, UINT h, UINT lv_req, DWORD usage, D3DFORMAT fmt, D3DPOOL pool, int add) {
+    if (pool != D3DPOOL_MANAGED || usage || w * h < 128 * 64 || w > 512 || h > 512) return -1;
+    for (int i = 0; i < g_nkinds; i++)
+        if (g_kinds[i].w == w && g_kinds[i].h == h && g_kinds[i].lv_req == lv_req && g_kinds[i].fmt == fmt) return i;
+    if (!add || g_nkinds >= TP_KINDS) return -1;
+    Kind* k = &g_kinds[g_nkinds];
+    memset(k, 0, sizeof *k);
+    k->w = w; k->h = h; k->lv_req = lv_req; k->fmt = fmt; k->lv = 0;
+    return g_nkinds++;
+}
+// is t still the texture its kind says (size, levels, format, pool)?
+static int Matches(IDirect3DTexture8* t, const Kind* k) {
+    D3DSURFACE_DESC d;
+    if (FAILED(IDirect3DTexture8_GetLevelDesc(t, 0, &d))) return 0;
+    return d.Width == k->w && d.Height == k->h && d.Format == k->fmt && d.Pool == D3DPOOL_MANAGED && !d.Usage &&
+           IDirect3DTexture8_GetLevelCount(t) == k->lv;
+}
+
+// is t bound to one of the device's texture stages?
+static int Bound(IDirect3DTexture8* t) {
+    if (!g_dev) return 1;
+    for (DWORD s = 0; s < 8; s++) {
+        IDirect3DBaseTexture8* b = NULL;
+        if (FAILED(IDirect3DDevice8_GetTexture(g_dev, s, &b)) || !b) continue;
+        if (*(void***)b == g_tvt) g_release_orig((IDirect3DTexture8*)b); else IDirect3DBaseTexture8_Release(b);
+        if (b == (IDirect3DBaseTexture8*)t) return 1;
+    }
+    return 0;
+}
+
+static ULONG __stdcall tp_release(IDirect3DTexture8* t) {
+    Noted* n;
+    if (g_on && t && (n = FindNoted(t, 0)) != NULL) {
+        ULONG c = g_addref(t);                       // (the count after: 2 when this Release is the last)
+        g_release_orig(t);
+        if (c == 2) {
+            Kind* k = &g_kinds[n->kind];
+            if (Matches(t, k) && k->n < TP_PER_KIND && g_bytes + k->bytes <= TP_BYTES && !Bound(t)) {
+                k->t[k->n++] = t;                   // kept: still alive, the reference the game let go of ours now
+                g_bytes += k->bytes;
+                g_kept++;
+                return 0;
+            }
+            Forget(t);                              // let go of for good: its address may be another's next
+            g_let_go++;
+        }
+    }
+    return g_release_orig(t);
+}
+
+static HRESULT __stdcall tp_create(IDirect3DDevice8* dev, UINT w, UINT h, UINT lv, DWORD usage, D3DFORMAT fmt, D3DPOOL pool, IDirect3DTexture8** out) {
+    if (!g_on || !out) return g_create_orig(dev, w, h, lv, usage, fmt, pool, out);
+    int ki = KindOf(w, h, lv, usage, fmt, pool, 1);
+    if (ki >= 0) {
+        Kind* k = &g_kinds[ki];
+        while (k->n > 0) {
+            IDirect3DTexture8* t = k->t[--k->n];
+            g_bytes -= k->bytes;
+            if (!Matches(t, k)) { Forget(t); g_release_orig(t); continue; }
+            IDirect3DTexture8_SetLOD(t, 0);
+            IDirect3DTexture8_SetPriority(t, 0);
+            Noted* n = FindNoted(t, 1);             // (noted again: the table may have been cleared since)
+            if (n) n->kind = ki;
+            *out = t;                               // its one reference the game's again
+            g_reused++;
+            return D3D_OK;
+        }
+    }
+    HRESULT hr = g_create_orig(dev, w, h, lv, usage, fmt, pool, out);
+    if (FAILED(hr) || !*out) return hr;
+    g_made++;
+    if (!g_tvt) {                                    // the textures' Release: hooked once the first is seen
+        g_tvt = *(void***)*out;
+        g_addref = (Ref_t)g_tvt[1];
+        g_release_orig = (Ref_t)g_tvt[2];
+        DWORD old;
+        if (VirtualProtect(&g_tvt[2], sizeof(void*), PAGE_EXECUTE_READWRITE, &old)) {
+            g_tvt[2] = (void*)tp_release;
+            VirtualProtect(&g_tvt[2], sizeof(void*), old, &old);
+        }
+    }
+    if (ki >= 0 && *(void***)*out == g_tvt) {
+        Kind* k = &g_kinds[ki];
+        if (!k->lv) { k->lv = IDirect3DTexture8_GetLevelCount(*out); k->bytes = Bytes(w, h, k->lv, fmt); }
+        Noted* n = FindNoted(*out, 1);
+        if (n) n->kind = ki;
+    }
+    return hr;
+}
+
+static void Put(void** vt, int i, void* fn) {
+    DWORD old;
+    if (!VirtualProtect(&vt[i], sizeof(void*), PAGE_EXECUTE_READWRITE, &old)) return;
+    vt[i] = fn;
+    VirtualProtect(&vt[i], sizeof(void*), old, &old);
+}
+// on 1 / off 0, for the game's device (its IDirect3DDevice8). Off lets go of every texture kept; the hooks come out
+// of the vtables when still on top (else they stay, passing straight through). Returns 1, or 0 without a device.
+EXPORT int xiperf_texpool(void* dev, int on) {
+    if (on) {
+        if (g_on) return 1;
+        if (!dev) return 0;
+        HMODULE self;
+        GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)&xiperf_texpool, &self);
+        if (!g_dvt) {
+            g_dvt = *(void***)dev;
+            g_create_orig = (CreateTex_t)g_dvt[20];
+            Put(g_dvt, 20, (void*)tp_create);
+        }
+        g_dev = (IDirect3DDevice8*)dev;
+        g_on = 1;
+        return 1;
+    }
+    if (!g_on) return 1;
+    g_on = 0;
+    for (int i = 0; i < g_nkinds; i++) {
+        Kind* k = &g_kinds[i];
+        while (k->n > 0) { IDirect3DTexture8* t = k->t[--k->n]; Forget(t); g_release_orig(t); }
+    }
+    g_bytes = 0;
+    memset(g_noted, 0, sizeof g_noted); g_nnoted = 0;
+    if (g_dvt && g_dvt[20] == (void*)tp_create) { Put(g_dvt, 20, (void*)g_create_orig); g_dvt = NULL; }
+    if (g_tvt && g_tvt[2] == (void*)tp_release) { Put(g_tvt, 2, (void*)g_release_orig); g_tvt = NULL; }
+    return 1;
+}
+// out[0] on, [1] textures made, [2] handed back from the pool, [3] kept for later, [4] let go of (pool full or not
+// matching), [5] in the pool now, [6] its MB (pass at least 7 doubles)
+EXPORT void xiperf_texpool_stats(double* out) {
+    int n = 0;
+    for (int i = 0; i < g_nkinds; i++) n += g_kinds[i].n;
+    out[0] = g_on; out[1] = g_made; out[2] = g_reused; out[3] = g_kept; out[4] = g_let_go; out[5] = n; out[6] = g_bytes / 1048576.0;
+}

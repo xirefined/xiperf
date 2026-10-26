@@ -227,6 +227,89 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         unlock(sys);
     }
     GCHECK(g == 0x00ff00, "glare off: copied straight through (%06x)", g);
+    // texture reuse: a kept kind let go of is kept and handed back to the next CreateTexture of its kind
+    {
+        typedef int (*PoolFn)(void*, int);
+        typedef void (*PStatsFn)(double*);
+        typedef int (*ProfFn)(const char*, int, void*);
+        PoolFn pool = (PoolFn)GetProcAddress(m, "xiperf_texpool");
+        PStatsFn pst = (PStatsFn)GetProcAddress(m, "xiperf_texpool_stats");
+        ProfFn prof = (ProfFn)GetProcAddress(m, "xiperf_profile");
+        void** dvt = *(void***)dev; void* ct0 = dvt[20];
+        double ps[7] = { 0 };
+        GCHECK(pool && pst && pool(dev, 1) == 1 && dvt[20] != ct0, "reuse: on, CreateTexture hooked");
+        #define MK(w, h, out) IDirect3DDevice8_CreateTexture(dev, w, h, 6, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, out)
+        #define FILL(t, c) do { D3DLOCKED_RECT l_; if (SUCCEEDED(IDirect3DTexture8_LockRect(t, 0, &l_, NULL, 0))) { \
+            for (int y_ = 0; y_ < 4; y_++) for (int x_ = 0; x_ < 4; x_++) ((uint32_t*)((uint8_t*)l_.pBits + y_ * l_.Pitch))[x_] = c; \
+            IDirect3DTexture8_UnlockRect(t, 0); } } while (0)
+        #define READ(t, out) do { D3DLOCKED_RECT l_; out = 0; if (SUCCEEDED(IDirect3DTexture8_LockRect(t, 0, &l_, NULL, D3DLOCK_READONLY))) { \
+            out = ((uint32_t*)((uint8_t*)l_.pBits + 2 * l_.Pitch))[2]; IDirect3DTexture8_UnlockRect(t, 0); } } while (0)
+        IDirect3DTexture8 *a = NULL, *b = NULL, *c = NULL, *d2 = NULL, *e = NULL;
+        HRESULT ha = MK(128, 128, &a);
+        void** tvt = a ? *(void***)a : NULL;
+        GCHECK(SUCCEEDED(ha) && a && tvt, "reuse: a 128x128 texture made");
+        if (a) {
+            FILL(a, 0xffff0000);
+            ULONG r = IDirect3DTexture8_Release(a);
+            pst(ps);
+            GCHECK(r == 0 && ps[3] == 1 && ps[5] == 1, "reuse: let go of, it is kept (release said %lu, kept %g, in the pool %g)", r, ps[3], ps[5]);
+            HRESULT hb = MK(128, 128, &b);
+            ULONG rc = b ? IDirect3DTexture8_AddRef(b) : 0;
+            if (b) IDirect3DTexture8_Release(b);
+            pst(ps);
+            GCHECK(SUCCEEDED(hb) && b == a && rc == 2 && ps[2] == 1 && ps[5] == 0, "reuse: the next of its kind is the same texture, one reference (%p %p, %lu)", (void*)a, (void*)b, rc);
+            uint32_t got = 0;
+            if (b) { FILL(b, 0xff0000ff); READ(b, got); }
+            D3DSURFACE_DESC dd = { 0 };
+            if (b) IDirect3DTexture8_GetLevelDesc(b, 0, &dd);
+            GCHECK(got == 0xff0000ff && dd.Width == 128 && dd.Height == 128 && b && IDirect3DTexture8_GetLevelCount(b) == 6,
+                   "reuse: it is 128x128, 6 levels, and takes what the game writes (%08x)", got);
+            // a small one (64x64) is not a kind kept
+            MK(64, 64, &c);
+            ULONG rcz = c ? IDirect3DTexture8_Release(c) : 99;
+            pst(ps);
+            GCHECK(c && rcz == 0 && ps[3] == 1 && ps[5] == 0, "reuse: a 64x64 is let go of as before (kept %g)", ps[3]);
+            // bound to a stage, the game's Release is not the last: not kept while the device holds it
+            IDirect3DDevice8_SetTexture(dev, 0, (IDirect3DBaseTexture8*)b);
+            ULONG rb = IDirect3DTexture8_Release(b);
+            pst(ps);
+            GCHECK(ps[5] == 0, "reuse: let go of while bound to a stage, not kept (release said %lu)", rb);
+            IDirect3DDevice8_SetTexture(dev, 0, NULL);
+            pst(ps);
+            printf("      unbound: %s (the device's own release %s through the hook)\n", ps[5] == 1 ? "kept" : "let go of", ps[5] == 1 ? "goes" : "does not go");
+            GCHECK(ps[5] <= 1, "reuse: unbound, kept at most once");
+            // whether it was kept or not, the next of its kind is a good 128x128 one
+            HRESULT hd = MK(128, 128, &d2);
+            dd.Width = 0; if (d2) IDirect3DTexture8_GetLevelDesc(d2, 0, &dd);
+            GCHECK(SUCCEEDED(hd) && d2 && dd.Width == 128 && dd.Height == 128 && IDirect3DTexture8_GetLevelCount(d2) == 6, "reuse: after that, the next of its kind is fine");
+            // with a profile running too: its CreateTexture timing goes on top of reuse's and comes off again
+            char pp[MAX_PATH]; GetTempPathA(MAX_PATH, pp); strcat(pp, "xiperf-test-poolprofile.txt");
+            void* pooled_ct = dvt[20];
+            int pr = prof && prof(pp, 500, dev) == 0;
+            if (d2) IDirect3DTexture8_Release(d2);   // kept
+            HRESULT he = MK(128, 128, &e);           // through the profile's hook, then reuse's
+            pst(ps);
+            int handed = e == d2;
+            for (int k = 0; k < 40; k++) { Sleep(16); frame(); }
+            Sleep(700);
+            GCHECK(pr && SUCCEEDED(he) && handed && dvt[20] == pooled_ct, "reuse: under a profile too, and the profile's hook off again after");
+            if (e) IDirect3DTexture8_Release(e);
+            pst(ps);
+            double inpool = ps[5];
+            GCHECK(pool(dev, 0) == 1 && dvt[20] == ct0 && tvt[2] != NULL, "reuse off: CreateTexture back as it was");
+            pst(ps);
+            GCHECK(inpool >= 1 && ps[5] == 0 && ps[0] == 0, "reuse off: the kept textures let go of (%g before)", inpool);
+            // off, a let go texture is gone at once
+            IDirect3DTexture8* f2 = NULL;
+            MK(128, 128, &f2);
+            ULONG rf = f2 ? IDirect3DTexture8_Release(f2) : 99;
+            pst(ps);
+            GCHECK(f2 && rf == 0 && ps[5] == 0, "reuse off: textures let go of as before");
+        }
+        #undef MK
+        #undef FILL
+        #undef READ
+    }
     // profile with the device: textures made and filled during it are counted, by kind; the hooks come off after
     {
         typedef int (*ProfFn)(const char*, int, void*);

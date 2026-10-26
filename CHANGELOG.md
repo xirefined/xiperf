@@ -1,5 +1,16 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.5 (2026-10-26)
+
+- Texture reuse (on by default; `/xiperf reuse off` to compare, remembered): a texture the game lets go of, of the
+  kinds it makes most walking around (managed, 128x64 and up), is kept and handed back the next time it makes one of
+  that kind, instead of DXVK making one anew. Making them was half the frames still dropped at 120 fps (2.4's profile:
+  batches of 5-11 at 3-7.5 ms a frame). A texture still bound to a stage is never kept. `/xiperf` shows how many were
+  made, handed back, kept and let go of.
+- `xiperf.cfg` holds both choices now (`compression=`, `reuse=`).
+- `build.sh` also runs the Direct3D 8 tests on the game's own DXVK (its `d3d8.dll`/`d3d9.dll` beside a copy of the
+  test), when it finds them.
+
 ## 2.4 (2026-10-26)
 
 - `/xiperf profile` also times the textures the game makes while it runs (the devices CreateTexture, and
