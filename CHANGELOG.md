@@ -1,5 +1,12 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.19 (2026-10-27)
+
+- The addon test alternates: for each addon, three pairs of a short measure with it and one right after without it (5 s
+  each by default), and the median of the pairs' differences, with half their spread as its own noise (results inside
+  it marked as noise). 2.18's one 15 s pair an addon was still noisier than most addons cost in a busy spot: the
+  "with" measures moved 12-18 ms from one pair to the next.
+
 ## 2.18 (2026-10-27)
 
 - The addon test measures each addon in a pair, with it and then right away without it, and compares the two (2.17

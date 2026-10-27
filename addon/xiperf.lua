@@ -23,9 +23,9 @@
 *   /xiperf sample <ms> | off
 *                           log frames longer than <ms> (default 50) to stalls.log, or stop
 *   /xiperf profile [s]    where the game's time goes and how even the frames are, over s seconds (default 30), to profile_<time>.txt
-*   /xiperf addons [s] [names]   what each addon costs the game's thread: for each addon in turn, s seconds with it
-*                           and then s seconds without it (default 15; settling 2 s after unloading, 3 s after
-*                           loading back); the CPU time per frame saved without each, against its own pair. The addons: those your
+*   /xiperf addons [s] [names]   what each addon costs the game's thread: for each addon in turn, three pairs of s
+*                           seconds with it and s without it (default 5; settling 2 s after unloading, 3 s after
+*                           loading back); the median CPU time per frame saved without it, and the pairs' spread. The addons: those your
 *                           startup script loads (scripts\xi.txt), or the names given; xiperf itself is never unloaded.
 *                           Stand still somewhere busy while it runs. /xiperf addons stop: stop (the one out loaded back).
 *   /xiperf mark <label>   a timestamped label (and the draw distances) in marks.log, for setting sweeps
@@ -33,7 +33,7 @@
 
 addon.name      = 'xiperf';
 addon.author    = 'petreman';
-addon.version   = '2.18';
+addon.version   = '2.19';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU, textures reused, a stall sampler and a profiler.';
 addon.link      = '';
 
@@ -185,11 +185,13 @@ function act.profile(secs)
     return ('Profiling the game for %d s, to %s.'):fmt(secs, p);
 end
 
--- The addon test: what each addon costs the game's thread. For each addon, a measure with it and then one without it,
--- side by side (2.17 had one baseline at each end, and the scene drifted more over the minutes than most addons cost);
+-- The addon test: what each addon costs the game's thread. For each addon, AT_PAIRS pairs of a short measure with it
+-- and one right after without it, and the median of the pairs' differences (2.17 had a baseline at each end, 2.18 one
+-- long pair an addon: in a busy spot the scene moved by more than most addons cost, from one 15 s to the next);
 -- in each, the game thread's CPU time per frame (what the frame rate cap hides: with headroom the frame time stays at
 -- the cap's), and the frame time. Driven from the Present callback, a phase at a time.
 local at = { running = false };
+local AT_PAIRS = 3;
 local function cm(c) AshitaCore:GetChatManager():QueueCommand(-1, c); end
 -- the addons the startup script loads (its /addon load lines), xiperf left out
 local function script_addons()
@@ -210,16 +212,18 @@ local function script_addons()
 end
 at.list = nil;
 function at.names() if (at.list == nil) then at.list = script_addons(); end return at.list; end
-function at.estimate(secs) return #at.names() * (2 * secs + 6); end
+function at.estimate(secs) return #at.names() * AT_PAIRS * (2 * secs + 6); end
 function act.addons(secs, names)
     if (at.running) then return 'The addon test is already running (/xiperf addons stop).'; end
-    secs = math.max(5, math.min(60, math.floor(tonumber(secs) or 15)));
+    secs = math.max(3, math.min(60, math.floor(tonumber(secs) or 5)));
     local list = names or at.names();
     if (#list == 0) then return 'No addons to test: none in scripts\\xi.txt, and none named.'; end
     at.phases = {};
     for _, n in ipairs(list) do
-        at.phases[#at.phases + 1] = { kind = 'with', name = n, label = 'with ' .. n };
-        at.phases[#at.phases + 1] = { kind = 'without', name = n, label = 'without ' .. n };
+        for c = 1, AT_PAIRS do
+            at.phases[#at.phases + 1] = { kind = 'with', name = n, label = ('with %s (%d of %d)'):fmt(n, c, AT_PAIRS) };
+            at.phases[#at.phases + 1] = { kind = 'without', name = n, label = ('without %s (%d of %d)'):fmt(n, c, AT_PAIRS) };
+        end
     end
     at.secs = secs; at.idx = 0; at.running = true; at.results = nil; at.out = nil;
     at.ends_all = now() + at.estimate(secs);
@@ -260,28 +264,37 @@ function at.stop()
 end
 function at.finish()
     at.running = false;
-    local rows, withs = {}, {};
+    -- each addon: its pairs' differences (with - without), their median, and their spread
+    local by, order = {}, {};
     for i = 1, #at.phases - 1, 2 do
         local w, wo = at.phases[i], at.phases[i + 1];
         if (w.cpu ~= nil and wo.cpu ~= nil) then
-            rows[#rows + 1] = { name = w.name, save = w.cpu - wo.cpu, with = w.cpu, frame = wo.frame, p99 = wo.p99 };
-            withs[#withs + 1] = w.cpu;
+            local e = by[w.name];
+            if (e == nil) then e = { name = w.name, d = {}, withs = {}, frames = {} }; by[w.name] = e; order[#order + 1] = e; end
+            e.d[#e.d + 1] = w.cpu - wo.cpu; e.withs[#e.withs + 1] = w.cpu; e.frames[#e.frames + 1] = wo.frame;
         end
     end
+    local function median(t) local c = {}; for i, v in ipairs(t) do c[i] = v; end table.sort(c); local n = #c;
+        return n == 0 and 0 or (n % 2 == 1 and c[(n + 1) / 2] or (c[n / 2] + c[n / 2 + 1]) / 2); end
+    local rows, base, nb = {}, 0, 0;
+    for _, e in ipairs(order) do
+        local lo, hi = math.huge, -math.huge;
+        for _, v in ipairs(e.d) do lo = math.min(lo, v); hi = math.max(hi, v); end
+        local w = median(e.withs);
+        rows[#rows + 1] = { name = e.name, save = median(e.d), spread = (hi - lo) / 2, with = w, frame = median(e.frames), n = #e.d };
+        base = base + w; nb = nb + 1;
+    end
+    base = nb > 0 and base / nb or 0;
     table.sort(rows, function (a, b) return a.save > b.save; end);
-    -- the noise: how much the "with" measures (everything loaded each time) move from one to the next
-    local noise, base = 0, 0;
-    for i = 1, #withs do base = base + withs[i] / #withs; if (i > 1) then noise = math.max(noise, math.abs(withs[i] - withs[i - 1])); end end
-    noise = math.max(noise / 2, 0.05);
     local out = {
-        ('The game thread\'s CPU time per frame with every addon: %.2f ms on average; each addon against its own measure with it. Under about %.2f ms is noise.')
-            :fmt(base, noise),
+        ('The game thread\'s CPU time per frame with every addon: %.2f ms on average. Each addon: the median of %d pairs with and without it, +/- half their spread; a saving inside its +/- is noise.')
+            :fmt(base, AT_PAIRS),
     };
     for _, r in ipairs(rows) do
-        out[#out + 1] = ('%-14s %+.2f ms a frame (%+.1f%%)  with it %.2f ms; frame without %.2f ms, 99%% %.1f ms'):fmt(r.name, -r.save,
-            r.with > 0 and -100 * r.save / r.with or 0, r.with, r.frame, r.p99);
+        out[#out + 1] = ('%-14s %+.2f ms a frame +/- %.2f (%+.1f%%)  with it %.2f ms, frame without %.2f ms%s'):fmt(r.name, -r.save, r.spread,
+            r.with > 0 and -100 * r.save / r.with or 0, r.with, r.frame, math.abs(r.save) > r.spread and '' or '  (noise)');
     end
-    at.results = rows; at.out = out; at.base = base; at.noise = noise;
+    at.results = rows; at.out = out; at.base = base;
     local p = ('%s\\addons_%s.txt'):fmt(dir, os.date('%Y%m%d_%H%M%S'));
     local f = io.open(p, 'w');
     if (f ~= nil) then

@@ -138,22 +138,22 @@ local function draw_addons(imgui, env)
     local at = env.at;
     head(imgui, 'Test');
     local names = at.names();
-    local secs = cell('addon_secs', 15);
+    local secs = cell('addon_secs', 5);
     if (at.running) then
         text(imgui, 'Now: ' .. (at.status() or ''));
         if (imgui.Button('Stop##xiperf_addons_stop', { 0, 0 })) then ui.last = at.stop(); end
         tip(imgui, 'The addon out now is loaded back.');
     else
         imgui.PushItemWidth(210);
-        imgui.SliderInt('Each##xiperf_addon_secs', secs, 5, 60, '%d s');
+        imgui.SliderInt('Each##xiperf_addon_secs', secs, 3, 30, '%d s');
         imgui.PopItemWidth();
-        tip(imgui, 'How long each is measured. Longer: steadier numbers.');
+        tip(imgui, 'Each measure with and without an addon, three pairs an addon. Longer: steadier numbers.');
         if (#names == 0 and imgui.BeginDisabled ~= nil) then imgui.BeginDisabled(true); end
         if (imgui.Button(('Test %d addons (about %d min)##xiperf_addons'):format(#names, math.ceil(at.estimate(secs[1]) / 60)), { 0, 0 })) then
             ui.last = env.act.addons(secs[1]);
         end
         if (#names == 0 and imgui.EndDisabled ~= nil) then imgui.EndDisabled(); end
-        tip(imgui, 'Each addon measured with it, then right away without it. xiperf itself stays.');
+        tip(imgui, 'Each addon measured with it and right away without it, three times. xiperf itself stays.');
     end
     note(imgui, #names > 0 and ('From scripts\\xi.txt: ' .. table.concat(names, ', ')) or 'No /addon load lines found in scripts\\xi.txt.');
     if (at.out ~= nil) then

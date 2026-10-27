@@ -65,9 +65,9 @@ local function cmd(s) local e = { command = s, blocked = false }; e.command = se
     if (k == 'match') then return function (_, p) return s:match(p); end; end end }); cb['command'](e); end
 cmd('/xiperf addons 5');
 check(said[#said]:find('Testing 3 addons, 5 s each', 1, true) ~= nil, 'starts with the 3 addons of the script (xiperf left out): ' .. tostring(said[#said]));
-for _ = 1, 120 * 120 do frame(); end     -- (two minutes of frames: more than enough)
-check(#queued == 6 and queued[1] == '/addon unload alpha' and queued[2] == '/addon load alpha' and queued[5] == '/addon unload gamma' and queued[6] == '/addon load gamma',
-      'unloads and loads back each in turn: ' .. table.concat(queued, '; '));
+for _ = 1, 120 * 240 do frame(); end     -- (four minutes of frames: more than enough)
+check(#queued == 18 and queued[1] == '/addon unload alpha' and queued[2] == '/addon load alpha' and queued[6] == '/addon load alpha'
+      and queued[7] == '/addon unload beta' and queued[18] == '/addon load gamma', 'three pairs each, in turn: ' .. table.concat(queued, '; '));
 check(loaded.alpha and loaded.beta and loaded.gamma, 'every addon loaded again at the end');
 local res = nil; for _, l in ipairs(said) do if (l:find('^gamma')) then res = l; end end
 local order = {}; for _, l in ipairs(said) do local n = l:match('^(%a+)%s+[%+%-]'); if (n) then order[#order + 1] = n; end end
