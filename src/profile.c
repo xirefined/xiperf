@@ -43,7 +43,36 @@ void xiperf_glare_stats(double *out);   /* glare.c */
 static int m_n[512], m_from[512][512];
 static void add(Ent *h, DWORD k) { unsigned i = (k * 2654435761u) % HN; for (int t = 0; t < HN && h[i].n && h[i].key != k; t++) i = (i + 1) % HN; h[i].key = k; h[i].n++; }
 static int cmp(const void *a, const void *b) { return ((const Ent *)b)->n - ((const Ent *)a)->n; }
-static void name(char *o, size_t on, DWORD a) { int m = modof(a); if (m >= 0) snprintf(o, on, "%s+%lx", p_mods[m].name, (unsigned long)(a - p_mods[m].base)); else snprintf(o, on, "?%08lx", (unsigned long)a); }
+/* the module's exported function an address is in (the nearest export at or below it), or NULL: read from the loaded
+ * image's export table (for Windows' DLLs and the like; the game's own code has none) */
+static const char *export_of(int m, DWORD a, DWORD *off) {
+    const uint8_t *b = (const uint8_t *)(uintptr_t)p_mods[m].base;
+    if (IsBadReadPtr(b, 0x400)) return NULL;
+    const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(b + ((const IMAGE_DOS_HEADER *)b)->e_lfanew);
+    if (IsBadReadPtr(nt, sizeof *nt) || nt->Signature != IMAGE_NT_SIGNATURE) return NULL;
+    DWORD er = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT].VirtualAddress;
+    if (!er) return NULL;
+    const IMAGE_EXPORT_DIRECTORY *ed = (const IMAGE_EXPORT_DIRECTORY *)(b + er);
+    if (IsBadReadPtr(ed, sizeof *ed)) return NULL;
+    const DWORD *funcs = (const DWORD *)(b + ed->AddressOfFunctions), *names = (const DWORD *)(b + ed->AddressOfNames);
+    const WORD *ords = (const WORD *)(b + ed->AddressOfNameOrdinals);
+    if (IsBadReadPtr(funcs, ed->NumberOfFunctions * 4) || IsBadReadPtr(names, ed->NumberOfNames * 4) || IsBadReadPtr(ords, ed->NumberOfNames * 2)) return NULL;
+    DWORD rva = a - p_mods[m].base, best = 0; const char *bn = NULL;
+    for (DWORD i = 0; i < ed->NumberOfNames; i++) {
+        DWORD f = funcs[ords[i]];
+        if (f <= rva && f > best) { best = f; bn = (const char *)(b + names[i]); }
+    }
+    if (bn && IsBadReadPtr(bn, 1)) return NULL;
+    *off = rva - best;
+    return bn;
+}
+static void name(char *o, size_t on, DWORD a) {
+    int m = modof(a);
+    if (m < 0) { snprintf(o, on, "?%08lx", (unsigned long)a); return; }
+    DWORD off = 0; const char *ex = export_of(m, a, &off);
+    if (ex && off < 0x4000) snprintf(o, on, "%s+%lx (%s+%lx)", p_mods[m].name, (unsigned long)(a - p_mods[m].base), ex, (unsigned long)off);
+    else snprintf(o, on, "%s+%lx", p_mods[m].name, (unsigned long)(a - p_mods[m].base));
+}
 
 /* frame times over the run (xiperf_frame calls profile_frame at every Present), and which frame each sample fell
  * in: the slow frames' samples are reported on their own (a hitch: what the game was doing in it) */

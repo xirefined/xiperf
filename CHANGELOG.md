@@ -1,5 +1,11 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.15 (2026-10-27)
+
+- `/xiperf profile` names the exported function an address is in, where its module has an export table (Windows'
+  DLLs): "IPHLPAPI.DLL+1c85b (GetIfEntry2+1b)". To see which network query PlayOnline's core (polcore.dll, reached
+  through the game's host table entry 0xb04) makes from the game's thread in some slow frames.
+
 ## 2.14 (2026-10-27)
 
 - Leaving Direct3D's vtable chains cleanly: xiperf answers the protocol hdui (0.12.8) and minimapnative share,
