@@ -4,6 +4,8 @@
 // points now produce xiperf's output, and that undoing it restores the code exactly.
 //   test.exe <image.bin> <xiperf.dll> [load address, hex] [glare]
 #include <windows.h>
+#include <iphlpapi.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -614,6 +616,37 @@ int main(int argc, char** argv) {
         int off = uncomp(base, 0) == 1 && *f3 == 0x33545844 && *f1 == 0x31545844;
         CHECK(on && again && off, "no-compression: 'DXT3'/'DXT1' -> A8R8G8B8/A1R5G5B5, idempotent, and back");
         CHECK(memcmp(before, text, textLen) == 0, "no-compression off: code identical to before");
+    }
+    // the network adapters' table: GetIfTable through Windows' own entry answered from xiperf's copy, the same answer
+    {
+        typedef int (*NetFn)(int);
+        typedef void (*NetStatsFn)(double*);
+        typedef DWORD(WINAPI* GitFn)(void*, ULONG*, BOOL);
+        NetFn net = (NetFn)GetProcAddress(m, "xiperf_net");
+        NetStatsFn nst = (NetStatsFn)GetProcAddress(m, "xiperf_net_stats");
+        HMODULE ip = LoadLibraryA("iphlpapi.dll");
+        uint8_t* e = ip ? (uint8_t*)(void*)GetProcAddress(ip, "GetIfTable") : NULL;
+        GitFn git = (GitFn)(void*)e;
+        static uint8_t before[7], t1[65536], t2[65536];
+        if (e) memcpy(before, e - 5, 7);
+        ULONG s1 = sizeof t1, s2 = sizeof t2;
+        DWORD r1 = git ? git(t1, &s1, FALSE) : 1;
+        int on = net && nst && net(1);
+        if (!on) printf("      GetIfTable is not hotpatchable here: the network fix stays off\n");
+        else {
+            Sleep(700);
+            DWORD r2 = git(t2, &s2, FALSE);
+            double ns[4]; nst(ns);
+            CHECK(r1 == NO_ERROR && r2 == NO_ERROR && *(DWORD*)t1 == *(DWORD*)t2 && ns[1] >= 1 && ns[3] >= 1,
+                  "net: GetIfTable answered from the copy (%lu adapters, as Windows says %lu; %g from the copy, %g refreshes)",
+                  (unsigned long)*(DWORD*)t2, (unsigned long)*(DWORD*)t1, ns[1], ns[3]);
+            ULONG s3 = 8; DWORD r3 = git(t2, &s3, FALSE);
+            ULONG want = (ULONG)(offsetof(MIB_IFTABLE, table) + *(DWORD*)t1 * sizeof(MIB_IFROW));
+            CHECK(r3 == ERROR_INSUFFICIENT_BUFFER && s3 == want, "net: a small buffer told the table's size (%lu, %lu wanted)", (unsigned long)s3, (unsigned long)want);
+            static uint8_t t4[65536]; ULONG s4 = want; DWORD r4 = git(t4, &s4, FALSE);
+            CHECK(r4 == NO_ERROR && *(DWORD*)t4 == *(DWORD*)t1, "net: a buffer of exactly that size gets the table");
+            CHECK(net(0) == 1 && !memcmp(before, e - 5, 7), "net off: GetIfTable's bytes back exactly");
+        }
     }
     // stall sampler: a 150 ms "frame" spent in one function must be reported, with this exe as the caller
     {

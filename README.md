@@ -19,6 +19,7 @@ It patches nothing on any other FFXiMain.dll build: it checks the bytes at every
 | Faster bump maps | on | The height-map to normal-map generator (0x1e0a0) is replaced by an SSE copy giving identical texels, about 5x faster |
 | Compression off | on (remembered; `/xiperf compression on` turns compression back on) | Textures stay uncompressed: no encoding at all, sharper, 4x the memory per texture (2x for 16-bit) |
 | Model buffers without waiting | on | The game's model vertex buffer is locked with DISCARD and refilled from the game's own copy, instead of waiting for the GPU |
+| Network numbers from a copy | on | Windows' GetIfTable, which PlayOnline's core calls from the game's thread for the Network window, answered from a copy refreshed every 500 ms off it |
 | Texture reuse | on (remembered) | A texture the game lets go of, of the kinds it makes (managed, 32x32 and up), is kept and handed back the next time it makes one of that kind, instead of DXVK making one anew |
 | Light glare without waiting | on | The game's per-light 16x16 brightness read-back is given the sample from a few frames before instead of waiting for the GPU |
 | Stall sampler | on, 50 ms | Frames over the threshold are written to `stalls.log`: where the game thread was, and what DXVK's threads and any other thread inside Direct3D were doing |
@@ -200,6 +201,7 @@ as a pass-through.
 | `/xiperf sample <ms>`, `/xiperf sample off` | Log frames longer than `<ms>` (default 50), or stop logging |
 | `/xiperf glare off`, `/xiperf glare on` | The light glare read back the game's way (waiting for the GPU), or without waiting (the default); not remembered |
 | `/xiperf buffers off`, `/xiperf buffers on` | The model vertex buffer locked the game's way (waiting), or without waiting (the default); not remembered |
+| `/xiperf net off`, `/xiperf net on` | The network adapters' table asked of Windows each time, or from xiperf's copy (the default); not remembered |
 | `/xiperf reuse off`, `/xiperf reuse on` | Texture reuse off or on (the default); remembered in `xiperf.cfg` |
 | `/xiperf profile [s]` | Where the game's time goes over `s` seconds (default 5), to `profile_<time>.txt` |
 | `/xiperf mark <label>` | A timestamped label (with the draw distances) in `marks.log`, for settings sweeps |

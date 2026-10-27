@@ -1,5 +1,14 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.16 (2026-10-27)
+
+- The network adapters' table from a copy (on; `/xiperf net off` to compare, and a switch in the window). PlayOnline's
+  core (polcore.dll) calls Windows' GetIfTable from the game's thread for the Network window's numbers (through the
+  game's host table entry 0xb04, FFXiMain 0xdaf51); Windows answers it from the kernel, adapter by adapter, which
+  takes milliseconds on this PC (65 adapters, with WSL's and Hyper-V's virtual ones). It was in 25% of the slow
+  frames of a 30 s profile and 0.6% of the others (2.15). GetIfTable is hooked at its hotpatch entry (only when its
+  bytes are as Windows builds them) and answered from a copy a thread of xiperf's refreshes every 500 ms.
+
 ## 2.15 (2026-10-27)
 
 - `/xiperf profile` names the exported function an address is in, where its module has an export table (Windows'
