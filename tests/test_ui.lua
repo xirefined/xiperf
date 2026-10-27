@@ -11,10 +11,13 @@ setmetatable(im, { __index = function () return function () return false; end; e
 function im.Begin() return true; end
 function im.BeginTabBar() return true; end
 function im.BeginTabItem() return true; end
-function im.Text(t) seen[#seen + 1] = t; end
-function im.TextWrapped(t) seen[#seen + 1] = t; end
-function im.TextDisabled(t) seen[#seen + 1] = t; end
-function im.TextColored(_, t) seen[#seen + 1] = t; end
+-- imgui's Text functions take a printf format: a bare % (not %%) would crash the game, so it fails here
+local bare = 0;
+local function fmt(t) if (t:gsub('%%%%', ''):find('%%')) then bare = bare + 1; end return (t:gsub('%%%%', '%%')); end
+function im.Text(t) seen[#seen + 1] = fmt(t); end
+function im.TextWrapped(t) seen[#seen + 1] = fmt(t); end
+function im.TextDisabled(t) seen[#seen + 1] = fmt(t); end
+function im.TextColored(_, t) seen[#seen + 1] = fmt(t); end
 function im.TextUnformatted(t) seen[#seen + 1] = t; end
 function im.BeginDisabled() disabled_depth = disabled_depth + 1; end
 function im.EndDisabled() disabled_depth = disabled_depth - 1; end
@@ -47,11 +50,13 @@ click['Profile 30 s##xiperf_prof'] = true;
 seen = {};
 ui.render(im, env);
 check(called[#called][1] == 'profile' and called[#called][2] == 30, 'the profile button starts a 30 s profile');
-prof.summary = { 'frames: 3500, 118 fps', 'slow frames (over 12.6 ms): 12' }; prof.path = 'x.txt';
+prof.summary = { 'frames: 3500, 118 fps; median 8.4 ms, 95% 9.3, 99% 11.2', 'slow frames (over 12.6 ms): 12', '  31.4%  FFXiMain.dll' }; prof.path = 'x.txt';
 seen = {};
 ui.render(im, env);
 joined = table.concat(seen, '\n');
 check(joined:find('slow frames (over 12.6 ms): 12', 1, true) and joined:find('In full: x.txt', 1, true), 'the profile tab shows the summary');
+check(joined:find('95% 9.3', 1, true) and joined:find('31.4%  FFXiMain.dll', 1, true), 'lines with % in them show as they are');
+check(bare == 0, 'no text reaches imgui with a bare % (it would crash the game): ' .. bare);
 ui.open[1] = false; seen = {};
 ui.render(im, env);
 check(#seen == 0, 'closed: nothing drawn');

@@ -1,5 +1,11 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.13 (2026-10-27)
+
+- Fixed a crash when a profile started from the window finished: imgui's Text functions take their string as a
+  printf format, and the summary's lines have bare % signs in them ("95% 9.81"), so the C runtime ended the game.
+  Every text the window draws now has its % doubled; the window's test fails on a bare %, as the real one crashes.
+
 ## 2.12 (2026-10-27)
 
 - `/xiperf profile` looks at each slow frame on its own: for every sample, whose code it was (where the thread

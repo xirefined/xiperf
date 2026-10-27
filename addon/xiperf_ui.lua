@@ -29,8 +29,15 @@ local function tip(imgui, t)
     imgui.PopTextWrapPos();
     imgui.EndTooltip();
 end
-local function head(imgui, name) imgui.Spacing(); imgui.TextColored(HEAD, name); imgui.Separator(); imgui.Spacing(); end
-local function note(imgui, t) imgui.PushTextWrapPos(0); imgui.TextDisabled(t); imgui.PopTextWrapPos(); end
+-- imgui's Text functions take their string as a printf format: a bare % in it (a profile's "95% 9.81") reads
+-- arguments that are not there and the C runtime ends the game (2.11 did, as a profile finished). Every text drawn
+-- goes through these, its % doubled.
+local function esc(t) return (tostring(t):gsub('%%', '%%%%')); end
+local function text(imgui, t) imgui.Text(esc(t)); end
+local function wrapped(imgui, t) imgui.TextWrapped(esc(t)); end
+local function colored(imgui, c, t) imgui.TextColored(c, esc(t)); end
+local function head(imgui, name) imgui.Spacing(); colored(imgui, HEAD, name); imgui.Separator(); imgui.Spacing(); end
+local function note(imgui, t) imgui.PushTextWrapPos(0); imgui.TextDisabled(esc(t)); imgui.PopTextWrapPos(); end
 
 local NOT_THIS_BUILD = 'Not for this FFXiMain.dll build.';
 
@@ -87,19 +94,19 @@ local function draw_live(imgui, env)
     note(imgui, 'What the game and the fixes are doing now.');
     local l = env.live();
     head(imgui, 'Frames');
-    imgui.Text(('%.0f fps; the worst frame in the last 5 s %.1f ms'):format(l.fps, l.worst));
+    text(imgui, ('%.0f fps; the worst frame in the last 5 s %.1f ms'):format(l.fps, l.worst));
     tip(imgui, 'Measured at each frame the game shows.');
     head(imgui, 'Fixes');
-    imgui.Text(('Lights read without waiting: %d this frame'):format(l.lights));
-    imgui.Text(('Textures: %d reused, %d made anew'):format(l.reused, l.made));
+    text(imgui, ('Lights read without waiting: %d this frame'):format(l.lights));
+    text(imgui, ('Textures: %d reused, %d made anew'):format(l.reused, l.made));
     tip(imgui, 'Since texture reuse was turned on.');
-    imgui.Text(('Model buffer locks without waiting: %d of %d'):format(l.vb_fast, l.vb_asked));
+    text(imgui, ('Model buffer locks without waiting: %d of %d'):format(l.vb_fast, l.vb_asked));
     tip(imgui, 'Since xiperf was loaded.');
     head(imgui, 'Memory');
-    imgui.Text(('Address space: %.0f of %.0f MB'):format(l.as_used, l.as_total));
+    text(imgui, ('Address space: %.0f of %.0f MB'):format(l.as_used, l.as_total));
     tip(imgui, 'FFXI is 32-bit: about 4 GB in all. Compression off uses more.');
     if (l.as_total > 0 and l.as_used / l.as_total > 0.85) then
-        imgui.TextColored({ 1.0, 0.5, 0.4, 1.0 }, 'Nearly full: texture compression on would help.');
+        colored(imgui, { 1.0, 0.5, 0.4, 1.0 }, 'Nearly full: texture compression on would help.');
     end
 end
 
@@ -117,7 +124,7 @@ local function draw_profile(imgui, env)
     tip(imgui, 'Records 30 s of play. The summary shows here when done.');
     if (p.summary ~= nil) then
         head(imgui, 'Last profile');
-        for _, line in ipairs(p.summary) do imgui.TextWrapped(line); end
+        for _, line in ipairs(p.summary) do wrapped(imgui, line); end
         imgui.Spacing();
         note(imgui, 'In full: ' .. (p.path or ''));
     end
