@@ -18,6 +18,7 @@ It patches nothing on any other FFXiMain.dll build: it checks the bytes at every
 | Faster DXT encoder | on | D3DX's DXT1, DXT3 and DXT5 block encoders jump to xiperf's: 3-4x faster, lower colour error, same block format and memory |
 | Faster bump maps | on | The height-map to normal-map generator (0x1e0a0) is replaced by an SSE copy giving identical texels, about 5x faster |
 | Compression off | on (remembered; `/xiperf compression on` turns compression back on) | Textures stay uncompressed: no encoding at all, sharper, 4x the memory per texture (2x for 16-bit) |
+| Model buffers without waiting | on | The game's model vertex buffer is locked with DISCARD and refilled from the game's own copy, instead of waiting for the GPU |
 | Texture reuse | on (remembered) | A texture the game lets go of, of the kinds it makes (managed, 32x32 and up), is kept and handed back the next time it makes one of that kind, instead of DXVK making one anew |
 | Light glare without waiting | on | The game's per-light 16x16 brightness read-back is given the sample from a few frames before instead of waiting for the GPU |
 | Stall sampler | on, 50 ms | Frames over the threshold are written to `stalls.log`: where the game thread was, and what DXVK's threads and any other thread inside Direct3D were doing |
@@ -99,6 +100,21 @@ Tested on a real device with Windows' Direct3D 8 and with the game's DXVK (`buil
 game's `d3d8.dll`/`d3d9.dll`): kept and handed back, one reference, the right size and levels, small ones and bound
 ones let go of, a profile's hooks on top and off again, off putting everything back.
 
+### Model buffers
+
+FFXiMain 0x2ce20 builds a model's geometry into a dynamic vertex buffer that works as a vertex cache across calls:
+new vertices go in at a running index and later triangles reuse ones written before. It locks the whole buffer from 0
+with flags 0 (0x2cea5), so DXVK waits until the GPU has finished every draw from it: with texture reuse in (2.7),
+one such lock of 5-7.5 ms was in nearly every frame still dropped walking (2.8's profile: 12 of 13). The game also
+writes every vertex, at the same index, into a copy in system memory (`[esi+0x7a]`).
+
+xiperf rewrites the call (`mov edx,[eax]; shl ecx,3; push ecx; push ebx; push eax; call [edx+2Ch]`, 11 bytes at
+0x2ce9d) as `shl ecx,3; push ecx; push ebx; push eax; call xiperf_vb_lock`; an entry stub notes esi (the game's
+object). When the buffer is dynamic and in the default pool, and the lock is the whole buffer from 0 with flags 0, it
+is locked with D3DLOCK_DISCARD (fresh memory, nothing waits) and the game's copy is copied into it before the game
+writes, so the vertices it reuses are there. Anything else is locked as the game asked. `/xiperf buffers off` puts
+the game's call back.
+
 ### Profile
 
 `/xiperf profile [seconds]` samples the game thread over every frame (the stall sampler only looks at long ones),
@@ -160,6 +176,7 @@ the default for its sharper textures (the user's choice, 2026-10-26); `/xiperf c
 | `/xiperf compression off`, `/xiperf compression on` | Texture compression off (the default) or on, for textures created from now on; remembered in `xiperf.cfg` |
 | `/xiperf sample <ms>`, `/xiperf sample off` | Log frames longer than `<ms>` (default 50), or stop logging |
 | `/xiperf glare off`, `/xiperf glare on` | The light glare read back the game's way (waiting for the GPU), or without waiting (the default); not remembered |
+| `/xiperf buffers off`, `/xiperf buffers on` | The model vertex buffer locked the game's way (waiting), or without waiting (the default); not remembered |
 | `/xiperf reuse off`, `/xiperf reuse on` | Texture reuse off or on (the default); remembered in `xiperf.cfg` |
 | `/xiperf profile [s]` | Where the game's time goes over `s` seconds (default 5), to `profile_<time>.txt` |
 | `/xiperf mark <label>` | A timestamped label (with the draw distances) in `marks.log`, for settings sweeps |

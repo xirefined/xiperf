@@ -1,5 +1,13 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.9 (2026-10-27)
+
+- The game's model vertex buffer locked without waiting for the GPU (on; `/xiperf buffers off` to compare). FFXiMain
+  0x2ce20 builds models into a dynamic vertex buffer kept as a vertex cache, locking it whole with flags 0, so DXVK
+  waited for the GPU: 5-7.5 ms in 12 of the 13 frames still dropped in a 30 s walk (2.8's profile). The lock at
+  0x2cea5 now goes to xiperf, which locks with D3DLOCK_DISCARD and copies in the game's own copy of the buffer
+  (it keeps one in system memory, written at the same index), so the cached vertices are still there.
+
 ## 2.8 (2026-10-27)
 
 - `/xiperf profile` also times vertex and index buffers: made and locked, how many, how long, and each call of

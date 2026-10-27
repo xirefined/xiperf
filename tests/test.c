@@ -128,6 +128,14 @@ static HRESULT CopyAs(const CopyArgs* a) {
                       "call *20(%1)\n\tpop %%ebp" : "=a"(h) : "b"(a) : "ecx", "edx", "memory");
     return h;
 }
+// a vertex buffer lock called as the game's at 0x2cea5: its object in esi, (this, offset, size, out, flags) on the stack
+typedef struct { const void* obj; void* vb; UINT off, size; BYTE** out; DWORD flags; void* fn; } VbArgs;
+static HRESULT VbLockAs(const VbArgs* a) {
+    HRESULT h;
+    __asm__ volatile ("push %%esi\n\tmovl 0(%1), %%esi\n\tpushl 20(%1)\n\tpushl 16(%1)\n\tpushl 12(%1)\n\tpushl 8(%1)\n\tpushl 4(%1)\n\t"
+                      "call *24(%1)\n\tpop %%esi" : "=a"(h) : "b"(a) : "ecx", "edx", "memory");
+    return h;
+}
 static int GlareTest(unsigned char* base, HMODULE m) {
     int fails = 0;
 #define GCHECK(ok, ...) do { printf("%s ", (ok) ? "ok  " : "FAIL"); printf(__VA_ARGS__); printf("\n"); if (!(ok)) fails++; } while (0)
@@ -227,6 +235,41 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         unlock(sys);
     }
     GCHECK(g == 0x00ff00, "glare off: copied straight through (%06x)", g);
+    // the model vertex buffer: locked without waiting, filled from the game's copy
+    {
+        typedef int (*VbFn)(void*, int);
+        typedef void (*VbStatsFn)(double*);
+        VbFn vbon = (VbFn)GetProcAddress(m, "xiperf_vb");
+        VbStatsFn vbst = (VbStatsFn)GetProcAddress(m, "xiperf_vb_stats");
+        void* vblock = (void*)GetProcAddress(m, "xiperf_vb_lock");
+        uint8_t* vsite = base + 0x2ce9d; uint8_t vorig[11]; memcpy(vorig, vsite, 11);
+        GCHECK(vbon && vbst && vblock && vbon(notgame, 1) == 0, "buffers: refused on code that is not FFXiMain's");
+        GCHECK(vbon(base, 1) == 1 && vsite[0] == 0xc1 && vsite[6] == 0xE8 && vsite + 11 + *(int32_t*)(vsite + 7) == (uint8_t*)vblock,
+               "buffers: the game's vertex buffer Lock at 0x2cea5 now calls xiperf_vb_lock");
+        // a dynamic buffer, and the game's object with its copy in system memory at +0x7a
+        IDirect3DVertexBuffer8* dvb = NULL; IDirect3DVertexBuffer8* svb = NULL;
+        IDirect3DDevice8_CreateVertexBuffer(dev, 256, D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY, 0, D3DPOOL_DEFAULT, &dvb);
+        IDirect3DDevice8_CreateVertexBuffer(dev, 256, D3DUSAGE_WRITEONLY, 0, D3DPOOL_MANAGED, &svb);
+        static uint8_t shadow[256]; for (int i = 0; i < 256; i++) shadow[i] = (uint8_t)(i * 7 + 3);
+        static uint8_t obj[0x100]; *(void**)(obj + 0x7a) = shadow;
+        BYTE* p8 = NULL; double vs[5] = { 0 };
+        VbArgs a1 = { obj, dvb, 0, 256, &p8, 0, vblock };
+        HRESULT h1 = dvb ? VbLockAs(&a1) : E_FAIL;
+        int same = SUCCEEDED(h1) && p8 && !memcmp(p8, shadow, 256);
+        if (SUCCEEDED(h1)) IDirect3DVertexBuffer8_Unlock(dvb);
+        vbst(vs);
+        GCHECK(same && vs[2] == 1, "buffers: a dynamic one locked whole, with the game's copy in it (fast %g)", vs[2]);
+        // not the whole buffer, or a managed one: locked as asked
+        VbArgs a2 = { obj, dvb, 0, 128, &p8, 0, vblock };
+        HRESULT h2 = VbLockAs(&a2); if (SUCCEEDED(h2)) IDirect3DVertexBuffer8_Unlock(dvb);
+        VbArgs a3 = { obj, svb, 0, 256, &p8, 0, vblock };
+        HRESULT h3 = svb ? VbLockAs(&a3) : E_FAIL; if (SUCCEEDED(h3)) IDirect3DVertexBuffer8_Unlock(svb);
+        vbst(vs);
+        GCHECK(SUCCEEDED(h2) && SUCCEEDED(h3) && vs[2] == 1 && vs[3] == 1 && vs[4] == 1, "buffers: part of one, or a managed one, locked as asked");
+        GCHECK(vbon(base, 0) == 1 && !memcmp(vsite, vorig, 11), "buffers off: the game's lock back exactly");
+        if (dvb) IDirect3DVertexBuffer8_Release(dvb);
+        if (svb) IDirect3DVertexBuffer8_Release(svb);
+    }
     // texture reuse: a kept kind let go of is kept and handed back to the next CreateTexture of its kind
     {
         typedef int (*PoolFn)(void*, int);

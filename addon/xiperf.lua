@@ -17,6 +17,8 @@
 *   /xiperf sample <ms> | off
 *                           log frames longer than <ms> (default 50) to stalls.log, or stop
 *   /xiperf glare off | on the light glare read back the game's way (waiting for the GPU) / without waiting
+*   /xiperf buffers off | on   the game's model vertex buffer locked the game's way (waiting for the GPU) / without
+*                           waiting (the default; not remembered)
 *   /xiperf reuse off | on  (remembered in xiperf.cfg; on by default) textures the game lets go of kept and handed
 *                           back when it makes one of the same kind, instead of made anew
 *   /xiperf profile [s]    where the game's time goes and how even the frames are, over s seconds (default 30), to profile_<time>.txt
@@ -24,7 +26,7 @@
 
 addon.name      = 'xiperf';
 addon.author    = 'petreman';
-addon.version   = '2.8';
+addon.version   = '2.9';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU for light glare, textures reused, a stall sampler and a profiler.';
 addon.link      = '';
 
@@ -46,6 +48,8 @@ ffi.cdef[[
     int xiperf_profile(const char* path, int ms, void* dev);
     int xiperf_texpool(void* dev, int on);
     void xiperf_texpool_stats(double* out);
+    int xiperf_vb(void* base, int on);
+    void xiperf_vb_stats(double* out);
 ]]
 
 local lib = nil;
@@ -104,6 +108,9 @@ local function status()
     lib.xiperf_texpool_stats(t);
     say(('texture reuse %s: %d made, %d handed back, %d kept, %d let go of; %d kept now (%.1f MB)'):fmt(t[0] == 1 and 'ON' or 'off',
         t[1], t[2], t[3], t[4], t[5], t[6]));
+    local v = ffi.new('double[5]');
+    lib.xiperf_vb_stats(v);
+    say(('model buffers without waiting %s: %d locks, %d without waiting'):fmt(v[0] == 1 and 'ON' or 'off', v[1], v[2]));
 end
 
 -- Older builds' DLLs (xiperf.dll, xiperf-<x.y>.dll): one the game still has loaded fails to delete, harmlessly.
@@ -134,6 +141,7 @@ ashita.events.register('load', 'load_cb', function ()
     end
     if (lib.xiperf_sampler_start(log, 50) == 1) then say('logging frames over 50 ms to ' .. log); end
     if (lib.xiperf_glare(nil, 1) == 1) then say('light glare read without waiting for the GPU.'); end
+    if (lib.xiperf_vb(nil, 1) == 1) then say('model vertex buffers locked without waiting for the GPU.'); end
     if (c.reuse and lib.xiperf_texpool(device(), 1) == 1) then say('textures reused instead of made anew. /xiperf reuse off to change.'); end
 end);
 
@@ -143,6 +151,7 @@ ashita.events.register('unload', 'unload_cb', function ()
         lib.xiperf_uncompressed(nil, 0);
         lib.xiperf_glare(nil, 0);
         lib.xiperf_texpool(nil, 0);
+        lib.xiperf_vb(nil, 0);
         lib.xiperf_uninstall();   -- the DLL stays loaded (pinned), so this is safe even if it fails
     end
 end);
@@ -177,6 +186,10 @@ ashita.events.register('command', 'command_cb', function (e)
         local p = ('%s\\profile_%s.txt'):fmt(dir, os.date('%Y%m%d_%H%M%S'));
         if (lib.xiperf_profile(p, secs * 1000, device()) == 0) then say(('profiling the game for %d s, to %s'):fmt(secs, p));
         else say('a profile is already running.'); end
+    elseif (a2 == 'buffers') then
+        local on = (args[3] or 'on'):lower() ~= 'off';
+        if (lib.xiperf_vb(nil, on and 1 or 0) == 1) then say(on and 'model vertex buffers locked without waiting for the GPU.' or 'model vertex buffers locked the game\'s way (waiting for the GPU).');
+        else say('this FFXiMain.dll is not the build xiperf knows; nothing changed.'); end
     elseif (a2 == 'reuse') then
         local on = (args[3] or 'on'):lower() ~= 'off';
         if (lib.xiperf_texpool(device(), on and 1 or 0) == 1) then
