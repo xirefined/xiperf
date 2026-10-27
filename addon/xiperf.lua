@@ -23,12 +23,17 @@
 *   /xiperf sample <ms> | off
 *                           log frames longer than <ms> (default 50) to stalls.log, or stop
 *   /xiperf profile [s]    where the game's time goes and how even the frames are, over s seconds (default 30), to profile_<time>.txt
+*   /xiperf addons [s] [names]   what each addon costs the game's thread: a baseline, then each addon unloaded in
+*                           turn for s seconds (default 15; settling 2 s after unloading, 3 s after loading back),
+*                           then a baseline again; the CPU time per frame saved without each. The addons: those your
+*                           startup script loads (scripts\xi.txt), or the names given; xiperf itself is never unloaded.
+*                           Stand still somewhere busy while it runs. /xiperf addons stop: stop (the one out loaded back).
 *   /xiperf mark <label>   a timestamped label (and the draw distances) in marks.log, for setting sweeps
 --]]
 
 addon.name      = 'xiperf';
 addon.author    = 'petreman';
-addon.version   = '2.16';
+addon.version   = '2.17';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU, textures reused, a stall sampler and a profiler.';
 addon.link      = '';
 
@@ -57,6 +62,7 @@ ffi.cdef[[
     void xiperf_vb_stats(double* out);
     int xiperf_net(int on);
     void xiperf_net_stats(double* out);
+    double xiperf_thread_ms(void);
     int QueryPerformanceCounter(int64_t* t);
     int QueryPerformanceFrequency(int64_t* f);
 ]]
@@ -179,6 +185,112 @@ function act.profile(secs)
     return ('Profiling the game for %d s, to %s.'):fmt(secs, p);
 end
 
+-- The addon test: what each addon costs the game's thread. A baseline, each addon unloaded in turn, a baseline again;
+-- in each, the game thread's CPU time per frame (what the frame rate cap hides: with headroom the frame time stays at
+-- the cap's), and the frame time. Driven from the Present callback, a phase at a time.
+local at = { running = false };
+local function cm(c) AshitaCore:GetChatManager():QueueCommand(-1, c); end
+-- the addons the startup script loads (its /addon load lines), xiperf left out
+local function script_addons()
+    local base = AshitaCore:GetInstallPath():gsub('[\\/]+$', '');
+    local out, seen = {}, {};
+    for _, s in ipairs({ 'xi.txt', 'default.txt' }) do
+        local f = io.open(base .. '\\scripts\\' .. s, 'r');
+        if (f ~= nil) then
+            for line in f:lines() do
+                local n = line:match('^%s*/addon%s+load%s+([%w_%-]+)');
+                if (n ~= nil and n:lower() ~= 'xiperf' and not seen[n:lower()]) then out[#out + 1] = n; seen[n:lower()] = true; end
+            end
+            f:close();
+            if (#out > 0) then break; end
+        end
+    end
+    return out;
+end
+at.list = nil;
+function at.names() if (at.list == nil) then at.list = script_addons(); end return at.list; end
+function at.estimate(secs) return (#at.names() * (secs + 5) + 2 * (secs + 1)); end
+function act.addons(secs, names)
+    if (at.running) then return 'The addon test is already running (/xiperf addons stop).'; end
+    secs = math.max(5, math.min(60, math.floor(tonumber(secs) or 15)));
+    local list = names or at.names();
+    if (#list == 0) then return 'No addons to test: none in scripts\\xi.txt, and none named.'; end
+    at.phases = { { kind = 'base', label = 'baseline' } };
+    for _, n in ipairs(list) do at.phases[#at.phases + 1] = { kind = 'without', name = n, label = 'without ' .. n }; end
+    at.phases[#at.phases + 1] = { kind = 'base', label = 'baseline again' };
+    at.secs = secs; at.idx = 0; at.running = true; at.results = nil; at.out = nil;
+    at.ends_all = now() + at.estimate(secs);
+    at.next_phase();
+    return ('Testing %d addons, %d s each: about %d s. Stand still somewhere busy.'):fmt(#list, secs, at.estimate(secs));
+end
+function at.next_phase()
+    at.idx = at.idx + 1;
+    local ph = at.phases[at.idx];
+    if (ph == nil) then at.finish(); return; end
+    if (ph.kind == 'without') then cm('/addon unload ' .. ph.name); end
+    at.step = 'settle'; at.t_end = now() + (ph.kind == 'without' and 2 or 1);
+end
+function at.tick(t, dt)
+    local ph = at.phases[at.idx];
+    if (ph == nil) then return; end
+    if (at.step == 'settle') then
+        if (t >= at.t_end) then at.step = 'measure'; at.t_end = t + at.secs; at.n = 0; at.sum = 0; at.c0 = lib.xiperf_thread_ms(); at.dts = {}; end
+    elseif (at.step == 'measure') then
+        at.n = at.n + 1; at.sum = at.sum + dt; at.dts[#at.dts + 1] = dt;
+        if (t >= at.t_end) then
+            ph.cpu = (lib.xiperf_thread_ms() - at.c0) / math.max(1, at.n);
+            ph.frame = at.sum / math.max(1, at.n);
+            table.sort(at.dts); ph.p99 = at.dts[math.max(1, math.floor(#at.dts * 0.99))] or 0;
+            if (ph.kind == 'without') then cm('/addon load ' .. ph.name); at.step = 'back'; at.t_end = t + 3;
+            else at.next_phase(); end
+        end
+    elseif (at.step == 'back') then
+        if (t >= at.t_end) then at.next_phase(); end
+    end
+end
+function at.stop()
+    if (not at.running) then return 'The addon test is not running.'; end
+    local ph = at.phases[at.idx];
+    if (ph ~= nil and ph.kind == 'without' and at.step ~= 'back') then cm('/addon load ' .. ph.name); end
+    at.running = false;
+    return 'Addon test stopped' .. ((ph ~= nil and ph.kind == 'without') and (', ' .. ph.name .. ' loaded back.') or '.');
+end
+function at.finish()
+    at.running = false;
+    local b1, b2 = at.phases[1], at.phases[#at.phases];
+    local base = ((b1.cpu or 0) + (b2.cpu or 0)) / 2;
+    local noise = math.abs((b1.cpu or 0) - (b2.cpu or 0));
+    local rows = {};
+    for i = 2, #at.phases - 1 do
+        local ph = at.phases[i];
+        if (ph.cpu ~= nil) then rows[#rows + 1] = { name = ph.name, save = base - ph.cpu, frame = ph.frame, p99 = ph.p99 }; end
+    end
+    table.sort(rows, function (a, b) return a.save > b.save; end);
+    local out = {
+        ('The game thread\'s CPU time per frame with every addon: %.2f ms (baselines %.2f and %.2f; differences under %.2f ms are noise).')
+            :fmt(base, b1.cpu or 0, b2.cpu or 0, math.max(noise, 0.05)),
+    };
+    for _, r in ipairs(rows) do
+        out[#out + 1] = ('%-14s %+.2f ms a frame (%+.1f%%)  frame %.2f ms, 99%% %.1f ms'):fmt(r.name, -r.save, base > 0 and -100 * r.save / base or 0, r.frame, r.p99);
+    end
+    at.results = rows; at.out = out; at.base = base; at.noise = math.max(noise, 0.05);
+    local p = ('%s\\addons_%s.txt'):fmt(dir, os.date('%Y%m%d_%H%M%S'));
+    local f = io.open(p, 'w');
+    if (f ~= nil) then
+        f:write('xiperf addon test: what the game thread saves per frame with each addon unloaded (negative: cheaper without it)\n');
+        for _, l in ipairs(out) do f:write(l .. '\n'); end
+        f:close();
+    end
+    at.path = p;
+    say('addon test done (' .. p .. '):');
+    for _, l in ipairs(out) do say(l); end
+end
+function at.status()
+    if (not at.running) then return nil; end
+    local ph = at.phases[at.idx];
+    return ('%s (%d of %d), about %d s left'):fmt(ph and ph.label or '', at.idx, #at.phases, math.max(0, math.ceil(at.ends_all - now())));
+end
+
 -- The live readout: frame times measured at each Present (the last 5 s kept), and the fixes' counts.
 local ft = {};
 local last_t = nil;
@@ -282,13 +394,14 @@ ashita.events.register('unload', 'unload_cb', function ()
     end
 end);
 
-local ui_env = { st = st, known = known, act = act, live = live, prof = prof, version = addon.version };   -- made once
+local ui_env = { st = st, known = known, act = act, live = live, prof = prof, at = at, version = addon.version };   -- made once
 ashita.events.register('d3d_present', 'present_cb', function ()
     if (lib == nil) then return; end
     lib.xiperf_frame();                            -- frame boundaries for the stall sampler and the profile
     local t = now();
     if (last_t ~= nil) then
         ft[#ft + 1] = { t, (t - last_t) * 1000 };
+        if (at.running) then at.tick(t, (t - last_t) * 1000); end
         if (#ft > 1200) then local k = {}; for i = 601, #ft do k[#k + 1] = ft[i]; end ft = k; end
     end
     last_t = t;
@@ -317,6 +430,14 @@ ashita.events.register('command', 'command_cb', function (e)
     elseif (a2 == 'net') then say(act.net(a3 ~= 'off'));
     elseif (a2 == 'profile') then say(act.profile(args[3]));
     elseif (a2 == 'sample') then say(a3 == 'off' and act.sampler(false) or act.sampler(true, tonumber(args[3]) or 50));
+    elseif (a2 == 'addons') then
+        if (a3 == 'stop') then say(at.stop());
+        else
+            local secs = tonumber(args[3]);
+            local names = nil;
+            if (#args > (secs and 3 or 2)) then names = {}; for i = (secs and 4 or 3), #args do names[#names + 1] = args[i]; end end
+            say(act.addons(secs, names));
+        end
     elseif (a2 == 'mark') then mark(e.command:match('^%S+%s+%S+%s+(.+)$') or 'unnamed');
-    else say('/xiperf opens the settings; /xiperf status, compression, reuse, glare, buffers, net, sample, profile, mark.'); end
+    else say('/xiperf opens the settings; /xiperf status, compression, reuse, glare, buffers, net, sample, profile, addons, mark.'); end
 end);

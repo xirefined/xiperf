@@ -133,10 +133,42 @@ local function draw_profile(imgui, env)
     end
 end
 
+local function draw_addons(imgui, env)
+    note(imgui, 'What each addon costs the game\'s thread, each unloaded in turn and loaded back. Stand still somewhere busy.');
+    local at = env.at;
+    head(imgui, 'Test');
+    local names = at.names();
+    local secs = cell('addon_secs', 15);
+    if (at.running) then
+        text(imgui, 'Now: ' .. (at.status() or ''));
+        if (imgui.Button('Stop##xiperf_addons_stop', { 0, 0 })) then ui.last = at.stop(); end
+        tip(imgui, 'The addon out now is loaded back.');
+    else
+        imgui.PushItemWidth(210);
+        imgui.SliderInt('Each##xiperf_addon_secs', secs, 5, 60, '%d s');
+        imgui.PopItemWidth();
+        tip(imgui, 'How long each is measured. Longer: steadier numbers.');
+        if (#names == 0 and imgui.BeginDisabled ~= nil) then imgui.BeginDisabled(true); end
+        if (imgui.Button(('Test %d addons (about %d min)##xiperf_addons'):format(#names, math.ceil(at.estimate(secs[1]) / 60)), { 0, 0 })) then
+            ui.last = env.act.addons(secs[1]);
+        end
+        if (#names == 0 and imgui.EndDisabled ~= nil) then imgui.EndDisabled(); end
+        tip(imgui, 'A baseline, each addon unloaded in turn, a baseline again. xiperf itself stays.');
+    end
+    note(imgui, #names > 0 and ('From scripts\\xi.txt: ' .. table.concat(names, ', ')) or 'No /addon load lines found in scripts\\xi.txt.');
+    if (at.out ~= nil) then
+        head(imgui, 'Last test');
+        for _, l in ipairs(at.out) do wrapped(imgui, l); end
+        imgui.Spacing();
+        note(imgui, 'Negative: the game is cheaper without it. Saved to ' .. (at.path or ''));
+    end
+end
+
 ui.TABS = {
     { name = 'Settings', draw = draw_settings },
     { name = 'Live', draw = draw_live },
     { name = 'Profile', draw = draw_profile },
+    { name = 'Addons', draw = draw_addons },
 };
 
 -- env: { st = the switches' states, known = false where a fix is not for this build, act = the actions (each

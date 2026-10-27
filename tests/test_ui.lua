@@ -34,7 +34,9 @@ local called = {};
 local st = { compression = false, reuse = true, encoder = true, glare = true, buffers = true, sampler = true, sample_ms = 50 };
 local act = setmetatable({}, { __index = function (_, k) return function (on, ms) called[#called + 1] = { k, on, ms }; return k .. ' done'; end; end });
 local prof = { running = false, left = function () return 0; end };
-local env = { st = st, known = { glare = false }, act = act, prof = prof, version = 'test',
+local at = { running = false, names = function () return { 'alpha', 'beta' }; end, estimate = function (s) return 2 * (s + 5); end,
+             out = { 'gamma  -1.20 ms a frame (-15.0%)' }, path = 'addons.txt', status = function () return nil; end };
+local env = { st = st, known = { glare = false }, act = act, prof = prof, at = at, version = 'test',
               live = function () return { fps = 118, worst = 12.3, lights = 20, reused = 400, made = 30, vb_fast = 450, vb_asked = 450, as_used = 1900, as_total = 4096 }; end };
 
 ui.open[1] = true;
@@ -55,6 +57,7 @@ seen = {};
 ui.render(im, env);
 joined = table.concat(seen, '\n');
 check(joined:find('slow frames (over 12.6 ms): 12', 1, true) and joined:find('In full: x.txt', 1, true), 'the profile tab shows the summary');
+check(joined:find('-1.20 ms a frame (-15.0%)', 1, true) and joined:find('alpha, beta', 1, true), 'the addons tab lists them and the last test');
 check(joined:find('95% 9.3', 1, true) and joined:find('31.4%  FFXiMain.dll', 1, true), 'lines with % in them show as they are');
 check(bare == 0, 'no text reaches imgui with a bare % (it would crash the game): ' .. bare);
 ui.open[1] = false; seen = {};

@@ -40,5 +40,5 @@ else
     echo "the game's DXVK not found: the DXVK run skipped"
 fi
 # the settings window, with a stand-in imgui
-if command -v luajit >/dev/null; then (cd "$here" && luajit tests/test_ui.lua); else echo "no luajit: the window's test skipped"; fi
+if command -v luajit >/dev/null; then (cd "$here" && luajit tests/test_ui.lua && luajit tests/test_addons.lua); else echo "no luajit: the Lua tests skipped"; fi
 echo "all tests passed"

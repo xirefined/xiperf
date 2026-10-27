@@ -1,5 +1,16 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.17 (2026-10-27)
+
+- The addon test: `/xiperf addons [s] [names]`, or the window's Addons tab. A baseline, then each addon your startup
+  script loads (`scripts\xi.txt`, xiperf left out) unloaded in turn for s seconds (15 by default; 2 s to settle after
+  unloading, 3 after loading back), then a baseline again. For each: the game thread's CPU time per frame (what the
+  frame rate cap hides), the frame time and its 99th percentile; ranked by what each saves, with the two baselines'
+  difference as the noise. Shown in the window and the chat log, and saved to `addons_<time>.txt`.
+  `/xiperf addons stop` stops it, loading back the addon that is out.
+- `xiperf_thread_ms()`: the calling thread's CPU time; `tests/test_addons.lua` runs the real addon file with Ashita
+  stood in for (the commands queued, the ranking).
+
 ## 2.16 (2026-10-27)
 
 - The network adapters' table from a copy (on; `/xiperf net off` to compare, and a switch in the window). PlayOnline's

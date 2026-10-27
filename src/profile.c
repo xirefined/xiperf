@@ -639,6 +639,12 @@ static DWORD WINAPI prof_thread(void *unused) {
 
 /* starts a profile of the calling (game) thread for ms milliseconds, written to path when done. 0, or -1 (one
  * already running) */
+/* the calling thread's CPU time so far, in ms (user and kernel): from the game thread, what each frame costs it */
+EXPORT double xiperf_thread_ms(void) {
+    FILETIME c, e, k, u;
+    if (!GetThreadTimes(GetCurrentThread(), &c, &e, &k, &u)) return 0;
+    return (double)(((ULONGLONG)k.dwHighDateTime << 32 | k.dwLowDateTime) + ((ULONGLONG)u.dwHighDateTime << 32 | u.dwLowDateTime)) / 1e4;
+}
 /* 1 while a profile runs (its report not yet written), else 0 */
 EXPORT int xiperf_profile_busy(void) { return g_prof_busy != 0; }
 EXPORT int xiperf_profile(const char *path, int ms, void *dev) {
