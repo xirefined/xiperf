@@ -316,7 +316,19 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         ProfFn prof = (ProfFn)GetProcAddress(m, "xiperf_profile");
         void** dvt = *(void***)dev; void* ct0 = dvt[20];
         char pp[MAX_PATH]; GetTempPathA(MAX_PATH, pp); strcat(pp, "xiperf-test-texprofile.txt"); DeleteFileA(pp);
+        void* cvb0 = dvt[23]; void* cib0 = dvt[24];
         int ok = prof && prof(pp, 800, dev) == 0;
+        {   // a vertex and an index buffer made and locked during the run
+            IDirect3DVertexBuffer8* vb = NULL; IDirect3DIndexBuffer8* ib = NULL; BYTE* p8 = NULL;
+            if (SUCCEEDED(IDirect3DDevice8_CreateVertexBuffer(dev, 4096, D3DUSAGE_WRITEONLY, 0, D3DPOOL_MANAGED, &vb)) && vb) {
+                if (SUCCEEDED(IDirect3DVertexBuffer8_Lock(vb, 0, 0, &p8, 0))) IDirect3DVertexBuffer8_Unlock(vb);
+                IDirect3DVertexBuffer8_Release(vb);
+            }
+            if (SUCCEEDED(IDirect3DDevice8_CreateIndexBuffer(dev, 2048, D3DUSAGE_WRITEONLY, D3DFMT_INDEX16, D3DPOOL_MANAGED, &ib)) && ib) {
+                if (SUCCEEDED(IDirect3DIndexBuffer8_Lock(ib, 0, 0, &p8, 0))) IDirect3DIndexBuffer8_Unlock(ib);
+                IDirect3DIndexBuffer8_Release(ib);
+            }
+        }
         for (int k = 0; k < 30; k++) {
             if (k % 3 == 0) {
                 IDirect3DTexture8* t = NULL;
@@ -340,6 +352,9 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         GCHECK(ok && made == 10 && locks == 10 && strstr(txt, "  64x32 ") && strstr(txt, "A8R8G8B8") && strstr(txt, "managed"),
                "profile: 10 textures made and filled counted, by kind (made %d, locks %d)", made, locks);
         GCHECK(dvt[20] == ct0, "profile: CreateTexture back as it was after the run");
+        GCHECK(strstr(txt, "VB made 1 ") && strstr(txt, "IB made 1 ") && strstr(txt, "VB lock 1 ") && strstr(txt, "IB lock 1 "),
+               "profile: the buffers made and locked are counted");
+        GCHECK(dvt[23] == cvb0 && dvt[24] == cib0, "profile: CreateVertexBuffer and CreateIndexBuffer back as they were");
     }
     printf("%d failed\n", fails);
     return fails ? 1 : 0;

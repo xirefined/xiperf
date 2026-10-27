@@ -1,5 +1,12 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.8 (2026-10-27)
+
+- `/xiperf profile` also times vertex and index buffers: made and locked, how many, how long, and each call of
+  0.2 ms or more in the slow frames (size, usage, pool, lock flags), with where the game thread was meanwhile. After
+  2.7 no texture is made in a slow frame any more (198 in 30 s took 0.1 ms in all, slow frames 45 to 23); what is
+  left waits under FFXiMain 0x2cea5, the game locking a models vertex buffer whole with flags 0 as it builds it.
+
 ## 2.7 (2026-10-26)
 
 - Texture reuse keeps every size from 32x32 (was 128x64 and up). 2.6's log of each texture made: DXVK waits about

@@ -35,6 +35,8 @@ static const char *const kWaitIn[3] = { "d3d8.dll", "d3d9.dll", "xiperf" };
 static Ent h_wait[3][HN];
 static Ent h_cr_ip[HN], h_cr8[HN], h_cr9[HN];   /* samples taken while a texture was being made: where, and the nearest d3d8/d3d9 return */
 static int g_ncr;
+static Ent hb_ip[HN], hb8[HN], hb9[HN];   /* the same while a buffer was being made or locked */
+static int g_nbs;
 void xiperf_glare_stats(double *out);   /* glare.c */
 static int m_n[512], m_from[512][512];
 static void add(Ent *h, DWORD k) { unsigned i = (k * 2654435761u) % HN; for (int t = 0; t < HN && h[i].n && h[i].key != k; t++) i = (i + 1) % HN; h[i].key = k; h[i].n++; }
@@ -121,16 +123,89 @@ static HRESULT __stdcall tx_create(IDirect3DDevice8 *dev, UINT w, UINT h, UINT l
     }
     return hr;
 }
+/* vertex and index buffers: made (device slots 23, 24) and locked (their slot 11), timed the same way; each one
+ * that took 0.2 ms or more logged (the game builds a model's buffers when it loads, locking them whole, flags 0) */
+typedef HRESULT(__stdcall *CreateVB_t)(IDirect3DDevice8 *, UINT, DWORD, DWORD, D3DPOOL, IDirect3DVertexBuffer8 **);
+typedef HRESULT(__stdcall *CreateIB_t)(IDirect3DDevice8 *, UINT, DWORD, D3DFORMAT, D3DPOOL, IDirect3DIndexBuffer8 **);
+typedef HRESULT(__stdcall *BLock_t)(void *, UINT, UINT, BYTE **, DWORD);
+static CreateVB_t g_cvb_orig; static CreateIB_t g_cib_orig; static BLock_t g_vbl_orig, g_ibl_orig;
+static void **g_vbvt, **g_ibvt;
+typedef struct { int fr; float at, ms; int kind; UINT size, off; DWORD usage, flags; D3DPOOL pool; } BufOp;
+#define BO_MAX 4096
+static BufOp g_bo[BO_MAX]; static int g_nbo;
+static double g_bk_ms[4], g_bk_max[4]; static int g_bk_n[4];   /* VB made, IB made, VB locked, IB locked */
+static double g_pf_bf[PFR_MAX];
+static const char *const kBufKind[4] = { "VB made", "IB made", "VB lock", "IB lock" };
+static void buf_note(int kind, double a, double d, UINT size, UINT off, DWORD usage, D3DPOOL pool, DWORD flags) {
+    g_bk_n[kind]++; g_bk_ms[kind] += d; if (d > g_bk_max[kind]) g_bk_max[kind] = d;
+    if (g_pf_n < PFR_MAX) g_pf_bf[g_pf_n] += d;
+    if (d >= 0.2 && g_nbo < BO_MAX) {
+        LARGE_INTEGER fq; QueryPerformanceFrequency(&fq);
+        BufOp e = { g_pf_n, g_pf_last ? (float)(a - g_pf_last * 1000.0 / fq.QuadPart) : -1, (float)d, kind, size, off, usage, flags, pool };
+        g_bo[g_nbo++] = e;
+    }
+}
+static HRESULT __stdcall bf_cvb(IDirect3DDevice8 *dev, UINT len, DWORD usage, DWORD fvf, D3DPOOL pool, IDirect3DVertexBuffer8 **out) {
+    if (!g_tx_on) return g_cvb_orig(dev, len, usage, fvf, pool, out);
+    g_in_create = 2; double a = qms(); HRESULT hr = g_cvb_orig(dev, len, usage, fvf, pool, out); double d = qms() - a; g_in_create = 0;
+    if (SUCCEEDED(hr)) buf_note(0, a, d, len, 0, usage, pool, 0);
+    return hr;
+}
+static HRESULT __stdcall bf_cib(IDirect3DDevice8 *dev, UINT len, DWORD usage, D3DFORMAT fmt, D3DPOOL pool, IDirect3DIndexBuffer8 **out) {
+    if (!g_tx_on) return g_cib_orig(dev, len, usage, fmt, pool, out);
+    g_in_create = 2; double a = qms(); HRESULT hr = g_cib_orig(dev, len, usage, fmt, pool, out); double d = qms() - a; g_in_create = 0;
+    if (SUCCEEDED(hr)) buf_note(1, a, d, len, 0, usage, pool, 0);
+    return hr;
+}
+static HRESULT __stdcall bf_vbl(void *b, UINT off, UINT size, BYTE **data, DWORD flags) {
+    if (!g_tx_on) return g_vbl_orig(b, off, size, data, flags);
+    g_in_create = 2; double a = qms(); HRESULT hr = g_vbl_orig(b, off, size, data, flags); double d = qms() - a; g_in_create = 0;
+    D3DVERTEXBUFFER_DESC ds; memset(&ds, 0, sizeof ds); IDirect3DVertexBuffer8_GetDesc((IDirect3DVertexBuffer8 *)b, &ds);
+    buf_note(2, a, d, size ? size : ds.Size, off, ds.Usage, ds.Pool, flags);
+    return hr;
+}
+static HRESULT __stdcall bf_ibl(void *b, UINT off, UINT size, BYTE **data, DWORD flags) {
+    if (!g_tx_on) return g_ibl_orig(b, off, size, data, flags);
+    g_in_create = 2; double a = qms(); HRESULT hr = g_ibl_orig(b, off, size, data, flags); double d = qms() - a; g_in_create = 0;
+    D3DINDEXBUFFER_DESC ds; memset(&ds, 0, sizeof ds); IDirect3DIndexBuffer8_GetDesc((IDirect3DIndexBuffer8 *)b, &ds);
+    buf_note(3, a, d, size ? size : ds.Size, off, ds.Usage, ds.Pool, flags);
+    return hr;
+}
+static void buf_hooks_on(IDirect3DDevice8 *dev) {
+    g_nbo = 0; memset(g_bk_ms, 0, sizeof g_bk_ms); memset(g_bk_max, 0, sizeof g_bk_max); memset(g_bk_n, 0, sizeof g_bk_n); memset(g_pf_bf, 0, sizeof g_pf_bf);
+    if (!dev || !g_dvt) return;
+    if (g_dvt[23] != (void *)bf_cvb) { g_cvb_orig = (CreateVB_t)g_dvt[23]; slot_put(g_dvt, 23, (void *)bf_cvb); }
+    if (g_dvt[24] != (void *)bf_cib) { g_cib_orig = (CreateIB_t)g_dvt[24]; slot_put(g_dvt, 24, (void *)bf_cib); }
+    /* the buffers' own vtables: from a small one of each, made and let go of at once */
+    IDirect3DVertexBuffer8 *vb = NULL; IDirect3DIndexBuffer8 *ib = NULL;
+    if (!g_vbvt && SUCCEEDED(g_cvb_orig(dev, 64, 0, 0, D3DPOOL_MANAGED, &vb)) && vb) {
+        g_vbvt = *(void ***)vb; g_vbl_orig = (BLock_t)g_vbvt[11]; slot_put(g_vbvt, 11, (void *)bf_vbl); IDirect3DVertexBuffer8_Release(vb);
+    }
+    if (!g_ibvt && SUCCEEDED(g_cib_orig(dev, 64, 0, D3DFMT_INDEX16, D3DPOOL_MANAGED, &ib)) && ib) {
+        g_ibvt = *(void ***)ib; g_ibl_orig = (BLock_t)g_ibvt[11];
+        if (g_ibvt != g_vbvt) slot_put(g_ibvt, 11, (void *)bf_ibl); else g_ibvt = NULL;
+        IDirect3DIndexBuffer8_Release(ib);
+    }
+}
+static void buf_hooks_off(void *dvt_was) {
+    void **d = (void **)dvt_was;
+    if (d && d[23] == (void *)bf_cvb) slot_put(d, 23, (void *)g_cvb_orig);
+    if (d && d[24] == (void *)bf_cib) slot_put(d, 24, (void *)g_cib_orig);
+    if (g_vbvt && g_vbvt[11] == (void *)bf_vbl) { slot_put(g_vbvt, 11, (void *)g_vbl_orig); g_vbvt = NULL; }
+    if (g_ibvt && g_ibvt[11] == (void *)bf_ibl) { slot_put(g_ibvt, 11, (void *)g_ibl_orig); g_ibvt = NULL; }
+}
 static void tex_hooks_on(void *dev) {
     g_ntm = 0; g_ntk = 0; g_ct_ms = g_ct_max = g_lk_ms = g_lk_max = g_ul_ms = g_ul_max = 0; g_ct_n = g_lk_n = g_ul_n = g_ct_fail = 0;
     memset(g_pf_ct, 0, sizeof g_pf_ct); memset(g_pf_lk, 0, sizeof g_pf_lk); memset(g_pf_cn, 0, sizeof g_pf_cn);
     if (!dev) return;
     if (!g_dvt) { g_dvt = *(void ***)dev; g_ct_orig = (CreateTex_t)g_dvt[20]; slot_put(g_dvt, 20, (void *)tx_create); }
+    buf_hooks_on((IDirect3DDevice8 *)dev);
     g_tx_on = 1;
 }
 /* off: the hooks pass straight through; taken out of the vtables when still on top (else left, passing through) */
 static void tex_hooks_off(void) {
     g_tx_on = 0;
+    buf_hooks_off(g_dvt);
     if (g_dvt && g_dvt[20] == (void *)tx_create) { slot_put(g_dvt, 20, (void *)g_ct_orig); g_dvt = NULL; }
     if (g_tvt && g_tvt[16] == (void *)tx_lock && g_tvt[17] == (void *)tx_unlock) {
         slot_put(g_tvt, 16, (void *)g_tl_orig); slot_put(g_tvt, 17, (void *)g_tu_orig); g_tvt = NULL;
@@ -156,6 +231,7 @@ static DWORD WINAPI prof_thread(void *unused) {
     (void)unused;
     memset(h_ip, 0, sizeof h_ip); memset(h_call, 0, sizeof h_call); memset(h_game, 0, sizeof h_game); memset(h_wait, 0, sizeof h_wait);
     memset(h_cr_ip, 0, sizeof h_cr_ip); memset(h_cr8, 0, sizeof h_cr8); memset(h_cr9, 0, sizeof h_cr9); g_ncr = 0;
+    memset(hb_ip, 0, sizeof hb_ip); memset(hb8, 0, sizeof hb8); memset(hb9, 0, sizeof hb9); g_nbs = 0;
     memset(m_n, 0, sizeof m_n); memset(m_from, 0, sizeof m_from); p_nmods = 0;
     HANDLE sn = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, 0);
     MODULEENTRY32 me = { .dwSize = sizeof me };
@@ -206,7 +282,9 @@ static DWORD WINAPI prof_thread(void *unused) {
         add(h_ip, cx.Eip);
         if (m >= 0) m_n[m]++;
         if (increate) {
-            g_ncr++; add(h_cr_ip, cx.Eip);
+            Ent *hip = increate == 1 ? h_cr_ip : hb_ip, *h8 = increate == 1 ? h_cr8 : hb8, *h9 = increate == 1 ? h_cr9 : hb9;
+            if (increate == 1) g_ncr++; else g_nbs++;
+            add(hip, cx.Eip);
             int s8 = 0, s9 = 0;
             for (unsigned i = 0; i < got / 4 && !(s8 && s9); i++) {
                 int mm = modof(stk[i]);
@@ -214,8 +292,8 @@ static DWORD WINAPI prof_thread(void *unused) {
                 const uint8_t *c = (const uint8_t *)(uintptr_t)stk[i];
                 if (IsBadReadPtr(c - 7, 7) || !(c[-5] == 0xE8 || (c[-6] == 0xFF && (c[-5] & 0x38) == 0x10) || (c[-2] == 0xFF && (c[-1] & 0x38) == 0x10) ||
                     (c[-3] == 0xFF && (c[-2] & 0x38) == 0x10) || (c[-7] == 0xFF && (c[-6] & 0x38) == 0x10))) continue;
-                if (mm == waitmod[0] && !s8) { add(h_cr8, stk[i]); s8 = 1; }
-                if (mm == waitmod[1] && !s9) { add(h_cr9, stk[i]); s9 = 1; }
+                if (mm == waitmod[0] && !s8) { add(h8, stk[i]); s8 = 1; }
+                if (mm == waitmod[1] && !s9) { add(h9, stk[i]); s9 = 1; }
             }
         }
         int seen_other = 0, seen_game = m == game, waiting = m >= 0 && (m == ntdll || m == kbase), seen_w = waiting ? 0 : 7;
@@ -337,6 +415,34 @@ static DWORD WINAPI prof_thread(void *unused) {
             for (int i = 0; i < 8 && h_cr9[i].n; i++) { name(b3, sizeof b3, h_cr9[i].key); fprintf(f, " %s %d;", b3, h_cr9[i].n); }
             fprintf(f, "\n  nearest d3d8.dll return:");
             for (int i = 0; i < 6 && h_cr8[i].n; i++) { name(b3, sizeof b3, h_cr8[i].key); fprintf(f, " %s %d;", b3, h_cr8[i].n); }
+            fputc('\n', f);
+        }
+        /* vertex and index buffers */
+        double bsl = 0, btot = 0;
+        for (int i = 0; i < nf; i++) { btot += g_pf_bf[i]; if (sl2[i]) bsl += g_pf_bf[i]; }
+        fprintf(f, "\nbuffers:");
+        for (int k = 0; k < 4; k++) fprintf(f, " %s %d in %.1f ms (longest %.2f);", kBufKind[k], g_bk_n[k], g_bk_ms[k], g_bk_max[k]);
+        fprintf(f, "\nin the slow frames: %.1f ms on buffers; in the others %.1f ms\n", bsl, btot - bsl);
+        fprintf(f, "buffer calls of 0.2 ms or more in the slow frames, in order (frame: at ms, what, bytes, usage/pool/flags, ms):\n");
+        int lfr = -1, ln = 0;
+        for (int i = 0; i < g_nbo && ln < 50; i++) {
+            const BufOp *e = &g_bo[i];
+            if (e->fr >= nf || !sl2[e->fr]) continue;
+            if (e->fr != lfr) { if (lfr >= 0) fputc('\n', f); fprintf(f, "  frame %d (%.1f ms):", e->fr, g_pf_ms[e->fr]); lfr = e->fr; ln++; }
+            fprintf(f, " %.1f %s %u @%u u%lx %s f%lx %.2f;", e->at, kBufKind[e->kind], e->size, e->off, (unsigned long)e->usage, poolname(e->pool), (unsigned long)e->flags, e->ms);
+        }
+        if (lfr >= 0) fputc('\n', f);
+        int bo_all = 0; for (int i = 0; i < g_nbo; i++) bo_all++;
+        fprintf(f, "(%d buffer calls of 0.2 ms or more in all)\n", bo_all);
+        if (g_nbs) {
+            char b4[96];
+            qsort(hb_ip, HN, sizeof hb_ip[0], cmp); qsort(hb8, HN, sizeof hb8[0], cmp); qsort(hb9, HN, sizeof hb9[0], cmp);
+            fprintf(f, "while a buffer was being made or locked (%d samples), the thread was at:", g_nbs);
+            for (int i = 0; i < 6 && hb_ip[i].n; i++) { name(b4, sizeof b4, hb_ip[i].key); fprintf(f, " %s %d;", b4, hb_ip[i].n); }
+            fprintf(f, "\n  nearest d3d9.dll return:");
+            for (int i = 0; i < 8 && hb9[i].n; i++) { name(b4, sizeof b4, hb9[i].key); fprintf(f, " %s %d;", b4, hb9[i].n); }
+            fprintf(f, "\n  nearest d3d8.dll return:");
+            for (int i = 0; i < 6 && hb8[i].n; i++) { name(b4, sizeof b4, hb8[i].key); fprintf(f, " %s %d;", b4, hb8[i].n); }
             fputc('\n', f);
         }
     }
