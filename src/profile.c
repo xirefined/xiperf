@@ -481,6 +481,8 @@ static DWORD WINAPI prof_thread(void *unused) {
 
 /* starts a profile of the calling (game) thread for ms milliseconds, written to path when done. 0, or -1 (one
  * already running) */
+/* 1 while a profile runs (its report not yet written), else 0 */
+EXPORT int xiperf_profile_busy(void) { return g_prof_busy != 0; }
 EXPORT int xiperf_profile(const char *path, int ms, void *dev) {
     if (InterlockedExchange(&g_prof_busy, 1)) return -1;
     g_prof_tid = GetCurrentThreadId();

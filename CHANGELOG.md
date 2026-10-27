@@ -1,5 +1,15 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.11 (2026-10-27)
+
+- A settings window: `/xiperf` opens it (`/xiperf status` is the old status in the chat log). Settings: each fix on
+  or off and the stall log with its threshold, through the same actions as the commands (compression and reuse
+  remembered as before); a fix this build does not take is greyed with the reason. Live: fps and the worst recent
+  frame, lights read without waiting, textures reused and made anew, model buffer locks, address space. Profile: a
+  30 s profile whose summary shows in the window when it is done. Laid out as hdui's, with short tooltips.
+- At load, one line says what is on.
+- `install.ps1` copies `xiperf_ui.lua` too; `build.sh` runs `tests/test_ui.lua` (a stand-in imgui).
+
 ## 2.10 (2026-10-27)
 
 - The model vertex buffer fix (2.9) never applied: it asked for a lock of the buffer's exact size, and the game's

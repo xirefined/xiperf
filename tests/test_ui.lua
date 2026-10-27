@@ -1,0 +1,59 @@
+-- xiperf_ui with a stand-in imgui (luajit tests/test_ui.lua, from the project folder): every tab draws, a ticked
+-- switch calls its action, a fix this build does not take is greyed with its reason, the profile tab shows its summary.
+package.path = './addon/?.lua;' .. package.path
+local ui = require 'xiperf_ui';
+local fails, checks = 0, 0;
+local function check(ok, what) checks = checks + 1; if (not ok) then fails = fails + 1; print('FAIL ' .. what); end end
+
+local seen, click, disabled_depth, greyed = {}, {}, 0, {};
+local im = {};
+setmetatable(im, { __index = function () return function () return false; end; end });
+function im.Begin() return true; end
+function im.BeginTabBar() return true; end
+function im.BeginTabItem() return true; end
+function im.Text(t) seen[#seen + 1] = t; end
+function im.TextWrapped(t) seen[#seen + 1] = t; end
+function im.TextDisabled(t) seen[#seen + 1] = t; end
+function im.TextColored(_, t) seen[#seen + 1] = t; end
+function im.TextUnformatted(t) seen[#seen + 1] = t; end
+function im.BeginDisabled() disabled_depth = disabled_depth + 1; end
+function im.EndDisabled() disabled_depth = disabled_depth - 1; end
+function im.Checkbox(label, c)
+    if (disabled_depth > 0) then greyed[label] = true; end
+    if (click[label]) then c[1] = not c[1]; click[label] = nil; return true; end
+    return false;
+end
+function im.Button(label) return click[label] == true; end
+function im.SliderInt() return false; end
+function im.GetFontSize() return 13; end
+
+local called = {};
+local st = { compression = false, reuse = true, encoder = true, glare = true, buffers = true, sampler = true, sample_ms = 50 };
+local act = setmetatable({}, { __index = function (_, k) return function (on, ms) called[#called + 1] = { k, on, ms }; return k .. ' done'; end; end });
+local prof = { running = false, left = function () return 0; end };
+local env = { st = st, known = { glare = false }, act = act, prof = prof, version = 'test',
+              live = function () return { fps = 118, worst = 12.3, lights = 20, reused = 400, made = 30, vb_fast = 450, vb_asked = 450, as_used = 1900, as_total = 4096 }; end };
+
+ui.open[1] = true;
+click['Texture compression##xiperf_compression'] = true;
+ui.render(im, env);
+local joined = table.concat(seen, '\n');
+check(called[1] and called[1][1] == 'compression' and called[1][2] == true, 'ticking compression calls its action with on');
+check(ui.last == 'compression done', 'the action\'s line is the last change');
+check(greyed['Light glare##xiperf_glare'] and joined:find('Not for this FFXiMain.dll build.', 1, true), 'a fix not for this build is greyed, with its reason');
+check(not greyed['Model buffers##xiperf_buffers'], 'the others are not greyed');
+check(joined:find('118 fps', 1, true) and joined:find('400 reused, 30 made anew', 1, true) and joined:find('1900 of 4096 MB', 1, true), 'the live tab shows the readout');
+click['Profile 30 s##xiperf_prof'] = true;
+seen = {};
+ui.render(im, env);
+check(called[#called][1] == 'profile' and called[#called][2] == 30, 'the profile button starts a 30 s profile');
+prof.summary = { 'frames: 3500, 118 fps', 'slow frames (over 12.6 ms): 12' }; prof.path = 'x.txt';
+seen = {};
+ui.render(im, env);
+joined = table.concat(seen, '\n');
+check(joined:find('slow frames (over 12.6 ms): 12', 1, true) and joined:find('In full: x.txt', 1, true), 'the profile tab shows the summary');
+ui.open[1] = false; seen = {};
+ui.render(im, env);
+check(#seen == 0, 'closed: nothing drawn');
+print(('test_ui.lua: %d checks, %d failed'):format(checks, fails));
+os.exit(fails == 0 and 0 or 1);

@@ -1,38 +1,40 @@
 --[[
 * xiperf - performance fixes for FFXI, each a byte-checked patch to the game's own code on its main thread
 * (it was fastdxt until 2.0): a faster DXT texture encoder and bump-map generator and no compression (shorter
-* freezes when zones, other players' gear and NPCs load), and no waiting on the GPU for its light glare (towns
-* full of lamps), and textures reused instead of made anew (fewer small hitches walking). Also records where the game is stuck during long frames (stalls.log in this folder) and
-* profiles whole frames.
+* freezes when zones, other players' gear and NPCs load), no waiting on the GPU for the light glare and the model
+* vertex buffer, and textures reused instead of made anew (fewer small hitches walking). Also records where the game
+* is stuck during long frames (stalls.log in this folder) and profiles whole frames.
 * Loads xiperf-<version>.dll from this addon's folder (versioned: a running game keeps the old DLL loaded; older
 * ones are removed at load). Source: https://github.com/petreman/xiperf.
 *
-*   /xiperf                status: blocks encoded, time spent, address space, long frames logged
+*   /xiperf                the settings window (xiperf_ui.lua): each fix on or off, a live readout, a profile
+*   /xiperf status         status in the chat log: blocks encoded, address space, what each fix has done
 *   /xiperf off | on       remove / put back the faster encoder
 *   /xiperf compression off | on   (remembered in xiperf.cfg; off by default)
 *                           off: no texture compression for textures created from now on (sharper, shorter
 *                           loading freezes, 4x the memory per texture; FFXI is 32-bit: watch the address
 *                           space); on: the game compresses them (xiperf's faster encoder; fewer small hitches)
-*   /xiperf mark <label>   a timestamped label (and the draw distances) in marks.log, for setting sweeps
+*   /xiperf reuse off | on  (remembered; on by default) textures the game lets go of kept and handed back when it
+*                           makes one of the same kind, instead of made anew
+*   /xiperf glare off | on the light glare read back the game's way (waiting for the GPU) / without waiting
+*   /xiperf buffers off | on   the model vertex buffer locked the game's way (waiting for the GPU) / without waiting
 *   /xiperf sample <ms> | off
 *                           log frames longer than <ms> (default 50) to stalls.log, or stop
-*   /xiperf glare off | on the light glare read back the game's way (waiting for the GPU) / without waiting
-*   /xiperf buffers off | on   the game's model vertex buffer locked the game's way (waiting for the GPU) / without
-*                           waiting (the default; not remembered)
-*   /xiperf reuse off | on  (remembered in xiperf.cfg; on by default) textures the game lets go of kept and handed
-*                           back when it makes one of the same kind, instead of made anew
 *   /xiperf profile [s]    where the game's time goes and how even the frames are, over s seconds (default 30), to profile_<time>.txt
+*   /xiperf mark <label>   a timestamped label (and the draw distances) in marks.log, for setting sweeps
 --]]
 
 addon.name      = 'xiperf';
 addon.author    = 'petreman';
-addon.version   = '2.10';
-addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU for light glare, textures reused, a stall sampler and a profiler.';
+addon.version   = '2.11';
+addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU, textures reused, a stall sampler and a profiler.';
 addon.link      = '';
 
 require 'common';
-local chat = require 'chat';
-local ffi  = require 'ffi';
+local chat  = require 'chat';
+local ffi   = require 'ffi';
+local imgui = require 'imgui';
+local ui    = require 'xiperf_ui';
 
 ffi.cdef[[
     int xiperf_install(void* base);
@@ -46,10 +48,13 @@ ffi.cdef[[
     int xiperf_glare(void* base, int on);
     void xiperf_glare_stats(double* out);
     int xiperf_profile(const char* path, int ms, void* dev);
+    int xiperf_profile_busy(void);
     int xiperf_texpool(void* dev, int on);
     void xiperf_texpool_stats(double* out);
     int xiperf_vb(void* base, int on);
     void xiperf_vb_stats(double* out);
+    int QueryPerformanceCounter(int64_t* t);
+    int QueryPerformanceFrequency(int64_t* f);
 ]]
 
 local lib = nil;
@@ -79,20 +84,110 @@ local function device() return ffi.cast('void*', AshitaCore:GetDirect3DDevice())
 
 local function say(msg) print(chat.header(addon.name):append(chat.message(msg))); end
 
--- The game's world / entity draw-distance multipliers (what Ashita's drawdistance addon writes; 1.0 at start).
-local function draw_distance()
-    local p = ashita.memory.find('FFXiMain.dll', 0, '8BC1487408D80D', 0, 0);
-    if (p == 0) then return nil, nil; end
-    return ashita.memory.read_float(ashita.memory.read_uint32(p + 0x07)), ashita.memory.read_float(ashita.memory.read_uint32(p + 0x0F));
+-- What is on now (st), and which fixes this FFXiMain.dll build does not take (known[key] == false).
+local st = { sample_ms = 50 };
+local known = {};
+local NOT_KNOWN = 'this FFXiMain.dll is not the build xiperf knows; nothing changed.';
+
+-- The actions, shared by the commands and the window: each turns a fix on or off and returns what it says.
+local act = {};
+function act.encoder(on)
+    local r = on and lib.xiperf_install(nil) or lib.xiperf_uninstall();
+    if (on and r == 0) then known.encoder = false; return NOT_KNOWN; end
+    if (r ~= 1) then return on and 'could not patch (a thread was inside the encoder); try again.' or 'could not undo; try again.'; end
+    st.encoder = on;
+    return on and 'Faster texture encoder on.' or 'Faster texture encoder off (the game\'s own).';
+end
+function act.compression(on)
+    local r = lib.xiperf_uncompressed(nil, on and 0 or 1);
+    if (r == 0) then known.compression = false; return NOT_KNOWN; end
+    if (r ~= 1) then return 'could not patch right now; try again.'; end
+    st.compression = on;
+    local c = read_cfg(); c.compression = on; save_cfg(c);
+    return ('Texture compression %s for textures made from now on (remembered).'):fmt(on and 'on' or 'off');
+end
+function act.reuse(on)
+    if (lib.xiperf_texpool(device(), on and 1 or 0) ~= 1) then return 'no Direct3D device yet; nothing changed.'; end
+    st.reuse = on;
+    local c = read_cfg(); c.reuse = on; save_cfg(c);
+    return on and 'Textures reused instead of made anew (remembered).' or 'Textures made anew each time, as the game does (remembered).';
+end
+function act.glare(on)
+    if (lib.xiperf_glare(nil, on and 1 or 0) ~= 1) then known.glare = false; return NOT_KNOWN; end
+    st.glare = on;
+    return on and 'Light glare read without waiting for the GPU.' or 'Light glare read the game\'s way (waiting for the GPU).';
+end
+function act.buffers(on)
+    if (lib.xiperf_vb(nil, on and 1 or 0) ~= 1) then known.buffers = false; return NOT_KNOWN; end
+    st.buffers = on;
+    return on and 'Model buffers locked without waiting for the GPU.' or 'Model buffers locked the game\'s way (waiting for the GPU).';
+end
+function act.sampler(on, ms)
+    lib.xiperf_sampler_stop();
+    st.sampler = false;
+    if (not on) then return 'Stall log off.'; end
+    ms = math.max(5, math.floor(tonumber(ms) or st.sample_ms or 50));
+    if (lib.xiperf_sampler_start(log, ms) ~= 1) then return 'could not start the stall log.'; end
+    st.sampler = true; st.sample_ms = ms;
+    return ('Logging frames over %d ms to stalls.log.'):fmt(ms);
 end
 
--- `/xiperf mark <label>`: a timestamped label in marks.log, so frame captures can be matched to settings.
-local function mark(label)
-    local w, e = draw_distance();
-    local line = ('%s\t%s\tworld=%s\tentity=%s\n'):fmt(os.date('%Y-%m-%d %H:%M:%S'), label, tostring(w), tostring(e));
-    local f = io.open(dir .. '\\marks.log', 'a');
-    if (f ~= nil) then f:write(line); f:close(); end
-    say(('marked "%s" (world draw distance %s, entity %s)'):fmt(label, tostring(w), tostring(e)));
+-- The profile: started here, its summary read from its file once the DLL says it is done.
+local prof = { running = false };
+local qf = ffi.new('int64_t[1]'); ffi.C.QueryPerformanceFrequency(qf);
+local qt = ffi.new('int64_t[1]');
+local function now() ffi.C.QueryPerformanceCounter(qt); return tonumber(qt[0]) / tonumber(qf[0]); end
+function prof.left() return (prof.ends or 0) - now(); end
+-- the report's headline lines
+local function summarize(path)
+    local f = io.open(path, 'r');
+    if (f == nil) then return { 'The profile file could not be read.' }; end
+    local out, mods = {}, 0;
+    local inmods = false;
+    for line in f:lines() do
+        if (line:find('^frames:') or line:find('^textures made:') or line:find('^texture reuse') or line:find('^model buffer')
+            or line:find('^light glare:') or line:find('^buffers:')) then
+            out[#out + 1] = line;
+        elseif (line:find('^slow frames %(')) then
+            out[#out + 1] = (line:gsub(';.*$', ''));
+        elseif (line:find('^by module')) then
+            inmods = true; out[#out + 1] = 'Where the game\'s thread was:';
+        elseif (inmods and mods < 4 and line:find('%%')) then
+            out[#out + 1] = '  ' .. (line:gsub('^%s+', ''):gsub('%s+from:.*$', '')); mods = mods + 1;
+        elseif (inmods and mods >= 4) then
+            inmods = false;
+        end
+    end
+    f:close();
+    return out;
+end
+function act.profile(secs)
+    secs = math.max(1, math.min(60, math.floor(tonumber(secs) or 30)));
+    if (prof.running) then return 'A profile is already running.'; end
+    local p = ('%s\\profile_%s.txt'):fmt(dir, os.date('%Y%m%d_%H%M%S'));
+    if (lib.xiperf_profile(p, secs * 1000, device()) ~= 0) then return 'A profile is already running.'; end
+    prof.running = true; prof.path = p; prof.ends = now() + secs;
+    return ('Profiling the game for %d s, to %s.'):fmt(secs, p);
+end
+
+-- The live readout: frame times measured at each Present (the last 5 s kept), and the fixes' counts.
+local ft = {};
+local last_t = nil;
+local function live()
+    local t = now();
+    local n, worst = 0, 0;
+    for i = #ft, 1, -1 do
+        local e = ft[i];
+        if (t - e[1] > 5) then break; end
+        if (e[2] > worst) then worst = e[2]; end
+        if (t - e[1] <= 1) then n = n + 1; end
+    end
+    local s = ffi.new('double[10]'); lib.xiperf_stats(s);
+    local g = ffi.new('double[6]'); lib.xiperf_glare_stats(g);
+    local tp = ffi.new('double[7]'); lib.xiperf_texpool_stats(tp);
+    local v = ffi.new('double[5]'); lib.xiperf_vb_stats(v);
+    return { fps = n, worst = worst, lights = g[1], reused = tp[2], made = tp[1], vb_fast = v[2], vb_asked = v[1],
+             as_used = s[5], as_total = s[6] };
 end
 
 local function status()
@@ -113,6 +208,22 @@ local function status()
     say(('model buffers without waiting %s: %d locks, %d without waiting'):fmt(v[0] == 1 and 'ON' or 'off', v[1], v[2]));
 end
 
+-- The game's world / entity draw-distance multipliers (what Ashita's drawdistance addon writes; 1.0 at start).
+local function draw_distance()
+    local p = ashita.memory.find('FFXiMain.dll', 0, '8BC1487408D80D', 0, 0);
+    if (p == 0) then return nil, nil; end
+    return ashita.memory.read_float(ashita.memory.read_uint32(p + 0x07)), ashita.memory.read_float(ashita.memory.read_uint32(p + 0x0F));
+end
+
+-- `/xiperf mark <label>`: a timestamped label in marks.log, so frame captures can be matched to settings.
+local function mark(label)
+    local w, e = draw_distance();
+    local line = ('%s\t%s\tworld=%s\tentity=%s\n'):fmt(os.date('%Y-%m-%d %H:%M:%S'), label, tostring(w), tostring(e));
+    local f = io.open(dir .. '\\marks.log', 'a');
+    if (f ~= nil) then f:write(line); f:close(); end
+    say(('marked "%s" (world draw distance %s, entity %s)'):fmt(label, tostring(w), tostring(e)));
+end
+
 -- Older builds' DLLs (xiperf.dll, xiperf-<x.y>.dll): one the game still has loaded fails to delete, harmlessly.
 local function remove_old_dlls()
     os.remove(dir .. '\\xiperf.dll');
@@ -131,18 +242,19 @@ ashita.events.register('load', 'load_cb', function ()
     if (not ok) then say('could not load ' .. name .. ': ' .. tostring(l)); return; end
     remove_old_dlls();
     lib = l;
-    local r = lib.xiperf_install(nil);
-    if (r == 1) then say('faster texture encoder on.');
-    elseif (r == 0) then say('this FFXiMain.dll is not the build xiperf knows; nothing changed.');
-    else say('could not patch (a thread was inside the encoder); try /xiperf on.'); end
     local c = read_cfg();
-    if (not c.compression) then
-        if (lib.xiperf_uncompressed(nil, 1) == 1) then say('texture compression off (textures created from now on). /xiperf compression on to change.'); end
+    local said = {};
+    local function try(key, on, short)
+        local msg = act[key](on);
+        if (st[key] == on) then said[#said + 1] = short; elseif (on) then say(msg); end
     end
-    if (lib.xiperf_sampler_start(log, 50) == 1) then say('logging frames over 50 ms to ' .. log); end
-    if (lib.xiperf_glare(nil, 1) == 1) then say('light glare read without waiting for the GPU.'); end
-    if (lib.xiperf_vb(nil, 1) == 1) then say('model vertex buffers locked without waiting for the GPU.'); end
-    if (c.reuse and lib.xiperf_texpool(device(), 1) == 1) then say('textures reused instead of made anew. /xiperf reuse off to change.'); end
+    try('encoder', true, 'faster encoder');
+    if (not c.compression) then try('compression', false, 'compression off'); else st.compression = true; end
+    try('glare', true, 'light glare');
+    try('buffers', true, 'model buffers');
+    if (c.reuse) then try('reuse', true, 'texture reuse'); else st.reuse = false; end
+    act.sampler(true, 50);
+    say(('on: %s; stall log over 50 ms. /xiperf for the settings.'):fmt(table.concat(said, ', ')));
 end);
 
 ashita.events.register('unload', 'unload_cb', function ()
@@ -156,8 +268,22 @@ ashita.events.register('unload', 'unload_cb', function ()
     end
 end);
 
+local ui_env = { st = st, known = known, act = act, live = live, prof = prof, version = addon.version };   -- made once
 ashita.events.register('d3d_present', 'present_cb', function ()
-    if (lib ~= nil) then lib.xiperf_frame(); end   -- frame boundaries for the stall sampler
+    if (lib == nil) then return; end
+    lib.xiperf_frame();                            -- frame boundaries for the stall sampler and the profile
+    local t = now();
+    if (last_t ~= nil) then
+        ft[#ft + 1] = { t, (t - last_t) * 1000 };
+        if (#ft > 1200) then local k = {}; for i = 601, #ft do k[#k + 1] = ft[i]; end ft = k; end
+    end
+    last_t = t;
+    if (prof.running and prof.left() <= 0 and lib.xiperf_profile_busy() == 0) then
+        prof.running = false;
+        prof.summary = summarize(prof.path);
+        if (not ui.open[1]) then say('profile done: ' .. prof.path); end
+    end
+    ui.render(imgui, ui_env);
 end);
 
 ashita.events.register('command', 'command_cb', function (e)
@@ -166,43 +292,16 @@ ashita.events.register('command', 'command_cb', function (e)
     e.blocked = true;
     if (lib == nil) then say('xiperf\'s DLL is not loaded.'); return; end
     local a2 = (args[2] or ''):lower();
-    if (a2 == 'off') then say(lib.xiperf_uninstall() == 1 and 'encoder off (the game\'s own again).' or 'could not undo; try again.');
-    elseif (a2 == 'on') then say(lib.xiperf_install(nil) == 1 and 'encoder on.' or 'could not patch.');
-    elseif (a2 == 'compression') then
-        local on = (args[3] or ''):lower() == 'on';
-        local r = lib.xiperf_uncompressed(nil, on and 0 or 1);
-        if (r == 1) then
-            local c = read_cfg(); c.compression = on; save_cfg(c);
-            say('texture compression ' .. (on and 'on' or 'off') .. ' for textures created from now on (remembered)');
-        elseif (r == 0) then say('this FFXiMain.dll is not the build xiperf knows; nothing changed.');
-        else say('could not patch right now; try again.'); end
-    elseif (a2 == 'glare') then
-        local on = (args[3] or 'on'):lower() ~= 'off';
-        local r = lib.xiperf_glare(nil, on and 1 or 0);
-        if (r == 1) then say(on and 'light glare read without waiting for the GPU.' or 'light glare read the game\'s way (waiting for the GPU).');
-        else say('this FFXiMain.dll is not the build xiperf knows; nothing changed.'); end
-    elseif (a2 == 'profile') then
-        local secs = math.max(1, math.min(60, tonumber(args[3] or '') or 30));
-        local p = ('%s\\profile_%s.txt'):fmt(dir, os.date('%Y%m%d_%H%M%S'));
-        if (lib.xiperf_profile(p, secs * 1000, device()) == 0) then say(('profiling the game for %d s, to %s'):fmt(secs, p));
-        else say('a profile is already running.'); end
-    elseif (a2 == 'buffers') then
-        local on = (args[3] or 'on'):lower() ~= 'off';
-        if (lib.xiperf_vb(nil, on and 1 or 0) == 1) then say(on and 'model vertex buffers locked without waiting for the GPU.' or 'model vertex buffers locked the game\'s way (waiting for the GPU).');
-        else say('this FFXiMain.dll is not the build xiperf knows; nothing changed.'); end
-    elseif (a2 == 'reuse') then
-        local on = (args[3] or 'on'):lower() ~= 'off';
-        if (lib.xiperf_texpool(device(), on and 1 or 0) == 1) then
-            local c = read_cfg(); c.reuse = on; save_cfg(c);
-            say(on and 'textures reused instead of made anew (remembered).' or 'textures made anew each time, as the game does (remembered); the kept ones let go of.');
-        else say('no Direct3D device yet; nothing changed.'); end
-    elseif (a2 == 'mark') then
-        local label = e.command:match('^%S+%s+%S+%s+(.+)$') or 'unnamed';
-        mark(label);
-    elseif (a2 == 'sample') then
-        lib.xiperf_sampler_stop();
-        local ms = tonumber(args[3] or '');
-        if ((args[3] or ''):lower() == 'off') then say('stall sampler off.');
-        elseif (lib.xiperf_sampler_start(log, ms or 50) == 1) then say(('logging frames over %d ms to %s'):fmt(ms or 50, log)); end
-    else status(); end
+    local a3 = (args[3] or ''):lower();
+    if (a2 == '') then ui.open[1] = not ui.open[1];
+    elseif (a2 == 'status') then status();
+    elseif (a2 == 'off' or a2 == 'on') then say(act.encoder(a2 == 'on'));
+    elseif (a2 == 'compression') then say(act.compression(a3 == 'on'));
+    elseif (a2 == 'reuse') then say(act.reuse(a3 ~= 'off'));
+    elseif (a2 == 'glare') then say(act.glare(a3 ~= 'off'));
+    elseif (a2 == 'buffers') then say(act.buffers(a3 ~= 'off'));
+    elseif (a2 == 'profile') then say(act.profile(args[3]));
+    elseif (a2 == 'sample') then say(a3 == 'off' and act.sampler(false) or act.sampler(true, tonumber(args[3]) or 50));
+    elseif (a2 == 'mark') then mark(e.command:match('^%S+%s+%S+%s+(.+)$') or 'unnamed');
+    else say('/xiperf opens the settings; /xiperf status, compression, reuse, glare, buffers, sample, profile, mark.'); end
 end);

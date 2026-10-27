@@ -168,11 +168,24 @@ D3DX's call to CreateTexture). Uncompressed textures are 4x the data for DXVK to
 compression the single-frame hitches came less than half as often, for more CPU spent encoding. No compression stays
 the default for its sharper textures (the user's choice, 2026-10-26); `/xiperf compression on` is the smoother one.
 
+## The settings window
+
+`/xiperf` opens it (`addon/xiperf_ui.lua`, Ashita's imgui, laid out as hdui's window is). Three tabs:
+
+- **Settings**: each fix on or off (texture compression, texture reuse, the faster encoder, light glare, model buffers)
+  and the stall log with its threshold. The same actions as the commands; compression and reuse are remembered in
+  `xiperf.cfg` the same way. A fix this FFXiMain.dll build does not take is greyed, with the reason.
+- **Live**: frames a second and the worst frame in the last 5 s (measured at each Present), lights read without
+  waiting, textures reused and made anew, model buffer locks without waiting, address space used.
+- **Profile**: a 30 s profile; when it is done, its headline lines (frame times, slow frames, textures, buffers,
+  where the game's thread was, light glare) show in the window, with the file's path.
+
 ## Commands
 
 | Command | Effect |
 |---|---|
-| `/xiperf` | Status: blocks encoded per format, time spent, bump-map texels, address space, long frames logged |
+| `/xiperf` | The settings window |
+| `/xiperf status` | Status: blocks encoded per format, time spent, bump-map texels, address space, long frames logged |
 | `/xiperf off`, `/xiperf on` | Remove or restore the faster encoder and bump maps |
 | `/xiperf compression off`, `/xiperf compression on` | Texture compression off (the default) or on, for textures created from now on; remembered in `xiperf.cfg` |
 | `/xiperf sample <ms>`, `/xiperf sample off` | Log frames longer than `<ms>` (default 50), or stop logging |

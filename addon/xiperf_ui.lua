@@ -1,0 +1,151 @@
+--[[
+* xiperf_ui - the settings window (/xiperf opens it), in tabs: Settings (each fix on or off, the stall log), Live
+* (frame rate and what the fixes are doing now), Profile (a 30 s profile, its summary shown here). Changes apply at
+* once, through the same actions as the commands, and the remembered ones are saved the same way. Laid out and worded
+* as hdui's window is (/hdui), so the two read alike: titled sections, a line on what each tab covers, a short tooltip
+* on every setting (a sentence a line), and a greyed setting with a one-line reason. Drawn with Ashita's imgui
+* binding; `imgui` is passed in.
+--]]
+
+local ui = {};
+
+local HEAD = { 0.95, 0.80, 0.45, 1.0 }           -- (sections' titles: the game's gold, as hdui's)
+local state = {};
+local function cell(key, init)
+    local c = state[key];
+    if (c == nil) then c = { init }; state[key] = c; end
+    return c;
+end
+
+ui.open = { false };
+
+-- a hovered item's tooltip: each sentence on a line of its own, wrapped at about 24 characters' widths (as hdui's)
+local function tip(imgui, t)
+    if (t == nil or not imgui.IsItemHovered()) then return; end
+    local fs = imgui.GetFontSize and imgui.GetFontSize();
+    imgui.BeginTooltip();
+    imgui.PushTextWrapPos((type(fs) == 'number' and fs or 13) * 24);
+    imgui.TextUnformatted((t:gsub('([%.%?!]) +([%u%d"])', '%1\n%2')));
+    imgui.PopTextWrapPos();
+    imgui.EndTooltip();
+end
+local function head(imgui, name) imgui.Spacing(); imgui.TextColored(HEAD, name); imgui.Separator(); imgui.Spacing(); end
+local function note(imgui, t) imgui.PushTextWrapPos(0); imgui.TextDisabled(t); imgui.PopTextWrapPos(); end
+
+local NOT_THIS_BUILD = 'Not for this FFXiMain.dll build.';
+
+-- a switch: key in env.st (on or off), env.known[key] false greys it with the reason
+local function switch(imgui, env, key, label, t)
+    local c = cell(key, false);
+    c[1] = env.st[key] == true;
+    local off = env.known[key] == false;
+    if (off and imgui.BeginDisabled ~= nil) then imgui.BeginDisabled(true); end
+    if (imgui.Checkbox(label .. '##xiperf_' .. key, c)) then ui.last = env.act[key](c[1]); end
+    if (off and imgui.EndDisabled ~= nil) then imgui.EndDisabled(); end
+    tip(imgui, t);
+    if (off) then imgui.Indent(16); note(imgui, NOT_THIS_BUILD); imgui.Unindent(16); end
+end
+
+local function draw_settings(imgui, env)
+    note(imgui, 'Each fix on or off. Compression and texture reuse are remembered.');
+    head(imgui, 'Textures');
+    switch(imgui, env, 'compression', 'Texture compression',
+        'Off: sharper textures and shorter loading freezes, 4x the memory. On: fewer small hitches. For textures made from now on.');
+    switch(imgui, env, 'reuse', 'Reuse textures',
+        'Textures the game lets go of are kept and handed back, instead of made anew. Fewer hitches walking.');
+    switch(imgui, env, 'encoder', 'Faster texture encoder',
+        'xiperf\'s encoder for compressed textures, 3-4x faster than the game\'s.');
+    head(imgui, 'No waiting on the GPU');
+    switch(imgui, env, 'glare', 'Light glare',
+        'Each light\'s brightness from a few frames before, not waited for. Towns full of lamps.');
+    switch(imgui, env, 'buffers', 'Model buffers',
+        'Models built without waiting for the GPU to finish drawing the last ones.');
+    head(imgui, 'Stall log');
+    local c = cell('sampler', false);
+    c[1] = env.st.sampler == true;
+    if (imgui.Checkbox('Log long frames##xiperf_sampler', c)) then ui.last = env.act.sampler(c[1], env.st.sample_ms); end
+    tip(imgui, 'Frames longer than the time below go to stalls.log, with what the game was doing.');
+    local ms = cell('sample_ms', 50);
+    ms[1] = env.st.sample_ms or 50;
+    if (not env.st.sampler and imgui.BeginDisabled ~= nil) then imgui.BeginDisabled(true); end
+    imgui.PushItemWidth(210);
+    local moved = imgui.SliderInt('Longer than##xiperf_sample_ms', ms, 20, 200, '%d ms');
+    imgui.PopItemWidth();
+    if (not env.st.sampler and imgui.EndDisabled ~= nil) then imgui.EndDisabled(); end
+    tip(imgui, 'Sent when you let go of the slider.');
+    if (moved) then env.st.sample_ms = ms[1]; ui.ms_dirty = true; end
+    if (ui.ms_dirty and not (imgui.IsAnyItemActive ~= nil and imgui.IsAnyItemActive())) then
+        ui.ms_dirty = false;
+        if (env.st.sampler) then ui.last = env.act.sampler(true, env.st.sample_ms); end
+    end
+    if (not env.st.sampler) then imgui.Indent(16); note(imgui, 'The stall log is off.'); imgui.Unindent(16); end
+    head(imgui, 'Last change');
+    note(imgui, ui.last or 'Nothing changed yet.');
+end
+
+local function draw_live(imgui, env)
+    note(imgui, 'What the game and the fixes are doing now.');
+    local l = env.live();
+    head(imgui, 'Frames');
+    imgui.Text(('%.0f fps; the worst frame in the last 5 s %.1f ms'):format(l.fps, l.worst));
+    tip(imgui, 'Measured at each frame the game shows.');
+    head(imgui, 'Fixes');
+    imgui.Text(('Lights read without waiting: %d this frame'):format(l.lights));
+    imgui.Text(('Textures: %d reused, %d made anew'):format(l.reused, l.made));
+    tip(imgui, 'Since texture reuse was turned on.');
+    imgui.Text(('Model buffer locks without waiting: %d of %d'):format(l.vb_fast, l.vb_asked));
+    tip(imgui, 'Since xiperf was loaded.');
+    head(imgui, 'Memory');
+    imgui.Text(('Address space: %.0f of %.0f MB'):format(l.as_used, l.as_total));
+    tip(imgui, 'FFXI is 32-bit: about 4 GB in all. Compression off uses more.');
+    if (l.as_total > 0 and l.as_used / l.as_total > 0.85) then
+        imgui.TextColored({ 1.0, 0.5, 0.4, 1.0 }, 'Nearly full: texture compression on would help.');
+    end
+end
+
+local function draw_profile(imgui, env)
+    note(imgui, 'Where the game\'s time goes. Play normally while it runs.');
+    local p = env.prof;
+    head(imgui, 'Profile');
+    if (p.running) then
+        if (imgui.BeginDisabled ~= nil) then imgui.BeginDisabled(true); end
+        imgui.Button(('Running: %d s left##xiperf_prof'):format(math.max(0, math.ceil(p.left()))), { 0, 0 });
+        if (imgui.EndDisabled ~= nil) then imgui.EndDisabled(); end
+    elseif (imgui.Button('Profile 30 s##xiperf_prof', { 0, 0 })) then
+        ui.last = env.act.profile(30);
+    end
+    tip(imgui, 'Records 30 s of play. The summary shows here when done.');
+    if (p.summary ~= nil) then
+        head(imgui, 'Last profile');
+        for _, line in ipairs(p.summary) do imgui.TextWrapped(line); end
+        imgui.Spacing();
+        note(imgui, 'In full: ' .. (p.path or ''));
+    end
+end
+
+ui.TABS = {
+    { name = 'Settings', draw = draw_settings },
+    { name = 'Live', draw = draw_live },
+    { name = 'Profile', draw = draw_profile },
+};
+
+-- env: { st = the switches' states, known = false where a fix is not for this build, act = the actions (each
+-- returns a line saying what changed), live = function returning the readout, prof = the profile's state, version }
+function ui.render(imgui, env)
+    if (not ui.open[1]) then return; end
+    imgui.SetNextWindowSize({ 420, 470 }, ImGuiCond_FirstUseEver or 4);
+    if (imgui.Begin(('xiperf %s###xiperf_settings'):format(env.version or ''), ui.open, ImGuiWindowFlags_NoCollapse or 0)) then
+        if (imgui.BeginTabBar('##xiperf_tabs', 0)) then
+            for _, tb in ipairs(ui.TABS) do
+                if (imgui.BeginTabItem(tb.name .. '##xiperf_tab_' .. tb.name, nil)) then
+                    tb.draw(imgui, env);
+                    imgui.EndTabItem();
+                end
+            end
+            imgui.EndTabBar();
+        end
+    end
+    imgui.End();
+end
+
+return ui;

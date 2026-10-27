@@ -15,5 +15,5 @@ $dll = Join-Path $here "build\xiperf-$ver.dll"
 if (-not (Test-Path $dll)) { throw "no $dll (build first)" }
 $dest = Join-Path $Ashita 'addons\xiperf'
 New-Item -ItemType Directory -Force $dest | Out-Null
-Copy-Item $lua, $dll $dest
+Copy-Item $lua, (Join-Path $here 'addon\xiperf_ui.lua'), $dll $dest
 "installed xiperf $ver in $dest"
