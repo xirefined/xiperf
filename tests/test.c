@@ -235,6 +235,34 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         unlock(sys);
     }
     GCHECK(g == 0x00ff00, "glare off: copied straight through (%06x)", g);
+    // leaving a chain from under another hook: reuse on, a profile's hook on top in the same slot, reuse turned off
+    // under it: reuse is spliced out (the profile's hook calls the original now), and the slot is as it was after
+    {
+        typedef int (*PoolFn)(void*, int);
+        typedef int (*ProfFn)(const char*, int, void*);
+        typedef int (*NextFn)(void*, void**);
+        PoolFn pool = (PoolFn)GetProcAddress(m, "xiperf_texpool");
+        ProfFn prof = (ProfFn)GetProcAddress(m, "xiperf_profile");
+        NextFn cnext = (NextFn)GetProcAddress(m, "xi_chain_next");
+        void** dvt = *(void***)dev; void* ct0 = dvt[20];
+        char pp[MAX_PATH]; GetTempPathA(MAX_PATH, pp); strcat(pp, "xiperf-test-splice.txt");
+        int ok1 = pool && prof && cnext && pool(dev, 1) == 1;
+        void* pooled = dvt[20];
+        int ok2 = ok1 && prof(pp, 400, dev) == 0;
+        void* top = dvt[20], *nx = NULL;
+        int under = ok2 && cnext(top, &nx) && nx == pooled;
+        int off = pool(dev, 0) == 1;
+        void* nx2 = NULL;
+        int spliced = cnext(top, &nx2) && nx2 == ct0 && dvt[20] == top;
+        for (int k = 0; k < 30; k++) { Sleep(16); frame(); }
+        Sleep(600);
+        GCHECK(ok2 && under && off && spliced, "chain: reuse turned off under a profile's hook is spliced out (the hook above calls the original)");
+        GCHECK(dvt[20] == ct0, "chain: after the profile, CreateTexture as it was");
+        IDirect3DTexture8* t = NULL;
+        HRESULT ht = IDirect3DDevice8_CreateTexture(dev, 128, 128, 6, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t);
+        GCHECK(SUCCEEDED(ht) && t, "chain: textures still made through the slot");
+        if (t) IDirect3DTexture8_Release(t);
+    }
     // the model vertex buffer: locked without waiting, filled from the game's copy
     {
         typedef int (*VbFn)(void*, int);

@@ -168,6 +168,15 @@ D3DX's call to CreateTexture). Uncompressed textures are 4x the data for DXVK to
 compression the single-frame hitches came less than half as often, for more CPU spent encoding. No compression stays
 the default for its sharper textures (the user's choice, 2026-10-26); `/xiperf compression on` is the smoother one.
 
+## Leaving chains cleanly
+
+xiperf, hdui and minimapnative each hook a few Direct3D vtable entries, so their hooks chain. Each DLL answers two
+exports for its own hook functions: `int xi_chain_next(void *hook, void **next)` (1 and what the hook calls next, or 0
+if it is not one of its own) and `int xi_chain_relink(void *hook, void *next)` (1 once it calls `next` instead).
+Leaving a slot it is not on top of, xiperf walks the chain from the vtable down and has the hook above its own call
+past it (`xi_splice_out`, `src/chain.c`); a hook of a DLL without the protocol ends the walk, and xiperf's then stays
+as a pass-through.
+
 ## The settings window
 
 `/xiperf` opens it (`addon/xiperf_ui.lua`, Ashita's imgui, laid out as hdui's window is). Three tabs:

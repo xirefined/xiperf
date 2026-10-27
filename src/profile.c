@@ -18,6 +18,8 @@
 #include <string.h>
 
 #define EXPORT __declspec(dllexport)
+void chain_register(void *hook, void **next);                         /* chain.c */
+int xi_leave(void **vtbl, int slot, void *hook, void *next);
 
 static volatile DWORD g_prof_tid;            /* the game thread */
 static volatile LONG g_prof_busy;
@@ -53,6 +55,9 @@ static int s_fr[PS_MAX], s_mod[PS_MAX]; static DWORD s_game[PS_MAX], s_ip[PS_MAX
 /* each sample's own code: where the thread was if that is not Windows' or a C runtime's, else the nearest return
  * address that is not (the game, DXVK, an addon, hdui, xiperf: whose work it was) */
 static DWORD s_own[PS_MAX];
+/* each sample's chain: where the thread was, then the first return address in each next module up the stack */
+#define CH_N 8
+static DWORD s_chain[PS_MAX][CH_N];
 static unsigned char p_sys[512];
 static const char *const kSys[] = { "ntdll.dll", "KERNELBASE.dll", "KERNEL32.DLL", "ucrtbase.dll", "msvcrt.dll", "VCRUNTIME140.dll",
                                     "win32u.dll", "user32.dll", "gdi32.dll", "gdi32full.dll", "nvoglv32.dll", "MSVCP140.dll" };
@@ -145,6 +150,7 @@ static HRESULT __stdcall tx_create(IDirect3DDevice8 *dev, UINT w, UINT h, UINT l
         g_tvt = *(void ***)*out;
         g_tl_orig = (TLock_t)g_tvt[16]; g_tu_orig = (TUnlock_t)g_tvt[17];
         slot_put(g_tvt, 16, (void *)tx_lock); slot_put(g_tvt, 17, (void *)tx_unlock);
+        chain_register((void *)tx_lock, (void **)&g_tl_orig); chain_register((void *)tx_unlock, (void **)&g_tu_orig);
     }
     return hr;
 }
@@ -155,6 +161,7 @@ typedef HRESULT(__stdcall *CreateIB_t)(IDirect3DDevice8 *, UINT, DWORD, D3DFORMA
 typedef HRESULT(__stdcall *BLock_t)(void *, UINT, UINT, BYTE **, DWORD);
 static CreateVB_t g_cvb_orig; static CreateIB_t g_cib_orig; static BLock_t g_vbl_orig, g_ibl_orig;
 static void **g_vbvt, **g_ibvt;
+static int g_cvb_in, g_cib_in;   /* (still in the device's chain at slots 23, 24) */
 typedef struct { int fr; float at, ms; int kind; UINT size, off; DWORD usage, flags; D3DPOOL pool; } BufOp;
 #define BO_MAX 4096
 static BufOp g_bo[BO_MAX]; static int g_nbo;
@@ -199,41 +206,46 @@ static HRESULT __stdcall bf_ibl(void *b, UINT off, UINT size, BYTE **data, DWORD
 static void buf_hooks_on(IDirect3DDevice8 *dev) {
     g_nbo = 0; memset(g_bk_ms, 0, sizeof g_bk_ms); memset(g_bk_max, 0, sizeof g_bk_max); memset(g_bk_n, 0, sizeof g_bk_n); memset(g_pf_bf, 0, sizeof g_pf_bf);
     if (!dev || !g_dvt) return;
-    if (g_dvt[23] != (void *)bf_cvb) { g_cvb_orig = (CreateVB_t)g_dvt[23]; slot_put(g_dvt, 23, (void *)bf_cvb); }
-    if (g_dvt[24] != (void *)bf_cib) { g_cib_orig = (CreateIB_t)g_dvt[24]; slot_put(g_dvt, 24, (void *)bf_cib); }
+    if (!g_cvb_in) { g_cvb_orig = (CreateVB_t)g_dvt[23]; slot_put(g_dvt, 23, (void *)bf_cvb); g_cvb_in = 1; chain_register((void *)bf_cvb, (void **)&g_cvb_orig); }
+    if (!g_cib_in) { g_cib_orig = (CreateIB_t)g_dvt[24]; slot_put(g_dvt, 24, (void *)bf_cib); g_cib_in = 1; chain_register((void *)bf_cib, (void **)&g_cib_orig); }
     /* the buffers' own vtables: from a small one of each, made and let go of at once */
     IDirect3DVertexBuffer8 *vb = NULL; IDirect3DIndexBuffer8 *ib = NULL;
     if (!g_vbvt && SUCCEEDED(g_cvb_orig(dev, 64, 0, 0, D3DPOOL_MANAGED, &vb)) && vb) {
         g_vbvt = *(void ***)vb; g_vbl_orig = (BLock_t)g_vbvt[11]; slot_put(g_vbvt, 11, (void *)bf_vbl); IDirect3DVertexBuffer8_Release(vb);
+        chain_register((void *)bf_vbl, (void **)&g_vbl_orig);
     }
     if (!g_ibvt && SUCCEEDED(g_cib_orig(dev, 64, 0, D3DFMT_INDEX16, D3DPOOL_MANAGED, &ib)) && ib) {
         g_ibvt = *(void ***)ib; g_ibl_orig = (BLock_t)g_ibvt[11];
-        if (g_ibvt != g_vbvt) slot_put(g_ibvt, 11, (void *)bf_ibl); else g_ibvt = NULL;
+        if (g_ibvt != g_vbvt) { slot_put(g_ibvt, 11, (void *)bf_ibl); chain_register((void *)bf_ibl, (void **)&g_ibl_orig); } else g_ibvt = NULL;
         IDirect3DIndexBuffer8_Release(ib);
     }
 }
+/* out of each chain: put back, or spliced out from under a later hook (else left in, passing straight through) */
 static void buf_hooks_off(void *dvt_was) {
     void **d = (void **)dvt_was;
-    if (d && d[23] == (void *)bf_cvb) slot_put(d, 23, (void *)g_cvb_orig);
-    if (d && d[24] == (void *)bf_cib) slot_put(d, 24, (void *)g_cib_orig);
-    if (g_vbvt && g_vbvt[11] == (void *)bf_vbl) { slot_put(g_vbvt, 11, (void *)g_vbl_orig); g_vbvt = NULL; }
-    if (g_ibvt && g_ibvt[11] == (void *)bf_ibl) { slot_put(g_ibvt, 11, (void *)g_ibl_orig); g_ibvt = NULL; }
+    if (d && g_cvb_in && xi_leave(d, 23, (void *)bf_cvb, (void *)g_cvb_orig)) g_cvb_in = 0;
+    if (d && g_cib_in && xi_leave(d, 24, (void *)bf_cib, (void *)g_cib_orig)) g_cib_in = 0;
+    if (g_vbvt && xi_leave(g_vbvt, 11, (void *)bf_vbl, (void *)g_vbl_orig)) g_vbvt = NULL;
+    if (g_ibvt && xi_leave(g_ibvt, 11, (void *)bf_ibl, (void *)g_ibl_orig)) g_ibvt = NULL;
 }
 static void tex_hooks_on(void *dev) {
     g_ntm = 0; g_ntk = 0; g_ct_ms = g_ct_max = g_lk_ms = g_lk_max = g_ul_ms = g_ul_max = 0; g_ct_n = g_lk_n = g_ul_n = g_ct_fail = 0;
     memset(g_pf_ct, 0, sizeof g_pf_ct); memset(g_pf_lk, 0, sizeof g_pf_lk); memset(g_pf_cn, 0, sizeof g_pf_cn);
     if (!dev) return;
-    if (!g_dvt) { g_dvt = *(void ***)dev; g_ct_orig = (CreateTex_t)g_dvt[20]; slot_put(g_dvt, 20, (void *)tx_create); }
+    if (!g_dvt) { g_dvt = *(void ***)dev; g_ct_orig = (CreateTex_t)g_dvt[20]; slot_put(g_dvt, 20, (void *)tx_create); chain_register((void *)tx_create, (void **)&g_ct_orig); }
     buf_hooks_on((IDirect3DDevice8 *)dev);
     g_tx_on = 1;
 }
-/* off: the hooks pass straight through; taken out of the vtables when still on top (else left, passing through) */
+/* off: the hooks pass straight through; taken out of the vtables, put back or spliced out (else left, passing through) */
 static void tex_hooks_off(void) {
     g_tx_on = 0;
     buf_hooks_off(g_dvt);
-    if (g_dvt && g_dvt[20] == (void *)tx_create) { slot_put(g_dvt, 20, (void *)g_ct_orig); g_dvt = NULL; }
-    if (g_tvt && g_tvt[16] == (void *)tx_lock && g_tvt[17] == (void *)tx_unlock) {
-        slot_put(g_tvt, 16, (void *)g_tl_orig); slot_put(g_tvt, 17, (void *)g_tu_orig); g_tvt = NULL;
+    void **dv = g_dvt;
+    if (g_dvt && xi_leave(g_dvt, 20, (void *)tx_create, (void *)g_ct_orig)) g_dvt = NULL;
+    (void)dv;
+    if (g_tvt) {
+        int a = xi_leave(g_tvt, 16, (void *)tx_lock, (void *)g_tl_orig), b = xi_leave(g_tvt, 17, (void *)tx_unlock, (void *)g_tu_orig);
+        if (a && b) g_tvt = NULL;   /* (one left in: both kept, passing through, so they are not put in twice) */
     }
 }
 static const char *fmtname(D3DFORMAT f) {
@@ -307,6 +319,19 @@ static DWORD WINAPI prof_thread(void *unused) {
         int si = n - 1 < PS_MAX ? n - 1 : -1;
         if (si >= 0) { s_fr[si] = fr; s_mod[si] = m; s_game[si] = m == game ? cx.Eip : 0; s_ip[si] = cx.Eip; s_own[si] = m >= 0 && !p_sys[m] ? cx.Eip : 0; }
         int seen_own = si < 0 || s_own[si] != 0;
+        if (si >= 0) {
+            memset(s_chain[si], 0, sizeof s_chain[si]);
+            s_chain[si][0] = cx.Eip;
+            int nc = 1, lastm = m;
+            for (unsigned i = 0; i < got / 4 && nc < CH_N; i++) {
+                int mm = modof(stk[i]);
+                if (mm < 0 || mm == lastm) continue;
+                const uint8_t *c = (const uint8_t *)(uintptr_t)stk[i];
+                if (IsBadReadPtr(c - 7, 7) || !(c[-5] == 0xE8 || (c[-6] == 0xFF && (c[-5] & 0x38) == 0x10) || (c[-2] == 0xFF && (c[-1] & 0x38) == 0x10) ||
+                    (c[-3] == 0xFF && (c[-2] & 0x38) == 0x10) || (c[-7] == 0xFF && (c[-6] & 0x38) == 0x10))) continue;
+                s_chain[si][nc++] = stk[i]; lastm = mm;
+            }
+        }
         add(h_ip, cx.Eip);
         if (m >= 0) m_n[m]++;
         if (increate) {
@@ -402,6 +427,24 @@ static DWORD WINAPI prof_thread(void *unused) {
                 name(b2, sizeof b2, k_own[i].key);
                 fprintf(f, "    %-34s %3.0f%% vs %4.1f%%  %d\n", b2, k_own[i].slow * 100.0 / nslow, k_own[i].norm * 100.0 / g_ks_nnorm, k_own[i].samples);
                 shown++;
+            }
+            /* for the top three: their commonest whole chain in the slow frames (where the thread was <- who called) */
+            for (int i = 0, shown = 0; i < HN && shown < 3 && k_own[i].key; i++) {
+                if (k_own[i].slow < 2) continue;
+                shown++;
+                static DWORD chs[256][CH_N]; static int chn[256]; int nch = 0;
+                for (int j = 0; j < lim; j++) {
+                    if (s_fr[j] >= nf || !isslow[s_fr[j]] || s_own[j] != k_own[i].key) continue;
+                    int c = 0; while (c < nch && memcmp(chs[c], s_chain[j], sizeof chs[c])) c++;
+                    if (c == nch && nch < 256) { memcpy(chs[nch], s_chain[j], sizeof chs[nch]); chn[nch++] = 0; }
+                    if (c < nch) chn[c]++;
+                }
+                int best = 0; for (int c = 1; c < nch; c++) if (chn[c] > chn[best]) best = c;
+                if (!nch) continue;
+                name(b2, sizeof b2, k_own[i].key);
+                fprintf(f, "    chain under %s (%d of its samples):", b2, chn[best]);
+                for (int c = 0; c < CH_N && chs[best][c]; c++) { name(b2, sizeof b2, chs[best][c]); fprintf(f, "%s %s", c ? " <-" : "", b2); }
+                fputc('\n', f);
             }
             fprintf(f, "  the game's code under them, the same way:\n");
             for (int i = 0, shown = 0; i < HN && shown < 12 && k_game[i].key; i++) {
@@ -523,6 +566,16 @@ static DWORD WINAPI prof_thread(void *unused) {
             fprintf(f, "\n  nearest d3d8.dll return:");
             for (int i = 0; i < 6 && hb8[i].n; i++) { name(b4, sizeof b4, hb8[i].key); fprintf(f, " %s %d;", b4, hb8[i].n); }
             fputc('\n', f);
+        }
+    }
+    /* the game's host function table (FFXiMain calls [[0x10456a2c] + n] through thunks, e.g. at 0x310bbd: +0xb04, under
+     * the network statistics found in slow frames): where those entries point */
+    if (game >= 0) {
+        const uint8_t *gb = (const uint8_t *)(uintptr_t)p_mods[game].base;
+        const DWORD *tblp = (const DWORD *)(gb + 0x456a2c);
+        if (!IsBadReadPtr(tblp, 4) && *tblp && !IsBadReadPtr((const void *)(uintptr_t)(*tblp + 0xb04), 4)) {
+            char b5[96]; name(b5, sizeof b5, *(const DWORD *)(uintptr_t)(*tblp + 0xb04));
+            fprintf(f, "\nthe game's host table at [0x10456a2c]: entry 0xb04 (called at FFXiMain 0xdaf51) is %s\n", b5);
         }
     }
     fprintf(f, "\nby module (where the thread was; who called into it):\n");

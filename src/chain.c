@@ -49,3 +49,16 @@ int xi_splice_out(void** vtbl, int slot, void* mine, void* my_next) {
     }
     return 0;
 }
+
+// hook out of vtbl[slot]: the slot put back when it is on top, else spliced out. 1 when it is out of the chain (it
+// may still be called by whoever held it a moment ago: it stays loaded), 0 when it stays in as a pass-through.
+int xi_leave(void** vtbl, int slot, void* hook, void* next) {
+    if (vtbl[slot] == hook) {
+        DWORD old;
+        if (!VirtualProtect(&vtbl[slot], sizeof(void*), PAGE_EXECUTE_READWRITE, &old)) return 0;
+        vtbl[slot] = next;
+        VirtualProtect(&vtbl[slot], sizeof(void*), old, &old);
+        return 1;
+    }
+    return xi_splice_out(vtbl, slot, hook, next);
+}

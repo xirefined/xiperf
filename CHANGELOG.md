@@ -1,5 +1,16 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.14 (2026-10-27)
+
+- Leaving Direct3D's vtable chains cleanly: xiperf answers the protocol hdui (0.12.8) and minimapnative share,
+  `xi_chain_next` and `xi_chain_relink` for its own hooks (texture reuse's CreateTexture and Release, the profile's
+  timing hooks), and a hook turned off while another sits above it is spliced out of the chain instead of staying as
+  a pass-through (`src/chain.c`). Unloading xiperf, or turning a fix off, leaves no hop behind.
+- `/xiperf profile`: each sample's whole call chain (the first return address in each next module up the stack); for
+  the three top suspects in the slow frames, their commonest chain; and where the game's host table entry 0xb04
+  points. In a 30 s run NSI.dll (Windows' network statistics) was in half the slow frames and 0.6% of the others,
+  always under FFXiMain 0xdaf51, a call through that table (`call [[0x10456a2c]+0xb04]`).
+
 ## 2.13 (2026-10-27)
 
 - Fixed a crash when a profile started from the window finished: imgui's Text functions take their string as a
