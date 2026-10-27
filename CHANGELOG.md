@@ -1,5 +1,13 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.12 (2026-10-27)
+
+- `/xiperf profile` looks at each slow frame on its own: for every sample, whose code it was (where the thread
+  was, or the nearest return address that is not Windows or a C runtimes); then the code in more of the slow frames
+  than of the others (the share of slow frames it is in against the share of the rest), the same for the games
+  code under them, and each slow frames own top code. After 2.10 about 12 slow frames are left in 30 s, with no
+  single cause in their sum.
+
 ## 2.11 (2026-10-27)
 
 - A settings window: `/xiperf` opens it (`/xiperf status` is the old status in the chat log). Settings: each fix on

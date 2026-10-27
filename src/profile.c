@@ -50,6 +50,31 @@ static void name(char *o, size_t on, DWORD a) { int m = modof(a); if (m >= 0) sn
 static double g_pf_ms[PFR_MAX];
 static volatile LONG g_pf_n; static volatile int g_pf_on; static LONGLONG g_pf_last;
 static int s_fr[PS_MAX], s_mod[PS_MAX]; static DWORD s_game[PS_MAX], s_ip[PS_MAX];
+/* each sample's own code: where the thread was if that is not Windows' or a C runtime's, else the nearest return
+ * address that is not (the game, DXVK, an addon, hdui, xiperf: whose work it was) */
+static DWORD s_own[PS_MAX];
+static unsigned char p_sys[512];
+static const char *const kSys[] = { "ntdll.dll", "KERNELBASE.dll", "KERNEL32.DLL", "ucrtbase.dll", "msvcrt.dll", "VCRUNTIME140.dll",
+                                    "win32u.dll", "user32.dll", "gdi32.dll", "gdi32full.dll", "nvoglv32.dll", "MSVCP140.dll" };
+/* code that turns up in the slow frames: in how many slow frames and how many others (counted once a frame) */
+typedef struct { DWORD key; int slow, norm, last, samples; } KeyFr;
+static KeyFr k_own[HN], k_game[HN];
+static void key_frame(KeyFr *h, DWORD k, int fr, int slow) {
+    if (!k) return;
+    unsigned i = (k * 2654435761u) % HN;
+    for (int t = 0; t < HN && h[i].key && h[i].key != k; t++) i = (i + 1) % HN;
+    if (!h[i].key) { h[i].key = k; h[i].last = -1; }
+    if (slow) h[i].samples++;
+    if (h[i].last == fr) return;
+    h[i].last = fr;
+    if (slow) h[i].slow++; else h[i].norm++;
+}
+static double g_ks_nslow, g_ks_nnorm;
+static int kscmp(const void *a, const void *b) {
+    const KeyFr *x = a, *y = b;
+    double sx = x->key ? x->slow / g_ks_nslow - x->norm / g_ks_nnorm : -9, sy = y->key ? y->slow / g_ks_nslow - y->norm / g_ks_nnorm : -9;
+    return sx < sy ? 1 : sx > sy ? -1 : 0;
+}
 void profile_frame(void) {
     if (!g_pf_on) return;
     LARGE_INTEGER t, fq; QueryPerformanceCounter(&t); QueryPerformanceFrequency(&fq);
@@ -247,6 +272,8 @@ static DWORD WINAPI prof_thread(void *unused) {
         for (int j = 0; j < 3; j++) if (!_strnicmp(p_mods[i].name, kWaitIn[j], strlen(kWaitIn[j]))) waitmod[j] = i;
         if (!_stricmp(p_mods[i].name, "ntdll.dll")) ntdll = i;
         if (!_stricmp(p_mods[i].name, "KERNELBASE.dll")) kbase = i;
+        p_sys[i] = 0;
+        for (unsigned j = 0; j < sizeof kSys / sizeof kSys[0]; j++) if (!_stricmp(p_mods[i].name, kSys[j])) p_sys[i] = 1;
     }
     HANDLE t = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, g_prof_tid);
     FILE *f = fopen(g_prof_path, "w");
@@ -278,7 +305,8 @@ static DWORD WINAPI prof_thread(void *unused) {
         n++;
         int m = modof(cx.Eip);
         int si = n - 1 < PS_MAX ? n - 1 : -1;
-        if (si >= 0) { s_fr[si] = fr; s_mod[si] = m; s_game[si] = m == game ? cx.Eip : 0; s_ip[si] = cx.Eip; }
+        if (si >= 0) { s_fr[si] = fr; s_mod[si] = m; s_game[si] = m == game ? cx.Eip : 0; s_ip[si] = cx.Eip; s_own[si] = m >= 0 && !p_sys[m] ? cx.Eip : 0; }
+        int seen_own = si < 0 || s_own[si] != 0;
         add(h_ip, cx.Eip);
         if (m >= 0) m_n[m]++;
         if (increate) {
@@ -297,7 +325,7 @@ static DWORD WINAPI prof_thread(void *unused) {
             }
         }
         int seen_other = 0, seen_game = m == game, waiting = m >= 0 && (m == ntdll || m == kbase), seen_w = waiting ? 0 : 7;
-        for (unsigned i = 0; i < got / 4 && !(seen_other && seen_game && seen_w == 7); i++) {
+        for (unsigned i = 0; i < got / 4 && !(seen_other && seen_game && seen_w == 7 && seen_own); i++) {
             int mm = modof(stk[i]);
             if (mm < 0) continue;
             const uint8_t *c = (const uint8_t *)(uintptr_t)stk[i];
@@ -305,6 +333,7 @@ static DWORD WINAPI prof_thread(void *unused) {
             int call = c[-5] == 0xE8 || (c[-6] == 0xFF && (c[-5] & 0x38) == 0x10) || (c[-2] == 0xFF && (c[-1] & 0x38) == 0x10) ||
                        (c[-3] == 0xFF && (c[-2] & 0x38) == 0x10) || (c[-7] == 0xFF && (c[-6] & 0x38) == 0x10);
             if (!call) continue;
+            if (!seen_own && !p_sys[mm]) { s_own[si] = stk[i]; seen_own = 1; }
             if (!seen_other && mm != m) { add(h_call, stk[i]); if (m >= 0) m_from[m][mm]++; seen_other = 1; }
             if (!seen_game && mm == game) { add(h_game, stk[i]); seen_game = 1; if (si >= 0) s_game[si] = stk[i]; }
             for (int j = 0; j < 3; j++) if (!(seen_w & 1 << j) && mm == waitmod[j]) { add(h_wait[j], stk[i]); seen_w |= 1 << j; }
@@ -357,6 +386,53 @@ static DWORD WINAPI prof_thread(void *unused) {
             for (int i = 0; i < 20 && hs[i].n; i++) { name(b2, sizeof b2, hs[i].key); fprintf(f, "    %5d  %s\n", hs[i].n, b2); }
             fprintf(f, "  where the thread was:\n");
             for (int i = 0; i < 15 && hsi[i].n; i++) { name(b2, sizeof b2, hsi[i].key); fprintf(f, "    %5d  %s\n", hsi[i].n, b2); }
+            /* code that turns up in more of the slow frames than of the others (its own code, and the game's under it):
+             * the share of slow frames it is in, against the share of the rest */
+            memset(k_own, 0, sizeof k_own); memset(k_game, 0, sizeof k_game);
+            for (int i = 0; i < lim; i++) {
+                if (s_fr[i] >= nf) continue;
+                key_frame(k_own, s_own[i], s_fr[i], isslow[s_fr[i]]);
+                key_frame(k_game, s_game[i], s_fr[i], isslow[s_fr[i]]);
+            }
+            g_ks_nslow = nslow; g_ks_nnorm = nf - nslow > 0 ? nf - nslow : 1;
+            qsort(k_own, HN, sizeof k_own[0], kscmp); qsort(k_game, HN, sizeof k_game[0], kscmp);
+            fprintf(f, "  code in more of the slow frames than of the others (whose code it was; %% of the slow frames it is in, %% of the others, samples in slow frames):\n");
+            for (int i = 0, shown = 0; i < HN && shown < 15 && k_own[i].key; i++) {
+                if (k_own[i].slow < 2) continue;
+                name(b2, sizeof b2, k_own[i].key);
+                fprintf(f, "    %-34s %3.0f%% vs %4.1f%%  %d\n", b2, k_own[i].slow * 100.0 / nslow, k_own[i].norm * 100.0 / g_ks_nnorm, k_own[i].samples);
+                shown++;
+            }
+            fprintf(f, "  the game's code under them, the same way:\n");
+            for (int i = 0, shown = 0; i < HN && shown < 12 && k_game[i].key; i++) {
+                if (k_game[i].slow < 2) continue;
+                name(b2, sizeof b2, k_game[i].key);
+                fprintf(f, "    %-34s %3.0f%% vs %4.1f%%  %d\n", b2, k_game[i].slow * 100.0 / nslow, k_game[i].norm * 100.0 / g_ks_nnorm, k_game[i].samples);
+                shown++;
+            }
+            /* each slow frame: its time, and its own code most sampled in it */
+            fprintf(f, "  each slow frame (at s, ms: its own code most sampled in it, samples):\n");
+            double at2 = 0; int shownf = 0, si2 = 0;
+            for (int fr = 0; fr < nf && shownf < 30; fr++) {
+                double fat = at2; at2 += g_pf_ms[fr];
+                while (si2 < lim && s_fr[si2] < fr) si2++;
+                if (!isslow[fr]) continue;
+                DWORD keys[64]; int cnt[64], nk = 0, tot = 0;
+                for (int i = si2; i < lim && s_fr[i] == fr; i++) {
+                    tot++;
+                    int k = 0; while (k < nk && keys[k] != s_own[i]) k++;
+                    if (k == nk && nk < 64) { keys[nk] = s_own[i]; cnt[nk++] = 0; }
+                    if (k < nk) cnt[k]++;
+                }
+                fprintf(f, "    %.1f s, %.0f ms (%d samples):", fat / 1000, g_pf_ms[fr], tot);
+                for (int r = 0; r < 4; r++) {
+                    int best = -1; for (int k = 0; k < nk; k++) if (cnt[k] > 0 && (best < 0 || cnt[k] > cnt[best])) best = k;
+                    if (best < 0) break;
+                    if (keys[best]) name(b2, sizeof b2, keys[best]); else snprintf(b2, sizeof b2, "(Windows only)");
+                    fprintf(f, " %s %d;", b2, cnt[best]); cnt[best] = 0;
+                }
+                fputc('\n', f); shownf++;
+            }
         }
     }
     /* the textures made over the run */
