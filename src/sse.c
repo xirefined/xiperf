@@ -5,8 +5,8 @@
 // one-bone path and a two-bone path, through SSE routines at 0x309b0 and 0x30a40). The dispatcher (0x2f1d0) picks
 // the SSE one when the game's CPU table says SSE (byte 9) or SSE2 (byte 0xc). That table is filled at start-up by
 // 2000s-era detection (0xd400): it reads the SSE bit only for Intel CPUs ("GenuineIntel", or a third vendor); for AMD it
-// looks only for 3DNow! (Athlons of the time had no SSE). Byte 0xc is never set. So on any AMD CPU (here a Ryzen 7
-// 5800X) the game skins with x87: in Bastok Markets 31% of the game thread's time was in 0x2f200 alone (2.20).
+// looks only for 3DNow! (Athlons of the time had no SSE). Byte 0xc is never set. So on any AMD CPU (a Ryzen, say)
+// the game skins with x87: in Bastok Markets 31% of the game thread's time was in 0x2f200 alone (2.20).
 //
 // This sets byte 9 (SSE) when the CPU has SSE, as the game's detection does for Intel ones, after it has run (the
 // table is filled before addons load). Exactly two places read it (both through 0xd680): the skinning dispatcher and

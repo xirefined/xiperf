@@ -5,7 +5,7 @@
 * vertex buffer, and textures reused instead of made anew (fewer small hitches walking). Also records where the game
 * is stuck during long frames (stalls.log in this folder) and profiles whole frames.
 * Loads xiperf-<version>.dll from this addon's folder (versioned: a running game keeps the old DLL loaded; older
-* ones are removed at load). Source: https://github.com/petreman/xiperf.
+* ones are removed at load). Source and releases: https://github.com/petreman/xiperf (MIT licence).
 *
 *   /xiperf                the settings window (xiperf_ui.lua): each fix on or off, a live readout, a profile
 *   /xiperf status         status in the chat log: blocks encoded, address space, what each fix has done
@@ -37,7 +37,7 @@ addon.name      = 'xiperf';
 addon.author    = 'petreman';
 addon.version   = '2.21';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU, textures reused, a stall sampler and a profiler.';
-addon.link      = '';
+addon.link      = 'https://github.com/petreman/xiperf';
 
 require 'common';
 local chat  = require 'chat';

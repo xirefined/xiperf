@@ -11,6 +11,25 @@ the 500-700 ms freezes in Jeuno. xiperf replaces it, and one other slow loader, 
 
 It patches nothing on any other FFXiMain.dll build: it checks the bytes at every site first.
 
+## Install
+
+Needs [Ashita v4](https://www.ashitaxi.com/) on Windows. It works with the game's own Direct3D 8 and with DXVK.
+
+1. Download `xiperf-<version>.zip` from the [releases](https://github.com/petreman/xiperf/releases).
+2. Extract it into your Ashita folder (the one with `addons` and `scripts` in it): it lands in `addons\xiperf`.
+3. In game, `/addon load xiperf`, or put that line in `scripts\xi.txt` to load it at start-up.
+4. `/xiperf` opens the settings window.
+
+To update, extract the new zip over the old one and `/addon reload xiperf`.
+
+**Game updates.** Every fix is written for one FFXiMain.dll build (2026-10-05). On any other build each fix checks
+the game's bytes, finds them changed, and does nothing: the game runs as it would without xiperf. `/xiperf status`
+and the settings window show which fixes are on. A new xiperf release is needed after a game update that changes
+the patched code.
+
+**Square Enix's terms.** Like every Ashita addon that changes the game's code in memory, this is outside what Square
+Enix's terms of service allow. Use it at your own risk.
+
 ## What it does
 
 | Part | Default | What changes |
@@ -184,7 +203,7 @@ same route), compression on against off:
 The slow frames that are left are the game creating textures as new models and gear load (FFXiMain 0x2d3033:
 D3DX's call to CreateTexture). Uncompressed textures are 4x the data for DXVK to allocate and upload, so with
 compression the single-frame hitches came less than half as often, for more CPU spent encoding. No compression stays
-the default for its sharper textures (the user's choice, 2026-10-26); `/xiperf compression on` is the smoother one.
+the default for its sharper textures; `/xiperf compression on` is the smoother one.
 
 ## Leaving chains cleanly
 
@@ -245,9 +264,18 @@ marks and compares the settings.
 bash build.sh [unpacked FFXiMain image]
 ```
 
-Builds `build/xiperf-<version>.dll` (the version is `addon/xiperf.lua`'s). It needs `i686-w64-mingw32-gcc`, from
-WSL here. The test runs against an unpacked FFXiMain.dll image at both load addresses the game uses (0x10000000 and
-0x0E8E0000). The default image is the xi-interp project's copy. Images of the game's code are never committed.
+Builds `build/xiperf-<version>.dll` (the version is `addon/xiperf.lua`'s). It needs `i686-w64-mingw32-gcc` (on
+Windows, from WSL: `sudo apt install gcc-mingw-w64-i686`), and `luajit` for the Lua tests. The tests on the game's
+code run against an unpacked FFXiMain.dll image at both load addresses the game uses (0x10000000 and 0x0E8E0000);
+without one, they are skipped and only the Lua tests run. Images of the game's code are never committed.
+
+Settings for your machine go in `local.env` beside `build.sh` (not committed), one `KEY=value` a line:
+
+| Key | For |
+|---|---|
+| `XIPERF_IMAGE` | The unpacked FFXiMain.dll image (a WSL path) |
+| `XIPERF_GAME` | The game's folder (a WSL path), when it has DXVK's `d3d8.dll` and `d3d9.dll`: the glare test runs on them too |
+| `XIPERF_ASHITA` | The Ashita folder (a Windows path), for `install.ps1` |
 
 The test checks:
 - the three entry points return xiperf's blocks;
@@ -258,7 +286,7 @@ The test checks:
 - the stall sampler finds a thread calling into Direct3D and ignores DXVK's own.
 
 ```
-.\install.ps1
+.\install.ps1 [-Ashita <ashita folder>]
 ```
 
 Builds, tests, then copies `xiperf.lua` and the DLL to `ashita\addons\xiperf\`. Load it with
@@ -272,9 +300,20 @@ restarts).
 
 - **`__ftol`** (0x311c6c), the CRT float-to-int the game calls everywhere. An in-place SSE3 `fisttp` version gave
   identical results for every input, but was no faster in real code: 3.00 ms per million calls either way. The CPU
-  hides the control-word loads. It was removed in 1.7; the measurements are in xi-interp's PLAN.md.
+  hides the control-word loads. It was removed in 1.7.
 - **The object-list cleanup** (0x71fd0, a quadratic find-predecessor, up to 188 ms): a cache would go stale through
   list changes xiperf cannot see, and could corrupt the game's object list.
 - **The ~53 ms waits in Clear**: DXVK synchronising with its command-stream thread. They need a change inside DXVK.
 
-Everything here is written for this project; no third-party code.
+## Release
+
+```
+bash release.sh [unpacked FFXiMain image]
+```
+
+Builds and tests, then packs `build/release/xiperf-<version>.zip` (`addons/xiperf/`: the two Lua files, the DLL,
+`LICENSE`, this README), the file to attach to a GitHub release tagged `v<version>`.
+
+## Licence
+
+MIT (`LICENSE`). Everything here is written for this project; no third-party code.

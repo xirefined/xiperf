@@ -198,7 +198,7 @@
 
 ## 1.7 (2026-10-25)
 
-- Its own project (it was xi-interp's tools/fastdxt): `src/`, `addon/`, `tests/`, `tools/`, `build.sh` (builds into
+- Its own project (it was a tool in an earlier project): `src/`, `addon/`, `tests/`, `tools/`, `build.sh` (builds into
   `build/` and runs the tests at both load addresses), `install.ps1`.
 - The addon loads `fastdxt-<its version>.dll` (the name was written out by hand) and removes older builds' DLLs.
 - The unshipped `__ftol` patch is gone from the DLL and its tests (no gain; see the README).

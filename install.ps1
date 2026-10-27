@@ -1,9 +1,16 @@
 # Builds and tests xiperf (build.sh, through WSL), then copies the addon and its DLL into Ashita's addons\xiperf.
 # Load or reload it in game afterwards: /addon reload xiperf
 #   .\install.ps1 [-Ashita <ashita folder>] [-SkipBuild]
-param([string]$Ashita = 'C:\Games\FFXI\ashita', [switch]$SkipBuild)
+# The Ashita folder defaults to XIPERF_ASHITA, from the environment or local.env (not committed).
+param([string]$Ashita = $env:XIPERF_ASHITA, [switch]$SkipBuild)
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
+$local = Join-Path $here 'local.env'
+if (-not $Ashita -and (Test-Path $local)) {
+    $m = Select-String -Path $local -Pattern '^XIPERF_ASHITA=(.+)$'
+    if ($m) { $Ashita = $m.Matches[0].Groups[1].Value.Trim() }
+}
+if (-not $Ashita) { throw 'no Ashita folder: pass -Ashita <folder>, or set XIPERF_ASHITA (in local.env or the environment)' }
 $lua = Join-Path $here 'addon\xiperf.lua'
 $ver = (Select-String -Path $lua -Pattern "^addon.version\s*=\s*'([^']+)'").Matches[0].Groups[1].Value
 if (-not $SkipBuild) {
