@@ -9,9 +9,11 @@
 //
 // The lock (mov edx,[eax]; shl ecx,3; push ecx; push ebx; push eax; call [edx+2Ch], 11 bytes at 0x2ce9d) becomes
 // shl ecx,3; push ecx; push ebx; push eax; call xiperf_vb_lock (same arguments; an entry stub notes esi, the game's
-// object). When the buffer is dynamic and in the default pool, and the lock is the whole buffer from 0 with flags 0,
-// it is locked with D3DLOCK_DISCARD instead (fresh memory: nothing waits) and the game's copy is copied into it
-// before the game writes, so the vertices it reuses are there. Anything else is locked as the game asked.
+// object). When the buffer is dynamic and in the default pool, and the lock is from 0 with flags 0 for the game's
+// whole vertex count (the buffer itself may be larger: 2.9 asked for its exact size and so never applied; the game
+// draws only vertices below its count, so what DISCARD drops past it is never used), it is locked with
+// D3DLOCK_DISCARD instead (fresh memory: nothing waits) and the game's copy is copied into it before the game
+// writes, so the vertices it reuses are there. Anything else is locked as the game asked.
 #include <windows.h>
 #include <d3d8.h>
 #include <stdint.h>
@@ -39,7 +41,7 @@ __attribute__((used)) static HRESULT __stdcall vb_lock(IDirect3DVertexBuffer8* v
         return IDirect3DVertexBuffer8_Lock(vb, off, size, pp, flags);
     }
     const void* copy = *(const void* const*)(obj + 0x7a);
-    if (!size || size != d.Size || !copy || IsBadReadPtr(copy, size)) {
+    if (!size || size > d.Size || size != *(const uint32_t*)(obj + 0x58) * 8 || !copy || IsBadReadPtr(copy, size)) {
         g_skip_size++;
         return IDirect3DVertexBuffer8_Lock(vb, off, size, pp, flags);
     }
@@ -82,6 +84,6 @@ EXPORT int xiperf_vb(void* base, int on) {
     g_on = 1;
     return 1;
 }
-// out[0] on, [1] locks asked for, [2] made without waiting, [3] not (another kind of buffer), [4] not (not the whole
-// buffer, or no copy to fill it from) (pass at least 5 doubles)
+// out[0] on, [1] locks asked for, [2] made without waiting, [3] not (another kind of buffer), [4] not (not the game's
+// whole vertex count, or no copy to fill it from) (pass at least 5 doubles)
 EXPORT void xiperf_vb_stats(double* out) { out[0] = g_on; out[1] = g_asked; out[2] = g_fast; out[3] = g_skip_kind; out[4] = g_skip_size; }

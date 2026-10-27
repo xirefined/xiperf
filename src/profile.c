@@ -423,6 +423,9 @@ static DWORD WINAPI prof_thread(void *unused) {
         fprintf(f, "\nbuffers:");
         for (int k = 0; k < 4; k++) fprintf(f, " %s %d in %.1f ms (longest %.2f);", kBufKind[k], g_bk_n[k], g_bk_ms[k], g_bk_max[k]);
         fprintf(f, "\nin the slow frames: %.1f ms on buffers; in the others %.1f ms\n", bsl, btot - bsl);
+        double vbs[5] = { 0 }; extern void xiperf_vb_stats(double *); xiperf_vb_stats(vbs);
+        fprintf(f, "model buffer locks without waiting %s: %g asked, %g without waiting, %g another kind of buffer, %g not the game's count (since loaded)\n",
+                vbs[0] ? "on" : "off", vbs[1], vbs[2], vbs[3], vbs[4]);
         fprintf(f, "buffer calls of 0.2 ms or more in the slow frames, in order (frame: at ms, what, bytes, usage/pool/flags, ms):\n");
         int lfr = -1, ln = 0;
         for (int i = 0; i < g_nbo && ln < 50; i++) {

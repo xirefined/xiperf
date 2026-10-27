@@ -1,5 +1,11 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.10 (2026-10-27)
+
+- The model vertex buffer fix (2.9) never applied: it asked for a lock of the buffer's exact size, and the game's
+  buffers are larger than the vertex count it locks. It applies now when the lock is from 0 for the game's whole
+  vertex count (`[esi+0x58]` x 8 bytes); the game draws only vertices below that count.
+
 ## 2.9 (2026-10-27)
 
 - The game's model vertex buffer locked without waiting for the GPU (on; `/xiperf buffers off` to compare). FFXiMain

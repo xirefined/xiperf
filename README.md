@@ -110,8 +110,9 @@ writes every vertex, at the same index, into a copy in system memory (`[esi+0x7a
 
 xiperf rewrites the call (`mov edx,[eax]; shl ecx,3; push ecx; push ebx; push eax; call [edx+2Ch]`, 11 bytes at
 0x2ce9d) as `shl ecx,3; push ecx; push ebx; push eax; call xiperf_vb_lock`; an entry stub notes esi (the game's
-object). When the buffer is dynamic and in the default pool, and the lock is the whole buffer from 0 with flags 0, it
-is locked with D3DLOCK_DISCARD (fresh memory, nothing waits) and the game's copy is copied into it before the game
+object). When the buffer is dynamic and in the default pool, and the lock is from 0 with flags 0 for the game's whole
+vertex count (the buffer itself may be larger; the game draws only vertices below its count), it is locked with
+D3DLOCK_DISCARD (fresh memory, nothing waits) and the game's copy is copied into it before the game
 writes, so the vertices it reuses are there. Anything else is locked as the game asked. `/xiperf buffers off` puts
 the game's call back.
 

@@ -251,7 +251,7 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         IDirect3DDevice8_CreateVertexBuffer(dev, 256, D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY, 0, D3DPOOL_DEFAULT, &dvb);
         IDirect3DDevice8_CreateVertexBuffer(dev, 256, D3DUSAGE_WRITEONLY, 0, D3DPOOL_MANAGED, &svb);
         static uint8_t shadow[256]; for (int i = 0; i < 256; i++) shadow[i] = (uint8_t)(i * 7 + 3);
-        static uint8_t obj[0x100]; *(void**)(obj + 0x7a) = shadow;
+        static uint8_t obj[0x100]; *(void**)(obj + 0x7a) = shadow; *(uint32_t*)(obj + 0x58) = 32;   // (32 vertices of 8 bytes)
         BYTE* p8 = NULL; double vs[5] = { 0 };
         VbArgs a1 = { obj, dvb, 0, 256, &p8, 0, vblock };
         HRESULT h1 = dvb ? VbLockAs(&a1) : E_FAIL;
@@ -259,13 +259,24 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         if (SUCCEEDED(h1)) IDirect3DVertexBuffer8_Unlock(dvb);
         vbst(vs);
         GCHECK(same && vs[2] == 1, "buffers: a dynamic one locked whole, with the game's copy in it (fast %g)", vs[2]);
-        // not the whole buffer, or a managed one: locked as asked
-        VbArgs a2 = { obj, dvb, 0, 128, &p8, 0, vblock };
+        // a buffer larger than the game's count: the count's worth, from the copy
+        *(uint32_t*)(obj + 0x58) = 16;
+        VbArgs a4 = { obj, dvb, 0, 128, &p8, 0, vblock };
+        HRESULT h4 = VbLockAs(&a4);
+        int same4 = SUCCEEDED(h4) && p8 && !memcmp(p8, shadow, 128);
+        if (SUCCEEDED(h4)) IDirect3DVertexBuffer8_Unlock(dvb);
+        vbst(vs);
+        GCHECK(same4 && vs[2] == 2, "buffers: a larger buffer, locked for the game's count, filled from the copy");
+        // not the game's count, from an offset, or a managed one: locked as asked
+        VbArgs a2 = { obj, dvb, 0, 64, &p8, 0, vblock };
         HRESULT h2 = VbLockAs(&a2); if (SUCCEEDED(h2)) IDirect3DVertexBuffer8_Unlock(dvb);
+        VbArgs a5 = { obj, dvb, 8, 128, &p8, 0, vblock };
+        HRESULT h5 = VbLockAs(&a5); if (SUCCEEDED(h5)) IDirect3DVertexBuffer8_Unlock(dvb);
         VbArgs a3 = { obj, svb, 0, 256, &p8, 0, vblock };
         HRESULT h3 = svb ? VbLockAs(&a3) : E_FAIL; if (SUCCEEDED(h3)) IDirect3DVertexBuffer8_Unlock(svb);
         vbst(vs);
-        GCHECK(SUCCEEDED(h2) && SUCCEEDED(h3) && vs[2] == 1 && vs[3] == 1 && vs[4] == 1, "buffers: part of one, or a managed one, locked as asked");
+        GCHECK(SUCCEEDED(h2) && SUCCEEDED(h3) && SUCCEEDED(h5) && vs[2] == 2 && vs[3] == 2 && vs[4] == 1,
+               "buffers: not the game's count, from an offset, or a managed one: locked as asked (%g %g %g)", vs[2], vs[3], vs[4]);
         GCHECK(vbon(base, 0) == 1 && !memcmp(vsite, vorig, 11), "buffers off: the game's lock back exactly");
         if (dvb) IDirect3DVertexBuffer8_Release(dvb);
         if (svb) IDirect3DVertexBuffer8_Release(svb);
