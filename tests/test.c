@@ -617,6 +617,26 @@ int main(int argc, char** argv) {
         CHECK(on && again && off, "no-compression: 'DXT3'/'DXT1' -> A8R8G8B8/A1R5G5B5, idempotent, and back");
         CHECK(memcmp(before, text, textLen) == 0, "no-compression off: code identical to before");
     }
+    // SSE skinning: the game's CPU table (a stand-in, through its own pointer) gets byte 9 set, and back when off
+    {
+        typedef int (*SseFn)(void*, int);
+        typedef void (*SseStatsFn)(double*);
+        SseFn sse = (SseFn)GetProcAddress(m, "xiperf_sse");
+        SseStatsFn sst = (SseStatsFn)GetProcAddress(m, "xiperf_sse_stats");
+        static uint8_t table[32];
+        static uint8_t notgame[0x500000];
+        uint8_t** tp = (uint8_t**)(base + 0x4566e8);
+        uint8_t* was = *tp;
+        *tp = table; table[9] = 0;
+        CHECK(sse && sst && sse(notgame, 1) == 0, "sse: refused on code that is not FFXiMain's");
+        int r = sse(base, 1);
+        double ss[2]; sst(ss);
+        CHECK(r == 1 && table[9] == 1 && ss[0] == 1 && ss[1] == 0, "sse: the game's SSE flag set in its CPU table (%d, byte %d)", r, table[9]);
+        CHECK(sse(base, 0) == 1 && table[9] == 0, "sse off: the flag back as it was");
+        *tp = 0;
+        CHECK(sse(base, 1) == 0, "sse: no table yet (the game not started): nothing done");
+        *tp = was;
+    }
     // the network adapters' table: GetIfTable through Windows' own entry answered from xiperf's copy, the same answer
     {
         typedef int (*NetFn)(int);

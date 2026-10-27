@@ -18,6 +18,8 @@
 *                           makes one of the same kind, instead of made anew
 *   /xiperf glare off | on the light glare read back the game's way (waiting for the GPU) / without waiting
 *   /xiperf buffers off | on   the model vertex buffer locked the game's way (waiting for the GPU) / without waiting
+*   /xiperf sse off | on   characters skinned with the game's x87 code / its own SSE code (the default), which its
+*                           2000s CPU detection only picks on Intel CPUs (not remembered)
 *   /xiperf net off | on   the network adapters' table (the Network window's numbers) asked of Windows each time /
 *                           from a copy refreshed twice a second off the game's thread (the default; not remembered)
 *   /xiperf sample <ms> | off
@@ -33,7 +35,7 @@
 
 addon.name      = 'xiperf';
 addon.author    = 'petreman';
-addon.version   = '2.20';
+addon.version   = '2.21';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU, textures reused, a stall sampler and a profiler.';
 addon.link      = '';
 
@@ -60,6 +62,8 @@ ffi.cdef[[
     void xiperf_texpool_stats(double* out);
     int xiperf_vb(void* base, int on);
     void xiperf_vb_stats(double* out);
+    int xiperf_sse(void* base, int on);
+    void xiperf_sse_stats(double* out);
     int xiperf_net(int on);
     void xiperf_net_stats(double* out);
     double xiperf_thread_ms(void);
@@ -131,6 +135,13 @@ function act.buffers(on)
     if (lib.xiperf_vb(nil, on and 1 or 0) ~= 1) then known.buffers = false; return NOT_KNOWN; end
     st.buffers = on;
     return on and 'Model buffers locked without waiting for the GPU.' or 'Model buffers locked the game\'s way (waiting for the GPU).';
+end
+function act.sse(on)
+    local r = lib.xiperf_sse(nil, on and 1 or 0);
+    if (r == 0) then known.sse = false; return NOT_KNOWN; end
+    if (r == -1) then known.sse = false; return 'This CPU has no SSE; nothing changed.'; end
+    st.sse = on;
+    return on and 'Characters skinned with the game\'s own SSE code.' or 'Characters skinned with the game\'s x87 code (as on AMD CPUs).';
 end
 function act.net(on)
     if (lib.xiperf_net(on and 1 or 0) ~= 1) then known.net = false; return 'Windows\' GetIfTable cannot be hooked here; nothing changed.'; end
@@ -350,6 +361,9 @@ local function status()
     say(('model buffers without waiting %s: %d locks, %d without waiting'):fmt(v[0] == 1 and 'ON' or 'off', v[1], v[2]));
     local n = ffi.new('double[4]');
     lib.xiperf_net_stats(n);
+    local x = ffi.new('double[2]');
+    lib.xiperf_sse_stats(x);
+    say(('SSE skinning %s%s'):fmt(x[0] == 1 and 'ON' or 'off', x[0] == 1 and (x[1] == 0 and ' (the game had not found SSE: an AMD CPU)' or ' (the game had found it too)') or ''));
     say(('network table from a copy %s: %d calls answered from it, %d asked of Windows, %d refreshes'):fmt(n[0] == 1 and 'ON' or 'off', n[1], n[2], n[3]));
 end
 
@@ -398,6 +412,7 @@ ashita.events.register('load', 'load_cb', function ()
     try('glare', true, 'light glare');
     try('buffers', true, 'model buffers');
     try('net', true, 'network table');
+    try('sse', true, 'SSE skinning');
     if (c.reuse) then try('reuse', true, 'texture reuse'); else st.reuse = false; end
     act.sampler(true, 50);
     say(('on: %s; stall log over 50 ms. /xiperf for the settings.'):fmt(table.concat(said, ', ')));
@@ -411,6 +426,7 @@ ashita.events.register('unload', 'unload_cb', function ()
         lib.xiperf_texpool(nil, 0);
         lib.xiperf_vb(nil, 0);
         lib.xiperf_net(0);
+        lib.xiperf_sse(nil, 0);
         lib.xiperf_uninstall();   -- the DLL stays loaded (pinned), so this is safe even if it fails
     end
 end);
@@ -449,6 +465,7 @@ ashita.events.register('command', 'command_cb', function (e)
     elseif (a2 == 'glare') then say(act.glare(a3 ~= 'off'));
     elseif (a2 == 'buffers') then say(act.buffers(a3 ~= 'off'));
     elseif (a2 == 'net') then say(act.net(a3 ~= 'off'));
+    elseif (a2 == 'sse') then say(act.sse(a3 ~= 'off'));
     elseif (a2 == 'profile') then say(act.profile(args[3]));
     elseif (a2 == 'sample') then say(a3 == 'off' and act.sampler(false) or act.sampler(true, tonumber(args[3]) or 50));
     elseif (a2 == 'addons') then
@@ -460,5 +477,5 @@ ashita.events.register('command', 'command_cb', function (e)
             say(act.addons(secs, names));
         end
     elseif (a2 == 'mark') then mark(e.command:match('^%S+%s+%S+%s+(.+)$') or 'unnamed');
-    else say('/xiperf opens the settings; /xiperf status, compression, reuse, glare, buffers, net, sample, profile, addons, mark.'); end
+    else say('/xiperf opens the settings; /xiperf status, compression, reuse, glare, buffers, net, sse, sample, profile, addons, mark.'); end
 end);

@@ -67,6 +67,9 @@ local function draw_settings(imgui, env)
         'Each light\'s brightness from a few frames before, not waited for. Towns full of lamps.');
     switch(imgui, env, 'buffers', 'Model buffers',
         'Models built without waiting for the GPU to finish drawing the last ones.');
+    head(imgui, 'Characters');
+    switch(imgui, env, 'sse', 'SSE skinning',
+        'Characters moved by their bones with the game\'s own SSE code. Its CPU check only picks it on Intel CPUs.');
     head(imgui, 'No waiting on Windows');
     switch(imgui, env, 'net', 'Network numbers',
         'The Network window\'s numbers from a copy refreshed twice a second. Asking Windows each time can take milliseconds.');

@@ -19,6 +19,7 @@ It patches nothing on any other FFXiMain.dll build: it checks the bytes at every
 | Faster bump maps | on | The height-map to normal-map generator (0x1e0a0) is replaced by an SSE copy giving identical texels, about 5x faster |
 | Compression off | on (remembered; `/xiperf compression on` turns compression back on) | Textures stay uncompressed: no encoding at all, sharper, 4x the memory per texture (2x for 16-bit) |
 | Model buffers without waiting | on | The game's model vertex buffer is locked with DISCARD and refilled from the game's own copy, instead of waiting for the GPU |
+| SSE skinning | on | Sets the game's own "CPU has SSE" flag, which its 2000s detection only sets on Intel CPUs, so characters are skinned with its SSE code instead of x87 |
 | Network numbers from a copy | on | Windows' GetIfTable, which PlayOnline's core calls from the game's thread for the Network window, answered from a copy refreshed every 500 ms off it |
 | Texture reuse | on (remembered) | A texture the game lets go of, of the kinds it makes (managed, 32x32 and up), is kept and handed back the next time it makes one of that kind, instead of DXVK making one anew |
 | Light glare without waiting | on | The game's per-light 16x16 brightness read-back is given the sample from a few frames before instead of waiting for the GPU |
@@ -100,6 +101,22 @@ from 32x32 is kept, so past the first minutes nearly none is made anew.
 Tested on a real device with Windows' Direct3D 8 and with the game's DXVK (`build.sh` runs both when it finds the
 game's `d3d8.dll`/`d3d9.dll`): kept and handed back, one reference, the right size and levels, small ones and bound
 ones let go of, a profile's hooks on top and off again, off putting everything back.
+
+### SSE skinning
+
+FFXI moves every visible character's vertices by their bones on the CPU, each frame, and has two versions of that: x87
+code (FFXiMain 0x2f200) and SSE code Square Enix wrote for CPUs with SSE (0x300b0, through SSE routines at 0x309b0 and
+0x30a40). The dispatcher (0x2f1d0) takes the SSE one when the game's CPU table (`[0x104566e8]`) says SSE (byte 9) or
+SSE2 (byte 0xc). The table is filled at start-up (0xd400): the vendor string first, then the SSE bit only for Intel
+(and a third vendor); for AMD only 3DNow!, which Athlons of the time had and Ryzens no longer do. Byte 0xc is never
+set. So on any AMD CPU the game skins with x87: 31% of the game thread's time in Bastok Markets, a CPU-bound spot
+(92 fps).
+
+xiperf sets byte 9 when CPUID reports SSE, after the game's detection has run (before addons load). Exactly two places
+read it, both through 0xd680: the skinning dispatcher and another vertex routine of the same kind (0x311a0); each then
+takes its own SSE version, as on an Intel CPU. No code is patched; `/xiperf sse off` puts the byte back. The names
+come from xi-on-anything's build metadata (`geometry_parent`, `geometry_feature_sse`, `geometry_rigid`,
+`geometry_weighted`), a static recompilation of FFXiMain; nothing of its code is used.
 
 ### Model buffers
 
@@ -212,6 +229,7 @@ steadiest numbers.
 | `/xiperf sample <ms>`, `/xiperf sample off` | Log frames longer than `<ms>` (default 50), or stop logging |
 | `/xiperf glare off`, `/xiperf glare on` | The light glare read back the game's way (waiting for the GPU), or without waiting (the default); not remembered |
 | `/xiperf buffers off`, `/xiperf buffers on` | The model vertex buffer locked the game's way (waiting), or without waiting (the default); not remembered |
+| `/xiperf sse off`, `/xiperf sse on` | Characters skinned with the game's x87 code, or its SSE code (the default); not remembered |
 | `/xiperf net off`, `/xiperf net on` | The network adapters' table asked of Windows each time, or from xiperf's copy (the default); not remembered |
 | `/xiperf reuse off`, `/xiperf reuse on` | Texture reuse off or on (the default); remembered in `xiperf.cfg` |
 | `/xiperf addons [s] [names]`, `/xiperf addons stop` | The addon test: three pairs with and without each addon, s seconds each (default 5); what it costs per frame |

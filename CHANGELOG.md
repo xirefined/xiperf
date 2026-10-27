@@ -1,5 +1,15 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.21 (2026-10-27)
+
+- SSE skinning on AMD CPUs (on; `/xiperf sse off` to compare, and a switch in the window). The game skins characters
+  on the CPU each frame and has an SSE version of that alongside its x87 one, picked when its CPU table says SSE. Its
+  start-up detection (FFXiMain 0xd400) only reads the SSE bit for Intel CPUs; for AMD it looks only for 3DNow!, so on
+  a Ryzen the game ran the x87 version: 31% of the game thread's time in Bastok Markets (2.20's profile). xiperf sets
+  the table's SSE byte when CPUID reports SSE, after the detection has run; the game then takes its own SSE code (the
+  skinning dispatcher 0x2f1d0 and one other vertex routine, 0x311a0, are the only readers). No code is patched.
+  Thanks to xi-on-anything's build metadata, which names these functions (`geometry_feature_sse` and the rest).
+
 ## 2.20 (2026-10-27)
 
 - `/xiperf profile` breaks the game's own time down by function (found by the padding between them): where its thread
