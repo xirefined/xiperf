@@ -153,7 +153,7 @@ local function draw_addons(imgui, env)
             ui.last = env.act.addons(secs[1]);
         end
         if (#names == 0 and imgui.EndDisabled ~= nil) then imgui.EndDisabled(); end
-        tip(imgui, 'A baseline, each addon unloaded in turn, a baseline again. xiperf itself stays.');
+        tip(imgui, 'Each addon measured with it, then right away without it. xiperf itself stays.');
     end
     note(imgui, #names > 0 and ('From scripts\\xi.txt: ' .. table.concat(names, ', ')) or 'No /addon load lines found in scripts\\xi.txt.');
     if (at.out ~= nil) then

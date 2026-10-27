@@ -65,7 +65,7 @@ local function cmd(s) local e = { command = s, blocked = false }; e.command = se
     if (k == 'match') then return function (_, p) return s:match(p); end; end end }); cb['command'](e); end
 cmd('/xiperf addons 5');
 check(said[#said]:find('Testing 3 addons, 5 s each', 1, true) ~= nil, 'starts with the 3 addons of the script (xiperf left out): ' .. tostring(said[#said]));
-for _ = 1, 120 * 60 do frame(); end      -- (a minute of frames: more than enough)
+for _ = 1, 120 * 120 do frame(); end     -- (two minutes of frames: more than enough)
 check(#queued == 6 and queued[1] == '/addon unload alpha' and queued[2] == '/addon load alpha' and queued[5] == '/addon unload gamma' and queued[6] == '/addon load gamma',
       'unloads and loads back each in turn: ' .. table.concat(queued, '; '));
 check(loaded.alpha and loaded.beta and loaded.gamma, 'every addon loaded again at the end');
@@ -76,7 +76,7 @@ check(res ~= nil and res:find('-1.20 ms', 1, true) ~= nil, 'gamma saves its 1.2 
 -- stop: the one out is loaded back
 queued = {};
 cmd('/xiperf addons 5 alpha beta');
-for _ = 1, 120 * 8 do frame(); end      -- (into alpha's run: the baseline takes 6 s)
+for _ = 1, 120 * 8 do frame(); end      -- (into alpha's run without it: with it takes 6 s)
 cmd('/xiperf addons stop');
 check(queued[1] == '/addon unload alpha' and queued[#queued] == '/addon load alpha' and loaded.alpha, 'stopped: the addon out is loaded back: ' .. table.concat(queued, '; '));
 os.execute('rm -rf ' .. tmp);

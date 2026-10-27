@@ -1,5 +1,12 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.18 (2026-10-27)
+
+- The addon test measures each addon in a pair, with it and then right away without it, and compares the two (2.17
+  had one baseline at each end: the scene drifted by 1.5 ms over the minutes, more than most addons cost, and three
+  addons came out as making the game cheaper). The noise shown is how much the "with" measures move from one to the
+  next. A run takes about twice as long.
+
 ## 2.17 (2026-10-27)
 
 - The addon test: `/xiperf addons [s] [names]`, or the window's Addons tab. A baseline, then each addon your startup

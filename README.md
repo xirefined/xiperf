@@ -193,12 +193,13 @@ as a pass-through.
 
 ## The addon test
 
-`/xiperf addons [s] [names]` (or the window's Addons tab) measures what each Lua addon costs the game's thread: a
-baseline, each addon unloaded in turn and loaded back, a baseline again. It reads the game thread's CPU time per frame,
+`/xiperf addons [s] [names]` (or the window's Addons tab) measures what each Lua addon costs the game's thread: for
+each addon, s seconds with it, then s seconds without it, and it is loaded back; each is compared with its own pair,
+so the scene's drift over the minutes cancels. It reads the game thread's CPU time per frame,
 not the frame time, since with headroom the frame rate cap keeps that at the cap's whatever an addon costs. The
 addons are the ones the startup script loads (`scripts\xi.txt`), xiperf itself never; stand still somewhere busy while
-it runs. The results are ranked by what each saves, with the baselines' difference as the noise, and saved to
-`addons_<time>.txt`.
+it runs. The results are ranked by what each saves, with how much the "with" measures move from one to the next as the noise,
+and saved to `addons_<time>.txt`.
 
 ## Commands
 
@@ -213,7 +214,7 @@ it runs. The results are ranked by what each saves, with the baselines' differen
 | `/xiperf buffers off`, `/xiperf buffers on` | The model vertex buffer locked the game's way (waiting), or without waiting (the default); not remembered |
 | `/xiperf net off`, `/xiperf net on` | The network adapters' table asked of Windows each time, or from xiperf's copy (the default); not remembered |
 | `/xiperf reuse off`, `/xiperf reuse on` | Texture reuse off or on (the default); remembered in `xiperf.cfg` |
-| `/xiperf addons [s] [names]`, `/xiperf addons stop` | The addon test: each addon unloaded in turn for s seconds (default 15), what it costs per frame |
+| `/xiperf addons [s] [names]`, `/xiperf addons stop` | The addon test: each addon measured with and without it for s seconds each (default 15), what it costs per frame |
 | `/xiperf profile [s]` | Where the game's time goes over `s` seconds (default 5), to `profile_<time>.txt` |
 | `/xiperf mark <label>` | A timestamped label (with the draw distances) in `marks.log`, for settings sweeps |
 
