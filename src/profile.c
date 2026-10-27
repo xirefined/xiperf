@@ -87,6 +87,35 @@ static DWORD s_own[PS_MAX];
 /* each sample's chain: where the thread was, then the first return address in each next module up the stack */
 #define CH_N 8
 static DWORD s_chain[PS_MAX][CH_N];
+/* each sample's return addresses in the game's own code, nearest first (for its functions, counted inclusive) */
+#define GS_N 10
+static DWORD s_gstk[PS_MAX][GS_N];
+/* the start of the game's function an address is in: back to the first byte after a run of padding (nop or int3)
+ * that is 3+ bytes long, or 2+ right after a ret (the compiler pads between functions so); 0 if none within 16 KB.
+ * (A function after a jump table, with no padding, is counted in the one before it.) */
+static DWORD func_start(DWORD a, DWORD lo) {
+    const uint8_t *p = (const uint8_t *)(uintptr_t)a;
+#define PADB(x) ((x) == 0x90 || (x) == 0xCC)
+    for (int i = 0; i < 0x4000 && (DWORD)(uintptr_t)(p - i) > lo + 80; i++) {
+        const uint8_t *q = p - i;
+        if (IsBadReadPtr(q - 70, 71)) return 0;
+        if (PADB(q[0]) || !PADB(q[-1]) || !PADB(q[-2])) continue;
+        const uint8_t *r = q - 1;
+        while (PADB(r[-1]) && q - r < 64) r--;
+        if (q - r >= 3 || r[-1] == 0xC3 || r[-3] == 0xC2) return (DWORD)(uintptr_t)q;
+    }
+#undef PADB
+    return 0;
+}
+typedef struct { DWORD key; int all, slow, iall, islow; } FnCount;
+static FnCount g_fn[HN];
+static FnCount *fn_slot(DWORD k) {
+    unsigned i = (k * 2654435761u) % HN;
+    for (int t = 0; t < HN && g_fn[i].key && g_fn[i].key != k; t++) i = (i + 1) % HN;
+    if (!g_fn[i].key) g_fn[i].key = k;
+    return &g_fn[i];
+}
+static int fncmp_all(const void *a, const void *b) { return ((const FnCount *)b)->iall - ((const FnCount *)a)->iall; }
 static unsigned char p_sys[512];
 static const char *const kSys[] = { "ntdll.dll", "KERNELBASE.dll", "KERNEL32.DLL", "ucrtbase.dll", "msvcrt.dll", "VCRUNTIME140.dll",
                                     "win32u.dll", "user32.dll", "gdi32.dll", "gdi32full.dll", "nvoglv32.dll", "MSVCP140.dll" };
@@ -349,6 +378,15 @@ static DWORD WINAPI prof_thread(void *unused) {
         if (si >= 0) { s_fr[si] = fr; s_mod[si] = m; s_game[si] = m == game ? cx.Eip : 0; s_ip[si] = cx.Eip; s_own[si] = m >= 0 && !p_sys[m] ? cx.Eip : 0; }
         int seen_own = si < 0 || s_own[si] != 0;
         if (si >= 0) {
+            memset(s_gstk[si], 0, sizeof s_gstk[si]);
+            int ng = 0;
+            for (unsigned i = 0; i < got / 4 && ng < GS_N; i++) {
+                if (modof(stk[i]) != game) continue;
+                const uint8_t *c = (const uint8_t *)(uintptr_t)stk[i];
+                if (IsBadReadPtr(c - 7, 7) || !(c[-5] == 0xE8 || (c[-6] == 0xFF && (c[-5] & 0x38) == 0x10) || (c[-2] == 0xFF && (c[-1] & 0x38) == 0x10) ||
+                    (c[-3] == 0xFF && (c[-2] & 0x38) == 0x10) || (c[-7] == 0xFF && (c[-6] & 0x38) == 0x10))) continue;
+                s_gstk[si][ng++] = stk[i];
+            }
             memset(s_chain[si], 0, sizeof s_chain[si]);
             s_chain[si][0] = cx.Eip;
             int nc = 1, lastm = m;
@@ -595,6 +633,40 @@ static DWORD WINAPI prof_thread(void *unused) {
             fprintf(f, "\n  nearest d3d8.dll return:");
             for (int i = 0; i < 6 && hb8[i].n; i++) { name(b4, sizeof b4, hb8[i].key); fprintf(f, " %s %d;", b4, hb8[i].n); }
             fputc('\n', f);
+        }
+    }
+    /* the game's own functions: where its thread was (exclusive), and the functions on its stack (inclusive: it or
+     * what it called), over all frames and over the slow ones; found by the padding between functions */
+    if (game >= 0 && nf > 10) {
+        memset(g_fn, 0, sizeof g_fn);
+        static double sv[PFR_MAX]; memcpy(sv, g_pf_ms, nf * sizeof(double)); qsort(sv, nf, sizeof(double), dcmp);
+        double med = sv[nf / 2], slowt = med * 1.5 > med + 4 ? med * 1.5 : med + 4;
+        int lim = n < PS_MAX ? n : PS_MAX, nall = 0, nslow = 0;
+        DWORD lo = p_mods[game].base;
+        for (int i = 0; i < lim; i++) {
+            if (s_fr[i] >= nf) continue;
+            int slow = g_pf_ms[s_fr[i]] > slowt;
+            nall++; nslow += slow;
+            DWORD seen[GS_N + 1]; int ns = 0;
+            if (s_mod[i] == game) {
+                DWORD f0 = func_start(s_ip[i], lo);
+                if (f0) { FnCount *c = fn_slot(f0); c->all++; c->slow += slow; c->iall++; c->islow += slow; seen[ns++] = f0; }
+            }
+            for (int g = 0; g < GS_N && s_gstk[i][g]; g++) {
+                DWORD f = func_start(s_gstk[i][g], lo);
+                int dup = 0; for (int k = 0; k < ns; k++) dup |= seen[k] == f;
+                if (!f || dup) continue;
+                FnCount *c = fn_slot(f); c->iall++; c->islow += slow; seen[ns++] = f;
+            }
+        }
+        qsort(g_fn, HN, sizeof g_fn[0], fncmp_all);
+        fprintf(f, "\nthe game's functions (by where they start: %% of all samples / of the slow frames' samples; in it, and in it or what it called):\n");
+        char b6[96];
+        for (int i = 0; i < 25 && g_fn[i].key; i++) {
+            name(b6, sizeof b6, g_fn[i].key);
+            fprintf(f, "  %-24s in it %5.1f%% / %5.1f%%   with what it called %5.1f%% / %5.1f%%\n", b6,
+                    g_fn[i].all * 100.0 / (nall ? nall : 1), g_fn[i].slow * 100.0 / (nslow ? nslow : 1),
+                    g_fn[i].iall * 100.0 / (nall ? nall : 1), g_fn[i].islow * 100.0 / (nslow ? nslow : 1));
         }
     }
     /* the game's host function table (FFXiMain calls [[0x10456a2c] + n] through thunks, e.g. at 0x310bbd: +0xb04, under

@@ -1,5 +1,12 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.20 (2026-10-27)
+
+- `/xiperf profile` breaks the game's own time down by function (found by the padding between them): where its thread
+  was, and what was on its stack (a function and what it called), over all frames and the slow ones. To measure the
+  game's CPU skinning (FFXiMain 0x2f200, transforming each character's vertices by its bones with x87 code through
+  0x28230 and 0x282c0) in a crowded area before deciding whether to rewrite it.
+
 ## 2.19 (2026-10-27)
 
 - The addon test alternates: for each addon, three pairs of a short measure with it and one right after without it (5 s
