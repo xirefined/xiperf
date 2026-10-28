@@ -1,0 +1,301 @@
+# xiperf: technical details
+
+How each fix works, what was measured while making it, the full command list, and how to build, test and
+release. For installing and using xiperf, see the [README](README.md).
+
+An Ashita v4 addon of performance fixes for retail FFXI (FFXiMain.dll 2026-10-05), each a byte-checked patch to the
+game's own code on its main thread. It shortens the freezes when zones, other players' gear and NPCs load, stops the
+game waiting on the GPU for its light glare (towns full of lamps ran at 40-50 fps), and logs what the game is doing
+during any long frame. It was called fastdxt until 2.0, when it had become more than the texture encoder.
+
+FFXI compresses each texture as it loads, in software, on its main thread. It uses the D3DX8 code it is built with
+(FFXiMain 0x2f2700-0x2f3800): x87 float code with error-diffusion dithering. A stall sampler found that code inside
+the 500-700 ms freezes in Jeuno. xiperf replaces it, and one other slow loader, with faster code of its own.
+
+It patches nothing on any other FFXiMain.dll build: it checks the bytes at every site first.
+
+## What it does
+
+| Part | Default | What changes |
+|---|---|---|
+| Faster DXT encoder | on | D3DX's DXT1, DXT3 and DXT5 block encoders jump to xiperf's: 3-4x faster, lower colour error, same block format and memory |
+| Faster bump maps | on | The height-map to normal-map generator (0x1e0a0) is replaced by an SSE copy giving identical texels, about 5x faster |
+| Compression off | on (remembered; `/xiperf compression on` turns compression back on) | Textures stay uncompressed: no encoding at all, sharper, 4x the memory per texture (2x for 16-bit) |
+| Model buffers without waiting | on | The game's model vertex buffer is locked with DISCARD and refilled from the game's own copy, instead of waiting for the GPU |
+| SSE skinning | on | Sets the game's own "CPU has SSE" flag, which its 2000s detection only sets on Intel CPUs, so characters are skinned with its SSE code instead of x87 |
+| Network numbers from a copy | on | Windows' GetIfTable, which PlayOnline's core calls from the game's thread for the Network window, answered from a copy refreshed every 500 ms off it |
+| Texture reuse | on (remembered) | A texture the game lets go of, of the kinds it makes (managed, 32x32 and up), is kept and handed back the next time it makes one of that kind, instead of DXVK making one anew |
+| Light glare without waiting | on | The game's per-light 16x16 brightness read-back is given the sample from a few frames before instead of waiting for the GPU |
+| Stall sampler | on, 50 ms | Frames over the threshold are written to `stalls.log`: where the game thread was, and what DXVK's threads and any other thread inside Direct3D were doing |
+
+### The encoder
+
+D3DX calls one encoder per format through a codec object, each as `encode(out, 16 RGBA floats) -> 0`:
+
+| Format | Entry |
+|---|---|
+| DXT1 | 0x2f379c |
+| DXT3 | 0x2f37b4 (DXT2's wrapper calls it) |
+| DXT5 | 0x2f38c8 (DXT4's wrapper calls it) |
+
+Each entry gets a `jmp` into xiperf's DLL. The encoder is written for this project:
+- principal-axis endpoints;
+- one least-squares refinement, skipped when the fit is already within about 2 levels per channel;
+- exact-match tables for single-colour blocks;
+- DXT1 transparency exactly as D3DX does it (alpha below 0.5 is transparent: 3-colour mode; an all-transparent
+  block is `0000 FFFF FFFFFFFF`).
+
+### No compression
+
+FFXiMain's texture creation (0x39a80) sends most textures to its compressed path: every palette texture that has a
+palette goes there, whatever its category (0x39b5e). That path asks D3DX for a 'DXT3' texture (0x39c68) or a 'DXT1'
+one (0x39cf9). xiperf rewrites those two format constants to the uncompressed path's formats (A8R8G8B8 and
+A1R5G5B5), so D3DX converts straight to plain texels.
+
+It only affects textures created after the switch. FFXI is a 32-bit process (about 4 GB of address space, and
+managed textures keep a system-memory copy), so watch the address-space figure in `/xiperf` in crowded zones.
+
+### Light glare
+
+For each light it may draw a glare for, FFXiMain (0x6c8b0) draws a 16x16 sample of the scene into a render target,
+copies it into a system-memory surface (CopyRects, 0x6c8fd) and locks that straight away (0x6c91c) to sum its
+brightness. The lock waits for the GPU to finish everything queued before it. Al Zahbi has fifty and more lights in
+view: the game's thread spent about 60% of its time in that wait, at 40-50 fps (`/xiperf profile`).
+
+xiperf rewrites the three calls, each keeping its pushes and calling xiperf directly with the same arguments:
+
+| Site | Game's code | Becomes |
+|---|---|---|
+| 0x6c8f9 | `mov ecx,[eax]; push edx; push eax; call [ecx+70h]` (CopyRects) | `push edx; push eax; call xiperf_glare_copy` |
+| 0x6c918 | `mov edx,[edi]; push eax; push edi; call [edx+24h]` (LockRect) | `push eax; push edi; call xiperf_glare_lock` |
+| 0x6c966 | `mov eax,[edi]; push edi; call [eax+28h]` (UnlockRect) | `push edi; call xiperf_glare_unlock` |
+
+The copy goes into a surface of xiperf's own (DXVK only queues it). For the game's surface, xiperf keeps that
+light's sample from 3 frames before in its own memory, and the lock hands the game that memory: the game's surface is
+not touched, so nothing waits. (1.8 wrote the sample into the game's surface instead, and DXVK made that lock wait.)
+xiperf's own surfaces are read 3 frames later, when the GPU is done with them. A glare's brightness
+follows about 4 frames late; nothing else changes. Samples are kept per light: the game's function runs with the
+light's object in ebp, which `xiperf_glare_copy` (a two-instruction stub) notes before the copy. A light seen for the
+first time gets a blank sample (not visible) until its own comes back, so it too appears about 4 frames late instead
+of making the game wait.
+
+### Texture reuse
+
+Walking into new areas, the game makes textures as models and gear load (D3DX's CreateTexture) and lets go of
+others. A profile (2.4) found the making was half the frames still dropped at 120 fps: 152 textures in 30 s, and 101
+of their 103 ms fell in the slow frames, in batches of 5-11 (3-7.5 ms a frame). Filling them was negligible (7,337
+locks, 9 ms). Nearly all were A8R8G8B8, managed, 6 levels: 128x128, 128x64 and 128x256, about 1 ms each and up to 7
+(DXVK getting fresh memory); 64x64 ones took 0.02 ms.
+
+xiperf hooks the device's CreateTexture and the textures' Release (one vtable entry each, on top of what is there).
+A texture of a kind it keeps (managed, no usage flags, at least 32x32, at most 512 a side) made through the hook is
+noted; when the game lets go of its last reference to it, xiperf keeps it instead (the game is told 0), at most 48
+of a kind and 48 MB in all. The next CreateTexture of that kind gets it back, its level of detail and priority set to
+0, after its description is checked again. The game (D3DX) writes every level of a new texture before using it, so
+what it held before never shows. A texture still bound to a texture stage is never kept: binding takes no reference
+the game sees, with Windows' Direct3D 8 and with DXVK alike. Off (`/xiperf reuse off`), the kept ones are let go of
+and every call goes straight through.
+
+What the making costs (2.6's log of each texture made): DXVK waits about 6 ms once a frame, on the first texture
+made anew in it (the game thread in a kernel wait under d3d9.dll), whatever its size; the others made in that frame
+take 0.03 ms. 2.5 kept only 128x64 and up, so the first one made anew was a 64x64 and paid it; from 2.7 every size
+from 32x32 is kept, so past the first minutes nearly none is made anew.
+
+Tested on a real device with Windows' Direct3D 8 and with the game's DXVK (`build.sh` runs both when it finds the
+game's `d3d8.dll`/`d3d9.dll`): kept and handed back, one reference, the right size and levels, small ones and bound
+ones let go of, a profile's hooks on top and off again, off putting everything back.
+
+### SSE skinning
+
+FFXI moves every visible character's vertices by their bones on the CPU, each frame, and has two versions of that: x87
+code (FFXiMain 0x2f200) and SSE code Square Enix wrote for CPUs with SSE (0x300b0, through SSE routines at 0x309b0 and
+0x30a40). The dispatcher (0x2f1d0) takes the SSE one when the game's CPU table (`[0x104566e8]`) says SSE (byte 9) or
+SSE2 (byte 0xc). The table is filled at start-up (0xd400): the vendor string first, then the SSE bit only for Intel
+(and a third vendor); for AMD only 3DNow!, which Athlons of the time had and Ryzens no longer do. Byte 0xc is never
+set. So on any AMD CPU the game skins with x87: 31% of the game thread's time in Bastok Markets, a CPU-bound spot
+(92 fps).
+
+xiperf sets byte 9 when CPUID reports SSE, after the game's detection has run (before addons load). Exactly two places
+read it, both through 0xd680: the skinning dispatcher and another vertex routine of the same kind (0x311a0); each then
+takes its own SSE version, as on an Intel CPU. No code is patched; `/xiperf sse off` puts the byte back. The names
+come from xi-on-anything's build metadata (`geometry_parent`, `geometry_feature_sse`, `geometry_rigid`,
+`geometry_weighted`), a static recompilation of FFXiMain; nothing of its code is used.
+
+### Model buffers
+
+FFXiMain 0x2ce20 builds a model's geometry into a dynamic vertex buffer that works as a vertex cache across calls:
+new vertices go in at a running index and later triangles reuse ones written before. It locks the whole buffer from 0
+with flags 0 (0x2cea5), so DXVK waits until the GPU has finished every draw from it: with texture reuse in (2.7),
+one such lock of 5-7.5 ms was in nearly every frame still dropped walking (2.8's profile: 12 of 13). The game also
+writes every vertex, at the same index, into a copy in system memory (`[esi+0x7a]`).
+
+xiperf rewrites the call (`mov edx,[eax]; shl ecx,3; push ecx; push ebx; push eax; call [edx+2Ch]`, 11 bytes at
+0x2ce9d) as `shl ecx,3; push ecx; push ebx; push eax; call xiperf_vb_lock`; an entry stub notes esi (the game's
+object). When the buffer is dynamic and in the default pool, and the lock is from 0 with flags 0 for the game's whole
+vertex count (the buffer itself may be larger; the game draws only vertices below its count), it is locked with
+D3DLOCK_DISCARD (fresh memory, nothing waits) and the game's copy is copied into it before the game
+writes, so the vertices it reuses are there. Anything else is locked as the game asked. `/xiperf buffers off` puts
+the game's call back.
+
+### Profile
+
+`/xiperf profile [seconds]` samples the game thread over every frame (the stall sampler only looks at long ones),
+about once a millisecond, the same way the sampler does, and writes `profile_<time>.txt`: CPU per thread, time by
+module, the busiest addresses, who called into each module, and the nearest FFXiMain return address under each
+sample.
+
+### Stall sampler
+
+The addon calls the DLL at every Present. Once a frame has run past half the threshold, a background thread pauses
+each watched thread about once a millisecond and copies its instruction pointer and the top of its stack. While a
+thread is paused, the sampler makes only kernel calls, so it cannot deadlock on a lock that thread holds.
+
+A frame that ends over the threshold is written to the log: the commonest code locations (module+offset) and
+callers, for the game thread and the others. A frame is only reported when exactly one frame boundary passed, so
+the sampler's own delays are never counted as a long frame.
+
+## Measured
+
+Synthetic blocks against the game's own D3DX, on the mapped FFXiMain image (`tests/test.c`):
+
+| | Speed vs the game's | Quality |
+|---|---|---|
+| DXT1 | 3.8x faster | colour RMSE 15-33% lower on real-world kinds; transparency exact |
+| DXT3 | 4.2x faster | lower; alpha RMSE 3.36 vs 3.68 |
+| DXT5 | 3.0x faster | alpha RMSE 5.58 vs 4.72 (FFXI does not ask for DXT5) |
+| Bump maps | 4.8x faster | bit-identical texels |
+
+In game, on a Port Bastok zone-in in one session:
+
+| Setting | Worst frame |
+|---|---|
+| D3DX (before xiperf) | 322-355 ms |
+| xiperf's encoder | 341 ms |
+| No compression | 127-129 ms |
+
+The encoder alone did not shorten that freeze much: the rest was the game's own loading. No compression cut it by
+2.6x.
+
+Walking in Al Zahbi with the light glare fix on (2.2, `/xiperf profile 30`, 120 fps cap; one walk each, so not the
+same route), compression on against off:
+
+| Setting | Slow frames (over ~12.6 ms) in 30 s | 95% | 99% | Worst | Game thread busy |
+|---|---|---|---|---|---|
+| No compression | 47 | 9.1 ms | 14.1 ms | 17.7 ms | 65% |
+| Compression (xiperf's encoder) | 20 | 9.8 ms | 11.3 ms | 19.4 ms | 79% |
+
+The slow frames that are left are the game creating textures as new models and gear load (FFXiMain 0x2d3033:
+D3DX's call to CreateTexture). Uncompressed textures are 4x the data for DXVK to allocate and upload, so with
+compression the single-frame hitches came less than half as often, for more CPU spent encoding. No compression stays
+the default for its sharper textures; `/xiperf compression on` is the smoother one.
+
+## Leaving chains cleanly
+
+xiperf, hdui and minimapnative each hook a few Direct3D vtable entries, so their hooks chain. Each DLL answers two
+exports for its own hook functions: `int xi_chain_next(void *hook, void **next)` (1 and what the hook calls next, or 0
+if it is not one of its own) and `int xi_chain_relink(void *hook, void *next)` (1 once it calls `next` instead).
+Leaving a slot it is not on top of, xiperf walks the chain from the vtable down and has the hook above its own call
+past it (`xi_splice_out`, `src/chain.c`); a hook of a DLL without the protocol ends the walk, and xiperf's then stays
+as a pass-through.
+
+## The settings window
+
+`/xiperf` opens it (`addon/xiperf_ui.lua`, Ashita's imgui, laid out as hdui's window is). Three tabs:
+
+- **Settings**: each fix on or off (texture compression, texture reuse, the faster encoder, light glare, model buffers)
+  and the stall log with its threshold. The same actions as the commands; compression and reuse are remembered in
+  `xiperf.cfg` the same way. A fix this FFXiMain.dll build does not take is greyed, with the reason.
+- **Live**: frames a second and the worst frame in the last 5 s (measured at each Present), lights read without
+  waiting, textures reused and made anew, model buffer locks without waiting, address space used.
+- **Addons**: the addon test (below).
+- **Profile**: a 30 s profile; when it is done, its headline lines (frame times, slow frames, textures, buffers,
+  where the game's thread was, light glare) show in the window, with the file's path.
+
+## The addon test
+
+`/xiperf addons [s] [names]` (or the window's Addons tab) measures what each Lua addon costs the game's thread: for
+each addon, three pairs of s seconds with it and s seconds without it (5 by default), loaded back each time; the
+median of the pairs' differences, with half their spread as that addon's noise. It reads the game thread's CPU time per frame,
+not the frame time, since with headroom the frame rate cap keeps that at the cap's whatever an addon costs. The
+addons are the ones the startup script loads (`scripts\xi.txt`), xiperf itself never; stand still somewhere busy while
+it runs. The results are ranked by what each saves and saved to `addons_<time>.txt`. A quiet spot (a Mog House) gives the
+steadiest numbers.
+
+## Commands
+
+Every command also answers to `/xp`, the short form: `/xp` opens the window, `/xp profile` profiles.
+
+| Command | Effect |
+|---|---|
+| `/xiperf` | The settings window |
+| `/xiperf status` | Status: blocks encoded per format, time spent, bump-map texels, address space, long frames logged |
+| `/xiperf off`, `/xiperf on` | Remove or restore the faster encoder and bump maps |
+| `/xiperf compression off`, `/xiperf compression on` | Texture compression off (the default) or on, for textures created from now on; remembered in `xiperf.cfg` |
+| `/xiperf sample <ms>`, `/xiperf sample off` | Log frames longer than `<ms>` (default 50), or stop logging |
+| `/xiperf glare off`, `/xiperf glare on` | The light glare read back the game's way (waiting for the GPU), or without waiting (the default); not remembered |
+| `/xiperf buffers off`, `/xiperf buffers on` | The model vertex buffer locked the game's way (waiting), or without waiting (the default); not remembered |
+| `/xiperf sse off`, `/xiperf sse on` | Characters skinned with the game's x87 code, or its SSE code (the default); not remembered |
+| `/xiperf net off`, `/xiperf net on` | The network adapters' table asked of Windows each time, or from xiperf's copy (the default); not remembered |
+| `/xiperf reuse off`, `/xiperf reuse on` | Texture reuse off or on (the default); remembered in `xiperf.cfg` |
+| `/xiperf addons [s] [names]`, `/xiperf addons stop` | The addon test: three pairs with and without each addon, s seconds each (default 5); what it costs per frame |
+| `/xiperf profile [s]` | Where the game's time goes over `s` seconds (default 5), to `profile_<time>.txt` |
+| `/xiperf mark <label>` | A timestamped label (with the draw distances) in `marks.log`, for settings sweeps |
+
+`tools/sweep.py <marks.log> <truefps frames folder>` matches TrueFPS frame captures (`/truefps frames save`) to the
+marks and compares the settings.
+
+## Build, test, install
+
+```
+bash build.sh [unpacked FFXiMain image]
+```
+
+Builds `build/xiperf-<version>.dll` (the version is `addon/xiperf.lua`'s). It needs `i686-w64-mingw32-gcc` (on
+Windows, from WSL: `sudo apt install gcc-mingw-w64-i686`), and `luajit` for the Lua tests. The tests on the game's
+code run against an unpacked FFXiMain.dll image at both load addresses the game uses (0x10000000 and 0x0E8E0000);
+without one, they are skipped and only the Lua tests run. Images of the game's code are never committed.
+
+Settings for your machine go in `local.env` beside `build.sh` (not committed), one `KEY=value` a line:
+
+| Key | For |
+|---|---|
+| `XIPERF_IMAGE` | The unpacked FFXiMain.dll image (a WSL path) |
+| `XIPERF_GAME` | The game's folder (a WSL path), when it has DXVK's `d3d8.dll` and `d3d9.dll`: the glare test runs on them too |
+| `XIPERF_ASHITA` | The Ashita folder (a Windows path), for `install.ps1` |
+
+The test checks:
+- the three entry points return xiperf's blocks;
+- the DXT2 wrapper goes through the patched DXT3 entry;
+- uninstalling leaves the code byte-identical;
+- the no-compression switch sets its values and restores the game's;
+- the bump maps match the game's code bit for bit;
+- the stall sampler finds a thread calling into Direct3D and ignores DXVK's own.
+
+```
+.\install.ps1 [-Ashita <ashita folder>]
+```
+
+Builds, tests, then copies `xiperf.lua` and the DLL to `ashita\addons\xiperf\`. Load it with
+`/addon load xiperf`, or put that line in `scripts\xi.txt`. After an update, run `/addon reload xiperf`.
+
+The DLL pins itself while patched, so unloading the addon is safe. The game keeps a pinned DLL loaded, so each
+build has its own filename. The addon removes older ones at load (any the game still has loaded stay until it
+restarts).
+
+## Not shipped
+
+- **`__ftol`** (0x311c6c), the CRT float-to-int the game calls everywhere. An in-place SSE3 `fisttp` version gave
+  identical results for every input, but was no faster in real code: 3.00 ms per million calls either way. The CPU
+  hides the control-word loads. It was removed in 1.7.
+- **The object-list cleanup** (0x71fd0, a quadratic find-predecessor, up to 188 ms): a cache would go stale through
+  list changes xiperf cannot see, and could corrupt the game's object list.
+- **The ~53 ms waits in Clear**: DXVK synchronising with its command-stream thread. They need a change inside DXVK.
+
+## Release
+
+```
+bash release.sh [unpacked FFXiMain image]
+```
+
+Builds and tests, then packs `build/release/xiperf-<version>.zip` (`addons/xiperf/`: the two Lua files, the DLL,
+`LICENSE`, this README), the file to attach to a GitHub release tagged `v<version>`.
