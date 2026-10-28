@@ -77,7 +77,7 @@ check(res ~= nil and res:find('-1.20 ms', 1, true) ~= nil, 'gamma saves its 1.2 
 queued = {};
 cmd('/xiperf addons 5 alpha beta');
 for _ = 1, 120 * 8 do frame(); end      -- (into alpha's run without it: with it takes 6 s)
-cmd('/xiperf addons stop');
+cmd('/xp addons stop');   -- (the short form)
 check(queued[1] == '/addon unload alpha' and queued[#queued] == '/addon load alpha' and loaded.alpha, 'stopped: the addon out is loaded back: ' .. table.concat(queued, '; '));
 os.execute('rm -rf ' .. tmp);
 print = function (...) io.write(table.concat({ ... }, ' '), '\n'); end

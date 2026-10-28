@@ -239,6 +239,8 @@ steadiest numbers.
 
 ## Commands
 
+Every command also answers to `/xp`, the short form: `/xp` opens the window, `/xp profile` profiles.
+
 | Command | Effect |
 |---|---|
 | `/xiperf` | The settings window |

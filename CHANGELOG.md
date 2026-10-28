@@ -1,5 +1,11 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.22 (2026-10-28)
+
+- `/xp`, a short form of `/xiperf` for every command (the suite's short commands: `/xp`, `/xh`, `/xm`, `/xr`).
+- Ready for distribution: MIT licence, machine paths in an untracked `local.env`, `release.sh` packs the zip for a
+  GitHub release, install steps for users in the README.
+
 ## 2.21 (2026-10-27)
 
 - SSE skinning on AMD CPUs (on; `/xiperf sse off` to compare, and a switch in the window). The game skins characters

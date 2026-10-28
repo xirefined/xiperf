@@ -7,6 +7,8 @@
 * Loads xiperf-<version>.dll from this addon's folder (versioned: a running game keeps the old DLL loaded; older
 * ones are removed at load). Source and releases: https://github.com/petreman/xiperf (MIT licence).
 *
+* Every command also answers to /xp (e.g. /xp, /xp profile).
+*
 *   /xiperf                the settings window (xiperf_ui.lua): each fix on or off, a live readout, a profile
 *   /xiperf status         status in the chat log: blocks encoded, address space, what each fix has done
 *   /xiperf off | on       remove / put back the faster encoder
@@ -35,7 +37,7 @@
 
 addon.name      = 'xiperf';
 addon.author    = 'petreman';
-addon.version   = '2.21';
+addon.version   = '2.22';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU, textures reused, a stall sampler and a profiler.';
 addon.link      = 'https://github.com/petreman/xiperf';
 
@@ -452,7 +454,9 @@ end);
 
 ashita.events.register('command', 'command_cb', function (e)
     local args = e.command:args();
-    if (#args == 0 or args[1]:lower() ~= '/xiperf') then return; end
+    if (#args == 0) then return; end
+    local cmd = args[1]:lower();
+    if (cmd ~= '/xiperf' and cmd ~= '/xp') then return; end
     e.blocked = true;
     if (lib == nil) then say('xiperf\'s DLL is not loaded.'); return; end
     local a2 = (args[2] or ''):lower();
@@ -477,5 +481,5 @@ ashita.events.register('command', 'command_cb', function (e)
             say(act.addons(secs, names));
         end
     elseif (a2 == 'mark') then mark(e.command:match('^%S+%s+%S+%s+(.+)$') or 'unnamed');
-    else say('/xiperf opens the settings; /xiperf status, compression, reuse, glare, buffers, net, sse, sample, profile, addons, mark.'); end
+    else say('/xiperf (or /xp) opens the settings; /xp status, compression, reuse, glare, buffers, net, sse, sample, profile, addons, mark.'); end
 end);
