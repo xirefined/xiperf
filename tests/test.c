@@ -167,6 +167,12 @@ static int GlareTest(unsigned char* base, HMODULE m) {
     pp.Windowed = TRUE; pp.hDeviceWindow = w;
     IDirect3DDevice8* dev = NULL;
     if (FAILED(IDirect3D8_CreateDevice(d3d, 0, D3DDEVTYPE_HAL, w, D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &dev))) { printf("FAIL glare: no device\n1 failed\n"); return 1; }
+    {   // which Direct3D 8 this is, and what it runs on (a wrapper's d3d8.dll beside the program wins the DLL search)
+        char path[MAX_PATH] = "?"; GetModuleFileNameA(d8, path, MAX_PATH);
+        printf("d3d8: %s; loaded under it:%s%s%s%s%s\n", path, GetModuleHandleA("d3d9.dll") ? " d3d9" : "",
+               GetModuleHandleA("d3d11.dll") ? " d3d11" : "", GetModuleHandleA("d3d12.dll") ? " d3d12" : "",
+               GetModuleHandleA("vulkan-1.dll") ? " vulkan" : "", GetModuleHandleA("d3d9on12.dll") ? " d3d9on12" : "");
+    }
     static uint8_t notgame[0x70000];
     GCHECK(glare(notgame, 1) == 0, "glare: refused on code that is not FFXiMain's");
     uint8_t* site = base + 0x6c8f9, *lsite = base + 0x6c918, *usite = base + 0x6c966;

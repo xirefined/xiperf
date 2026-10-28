@@ -49,6 +49,9 @@ if [ -n "$img" ] && [ -f "$img" ]; then
 else
     echo "no unpacked FFXiMain image (XIPERF_IMAGE): the tests on the game's code skipped"
 fi
+# the same device test on the other Direct3D 8s players use (d3d8to9, dgVoodoo2 on Direct3D 11 and 12), when their
+# files have been downloaded into build/wrappers/dl (see tools/wrappers.sh)
+if [ -n "$img" ] && [ -f "$img" ] && [ -d "$out/wrappers/dl" ]; then bash "$here/tools/wrappers.sh" "$img"; fi
 # the settings window, with a stand-in imgui
 if command -v luajit >/dev/null; then (cd "$here" && luajit tests/test_ui.lua && luajit tests/test_addons.lua); else echo "no luajit: the Lua tests skipped"; fi
 echo "all tests passed"

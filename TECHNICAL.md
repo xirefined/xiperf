@@ -263,6 +263,22 @@ Settings for your machine go in `local.env` beside `build.sh` (not committed), o
 | `XIPERF_GAME` | The game's folder (a WSL path), when it has DXVK's `d3d8.dll` and `d3d9.dll`: the glare test runs on them too |
 | `XIPERF_ASHITA` | The Ashita folder (a Windows path), for `install.ps1` |
 
+The device test (the glare read-back, texture reuse and model buffers on a real Direct3D 8 device) runs on every
+Direct3D 8 players use, each in a folder of its own beside a copy of the test program (a `d3d8.dll` beside the
+program wins the DLL search), and prints which `d3d8.dll` it got and what that loaded under it:
+
+| Direct3D 8 | Runs on | When |
+|---|---|---|
+| Windows' own | itself | always |
+| DXVK | Vulkan | when `XIPERF_GAME` has its `d3d8.dll` and `d3d9.dll` |
+| d3d8to9 (crosire) | Direct3D 9 | when downloaded (below) |
+| dgVoodoo2 (Dege) | Direct3D 11, and Direct3D 12 | when downloaded (below) |
+
+`tools/wrappers.sh` runs the last three; the build runs it when `build/wrappers/dl` exists. Their files are not
+committed: download d3d8to9's `d3d8.dll` (github.com/crosire/d3d8to9 releases) as `build/wrappers/dl/d3d8to9.dll`,
+and from dgVoodoo2's zip (github.com/dege-diosg/dgVoodoo2 releases) `MS/x86/D3D8.dll` as `dgv_D3D8.dll` and
+`dgVoodoo.conf`. The script sets dgVoodoo2's output API (`d3d11_fl11_0`, `d3d12_fl11_0`), windowed, no watermark.
+
 The test checks:
 - the three entry points return xiperf's blocks;
 - the DXT2 wrapper goes through the patched DXT3 entry;
