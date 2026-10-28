@@ -29,9 +29,13 @@ It changes nothing on disk: every fix is applied in memory while the game runs, 
 
 ## Install
 
-Needs Windows and Ashita v4. xiperf works with the game's own graphics (Direct3D 8) and with the graphics wrappers
+Needs Ashita v4. xiperf works with the game's own graphics (Direct3D 8) and with the graphics wrappers
 players use: DXVK, dgVoodoo2 (on Direct3D 11 or 12) and d3d8to9. Its automated tests run on all of them; in game it
 has been played most with DXVK.
+
+**Linux, Steam Deck and macOS:** it uses nothing Windows-only beyond what Ashita itself needs, so it should work
+wherever Ashita v4 runs, including under Wine, Proton or CrossOver. It hasn't been tested there yet; if you try it,
+please say how it went in an [issue](https://github.com/petreman/xiperf/issues).
 
 1. Download `xiperf-<version>.zip` from the [releases](https://github.com/petreman/xiperf/releases).
 2. Extract it into your Ashita folder (the one with `addons` and `scripts` in it): it lands in `addons\xiperf`.
