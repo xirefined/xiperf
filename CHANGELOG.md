@@ -9,6 +9,8 @@
   what is bound (Windows' Direct3D 8 and DXVK alike).
 - `/xiperf report` also says what each fix has done so far: texture reuse's textures made, handed back, kept and let
   go of (and what it holds now), the glare fix's lights, the model buffer locks without waiting, the encoder's blocks.
+- When its DLL does not load, xiperf says what to do: extract the whole zip when the DLL is missing, or allow it in
+  your antivirus when it is there but refused (it said only Windows' error before).
 
 ## 2.25 (2026-10-29)
 

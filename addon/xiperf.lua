@@ -560,7 +560,16 @@ end
 ashita.events.register('load', 'load_cb', function ()
     local name = ('xiperf-%s.dll'):fmt(addon.version);
     local ok, l = pcall(ffi.load, dir .. '\\' .. name);
-    if (not ok) then say('could not load ' .. name .. ': ' .. tostring(l)); return; end
+    if (not ok) then   -- (what a player can do about it: the file missing, or there and refused by Windows)
+        local f = io.open(dir .. '\\' .. name, 'rb');
+        if (f == nil) then
+            say(name .. ' is missing. Extract the whole release zip over the addon folder (the DLL goes beside xiperf.lua), then /addon reload xiperf.');
+        else
+            f:close();
+            say(name .. ' could not be loaded (' .. tostring(l) .. '). If your antivirus quarantined or blocked it, allow it, then /addon reload xiperf.');
+        end
+        return;
+    end
     remove_old_dlls();
     lib = l;
     local c = read_cfg();

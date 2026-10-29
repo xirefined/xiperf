@@ -137,6 +137,20 @@ cb['load']();
 cmd('/xiperf addons 5');
 check(said[#said]:find('Testing 2 addons', 1, true) ~= nil, 'the addons loaded now, xiperf left out: ' .. said[#said]);
 cmd('/xiperf addons stop');
+-- the DLL not loaded: there but refused (an antivirus), or missing (not extracted), each said so a player can act
+local realload = package.loaded.ffi.load;
+package.loaded.ffi.load = function () error('access denied'); end
+dofile('addon/xiperf.lua');
+local dllname = ('xiperf-%s.dll'):format(addon.version);
+local df = io.open(tmp .. '/' .. dllname, 'w'); df:write('x'); df:close();
+cb['load']();
+check(said[#said]:find(dllname .. ' could not be loaded', 1, true) ~= nil and said[#said]:find('antivirus', 1, true) ~= nil,
+      'the DLL there but refused: the antivirus said: ' .. said[#said]);
+os.remove(tmp .. '/' .. dllname);
+dofile('addon/xiperf.lua'); cb['load']();
+check(said[#said]:find(dllname .. ' is missing', 1, true) ~= nil and said[#said]:find('release zip', 1, true) ~= nil,
+      'the DLL missing: extracting the zip said: ' .. said[#said]);
+package.loaded.ffi.load = realload;
 os.execute('rm -rf ' .. tmp);
 print = function (...) io.write(table.concat({ ... }, ' '), '\n'); end
 print(('test_addons.lua: %d checks, %d failed'):format(checks, fails));
