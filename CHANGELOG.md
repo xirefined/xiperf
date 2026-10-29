@@ -1,5 +1,20 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.25 (2026-10-29)
+
+- `/xiperf bench [s]` (and the Profile tab): the fixes on against off in the same scene, every 5 s in turn for 60 s;
+  each half's frame rate, median, 1% low, worst, frames over 50 ms and the game thread's CPU time a frame, to the chat
+  log, the window and `bench_<time>.txt`.
+- `/xiperf report` (and Copy report in the Settings tab, under Problems, which counts the fixes that did not take): the
+  versions, the game's build, Windows' or Wine's version, the CPU, which Direct3D 8, and each fix's state, to
+  `report.txt` and the clipboard. No paths or names.
+- `tools/unpack.py`: the game's FFXiMain.dll unpacked into the image the tests use. The build unpacks the installed
+  one and checks that every fix finds its code in it (`test.exe ... check`, `xiperf_sites`), so a game update shows
+  at once what still works.
+- Looked into, not done: the game's own palette conversion (D3DX) is under 0.5% of the long frames' time in this PC's
+  stall log, and the file reads in them are the graphics wrapper's (d3d9.dll), not the game's DAT files, so neither a
+  faster conversion nor reading DAT files ahead would help. `pol.exe` is large-address aware already (4 GB).
+
 ## 2.24 (2026-10-29)
 
 - Every fix finds the game code it patches by a pattern of its bytes (`xi_find`, with `?` for addresses and calls

@@ -11,6 +11,8 @@
 *
 *   /xiperf                the settings window (xiperf_ui.lua): each fix on or off, a live readout, a profile
 *   /xiperf status         status in the chat log: blocks encoded, address space, what each fix has done
+*   /xiperf report         what a bug report needs (versions, which Direct3D 8, each fix's state; no paths or
+*                           names) to report.txt and the clipboard
 *   /xiperf off | on       remove / put back the faster encoder
 *   A switch with no on or off after it says whether it is on.
 *   /xiperf compression off | on   (remembered in xiperf.cfg; off by default)
@@ -35,12 +37,15 @@
 *                           loaded now (else those your startup script loads: scripts\xi.txt, or script=<file> in
 *                           xiperf.cfg), or the names given; xiperf itself is never unloaded. Unloading xiperf stops it.
 *                           Stand still somewhere busy while it runs. /xiperf addons stop: stop (the one out loaded back).
+*   /xiperf bench [s] | stop   the fixes on against off in the same scene, every 5 s in turn for s seconds (60):
+*                           frame rate, 1% low, worst, hitches and the game thread's time a frame of each, to
+*                           bench_<time>.txt
 *   /xiperf mark <label>   a timestamped label (and the draw distances) in marks.log, for setting sweeps
 --]]
 
 addon.name      = 'xiperf';
 addon.author    = 'petreman';
-addon.version   = '2.24';
+addon.version   = '2.25';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU, textures reused, a stall sampler and a profiler.';
 addon.link      = 'https://github.com/petreman/xiperf';
 
@@ -70,6 +75,7 @@ ffi.cdef[[
     int xiperf_sse(void* base, int on);
     void xiperf_sse_stats(double* out);
     int xiperf_net(int on);
+    int xiperf_env(char* out, int n);
     void xiperf_net_stats(double* out);
     double xiperf_thread_ms(void);
     int QueryPerformanceCounter(int64_t* t);
@@ -110,20 +116,22 @@ local function say(msg) print(chat.header(addon.name):append(chat.message(msg)))
 -- What is on now (st), and which fixes did not find their code in this FFXiMain.dll (known[key] == false).
 local st = { sample_ms = 50 };
 local known = {};
+local why = {};   -- (what each fix that did not take said: for the report)
 local NOT_KNOWN = 'its code was not found in this FFXiMain.dll (a game update changed it); nothing changed.';
+local function nope(key, msg) known[key] = false; why[key] = msg; return msg; end
 
 -- The actions, shared by the commands and the window: each turns a fix on or off and returns what it says.
 local act = {};
 function act.encoder(on)
     local r = on and lib.xiperf_install(nil) or lib.xiperf_uninstall();
-    if (on and r == 0) then known.encoder = false; return NOT_KNOWN; end
+    if (on and r == 0) then return nope('encoder', NOT_KNOWN); end
     if (r ~= 1) then return on and 'could not patch (a thread was inside the encoder); try again.' or 'could not undo; try again.'; end
     st.encoder = on;
     return on and 'Faster texture encoder on.' or 'Faster texture encoder off (the game\'s own).';
 end
 function act.compression(on)
     local r = lib.xiperf_uncompressed(nil, on and 0 or 1);
-    if (r == 0) then known.compression = false; return NOT_KNOWN; end
+    if (r == 0) then return nope('compression', NOT_KNOWN); end
     if (r ~= 1) then return 'could not patch right now; try again.'; end
     st.compression = on;
     local c = read_cfg(); c.compression = on; save_cfg(c);
@@ -136,26 +144,48 @@ function act.reuse(on)
     return on and 'Textures reused instead of made anew (remembered).' or 'Textures made anew each time, as the game does (remembered).';
 end
 function act.glare(on)
-    if (lib.xiperf_glare(nil, on and 1 or 0) ~= 1) then known.glare = false; return NOT_KNOWN; end
+    if (lib.xiperf_glare(nil, on and 1 or 0) ~= 1) then return nope('glare', NOT_KNOWN); end
     st.glare = on;
     return on and 'Light glare read without waiting for the GPU.' or 'Light glare read the game\'s way (waiting for the GPU).';
 end
 function act.buffers(on)
-    if (lib.xiperf_vb(nil, on and 1 or 0) ~= 1) then known.buffers = false; return NOT_KNOWN; end
+    if (lib.xiperf_vb(nil, on and 1 or 0) ~= 1) then return nope('buffers', NOT_KNOWN); end
     st.buffers = on;
     return on and 'Model buffers locked without waiting for the GPU.' or 'Model buffers locked the game\'s way (waiting for the GPU).';
 end
 function act.sse(on)
     local r = lib.xiperf_sse(nil, on and 1 or 0);
-    if (r == 0) then known.sse = false; return NOT_KNOWN; end
-    if (r == -1) then known.sse = false; return 'This CPU has no SSE; nothing changed.'; end
+    if (r == 0) then return nope('sse', NOT_KNOWN); end
+    if (r == -1) then return nope('sse', 'This CPU has no SSE; nothing changed.'); end
     st.sse = on;
     return on and 'Characters skinned with the game\'s own SSE code.' or 'Characters skinned with the game\'s x87 code (as on AMD CPUs).';
 end
 function act.net(on)
-    if (lib.xiperf_net(on and 1 or 0) ~= 1) then known.net = false; return 'Windows\' GetIfTable cannot be hooked here; nothing changed.'; end
+    if (lib.xiperf_net(on and 1 or 0) ~= 1) then return nope('net', 'Windows\' GetIfTable cannot be hooked here; nothing changed.'); end
     st.net = on;
     return on and 'Network numbers from a copy refreshed twice a second.' or 'Network numbers asked of Windows each time, as the game does.';
+end
+-- `/xiperf report`: what a bug report needs, saved to report.txt and put on the clipboard: xiperf's version, the game's
+-- build, Windows' (or Wine's) version, the CPU, which Direct3D 8 (xiperf_env: no paths or names), each fix's state.
+local FIXES = { 'encoder', 'compression', 'reuse', 'glare', 'buffers', 'sse', 'net' };
+function act.report()
+    local buf = ffi.new('char[1024]');
+    lib.xiperf_env(buf, 1024);
+    local s = ffi.new('double[10]');
+    lib.xiperf_stats(s);
+    local lines = { ('xiperf %s'):fmt(addon.version) };
+    for l in ffi.string(buf):gmatch('[^\n]+') do lines[#lines + 1] = l; end
+    for _, k in ipairs(FIXES) do
+        local state = known[k] == false and ('did not take: ' .. (why[k] or '?')) or (st[k] and 'on' or 'off');
+        lines[#lines + 1] = ('%s: %s'):fmt(k, state);
+    end
+    lines[#lines + 1] = ('address space: %.0f of %.0f MB; long frames: %d'):fmt(s[5], s[6], lib.xiperf_long_frames());
+    local text = table.concat(lines, '\n') .. '\n';
+    local f = io.open(dir .. '\\report.txt', 'w');
+    if (f ~= nil) then f:write(text); f:close(); end
+    local copied = imgui.SetClipboardText ~= nil and pcall(imgui.SetClipboardText, text);
+    return ('Report %s report.txt in the addon folder. Paste it into an issue at github.com/petreman/xiperf/issues.')
+        :fmt(copied and 'copied to the clipboard and saved to' or 'saved to');
 end
 function act.sampler(on, ms)
     lib.xiperf_sampler_stop();
@@ -350,6 +380,99 @@ function at.status()
     return ('%s (%d of %d), about %d s left'):fmt(ph and ph.label or '', at.idx, #at.phases, math.max(0, math.ceil(at.ends_all - now())));
 end
 
+-- `/xiperf bench [s]`: xiperf's fixes against the game's own way, in the same scene. Every BENCH_PHASE seconds all the
+-- fixes that are on go off, or back on, in turn (the first second after each switch not counted), for s seconds (60
+-- by default, a whole number of on-off pairs). Each half: its frames' average rate, median, 1% low (the 99th
+-- percentile frame), worst, frames over 50 ms, and the game thread's CPU time per frame (what a frame-rate cap
+-- hides). Compression is left as it is (it changes only textures made from then on). To bench_<time>.txt.
+local BENCH_PHASE, BENCH_SETTLE = 5, 1;
+local BENCH_FIXES = { 'encoder', 'reuse', 'glare', 'buffers', 'sse', 'net' };
+local bench = { running = false };
+function bench.set(on)
+    for _, k in ipairs(bench.keep) do act[k](on); end
+    bench.on = on; bench.t0 = now(); bench.c0 = nil;
+end
+function act.bench(secs)
+    if (bench.running) then return 'The benchmark is already running (/xiperf bench stop).'; end
+    if (at.running or prof.running) then return 'Wait for the profile or the addon test to finish first.'; end
+    secs = math.max(20, math.min(600, math.floor(tonumber(secs) or 60)));
+    secs = math.floor(secs / (2 * BENCH_PHASE) + 0.5) * 2 * BENCH_PHASE;
+    local keep = {};
+    for _, k in ipairs(BENCH_FIXES) do if (st[k] and known[k] ~= false) then keep[#keep + 1] = k; end end
+    if (#keep == 0) then return 'No fixes are on to compare.'; end
+    bench.keep = keep; bench.secs = secs; bench.ends = now() + secs; bench.out = nil;
+    bench.half = { [true] = { ms = {}, cpu = 0, n = 0 }, [false] = { ms = {}, cpu = 0, n = 0 } };
+    bench.running = true;
+    bench.set(true);
+    return ('Benchmark for %d s: %s on and off every %d s. Keep doing the same thing (standing in a busy town is best).')
+        :fmt(secs, table.concat(keep, ', '), BENCH_PHASE);
+end
+function bench.left() return math.max(0, (bench.ends or 0) - now()); end
+function bench.tick(t, dt)
+    local h = bench.half[bench.on];
+    if (t - bench.t0 >= BENCH_SETTLE) then
+        if (bench.c0 == nil) then bench.c0 = lib.xiperf_thread_ms();
+        else h.ms[#h.ms + 1] = dt; h.n = h.n + 1; end
+    end
+    if (t >= bench.ends or t - bench.t0 >= BENCH_PHASE) then
+        if (bench.c0 ~= nil) then h.cpu = h.cpu + (lib.xiperf_thread_ms() - bench.c0); end
+        if (t >= bench.ends) then bench.finish(); else bench.set(not bench.on); end
+    end
+end
+function bench.stop()
+    if (not bench.running) then return 'The benchmark is not running.'; end
+    bench.running = false;
+    bench.set(true);
+    return 'Benchmark stopped; the fixes are on again.';
+end
+local function bench_stats(h)
+    local c = {};
+    for i, v in ipairs(h.ms) do c[i] = v; end
+    table.sort(c);
+    local n, sum = #c, 0;
+    for _, v in ipairs(c) do sum = sum + v; end
+    if (n == 0) then return nil; end
+    local function pct(p) return c[math.max(1, math.min(n, math.ceil(p * n)))]; end
+    local over = 0;
+    for _, v in ipairs(c) do if (v > 50) then over = over + 1; end end
+    return { n = n, fps = 1000 * n / sum, median = pct(0.5), low = 1000 / pct(0.99), worst = c[n], over = over, cpu = h.cpu / n };
+end
+function bench.finish()
+    bench.running = false;
+    bench.set(true);
+    local on, off = bench_stats(bench.half[true]), bench_stats(bench.half[false]);
+    local out = {};
+    if (on == nil or off == nil) then
+        out[1] = 'Too few frames to compare.';
+    else
+        local function row(name, s)
+            return ('%-9s %6.1f fps  median %5.1f ms  1%% low %6.1f fps  worst %6.1f ms  over 50 ms: %d  game thread %5.2f ms a frame')
+                :fmt(name, s.fps, s.median, s.low, s.worst, s.over, s.cpu);
+        end
+        out[#out + 1] = ('%d s, %d frames with xiperf\'s fixes on and %d with them off (%s).'):fmt(bench.secs, on.n, off.n, table.concat(bench.keep, ', '));
+        out[#out + 1] = row('fixes on', on);
+        out[#out + 1] = row('off', off);
+        out[#out + 1] = ('With them on: %+.1f%% frame rate, %+.1f%% 1%% low, %+.2f ms game thread a frame.')
+            :fmt(100 * (on.fps / off.fps - 1), 100 * (on.low / off.low - 1), on.cpu - off.cpu);
+        if (on.fps > 0 and math.abs(on.fps - off.fps) / on.fps < 0.01) then
+            out[#out + 1] = 'The frame rates are within 1%: the game is probably at a frame-rate cap. The game thread\'s time shows what is saved.';
+        end
+    end
+    bench.out = out;
+    local buf = ffi.new('char[1024]');
+    lib.xiperf_env(buf, 1024);
+    local p = ('%s\\bench_%s.txt'):fmt(dir, os.date('%Y%m%d_%H%M%S'));
+    local f = io.open(p, 'w');
+    if (f ~= nil) then
+        f:write(('xiperf %s benchmark, %s\n%s\n'):fmt(addon.version, os.date('%Y-%m-%d %H:%M'), ffi.string(buf)));
+        for _, l in ipairs(out) do f:write(l .. '\n'); end
+        f:close();
+    end
+    bench.path = p;
+    say('benchmark done (' .. p .. '):');
+    for _, l in ipairs(out) do say(l); end
+end
+
 -- The live readout: frame times measured at each Present (a ring of the last FT_N: 5 s at up to 240 fps), and the
 -- fixes' counts. Nothing is allocated per frame: the ring and the stats' buffers are made once.
 local FT_N = 1200;
@@ -450,6 +573,7 @@ end);
 
 ashita.events.register('unload', 'unload_cb', function ()
     if (at.running) then at.stop(); end   -- (the addon out is loaded back)
+    if (bench.running) then bench.stop(); end
     if (lib ~= nil) then
         lib.xiperf_sampler_stop();
         lib.xiperf_uncompressed(nil, 0);
@@ -462,7 +586,7 @@ ashita.events.register('unload', 'unload_cb', function ()
     end
 end);
 
-local ui_env = { st = st, known = known, act = act, live = live, prof = prof, at = at, version = addon.version };   -- made once
+local ui_env = { st = st, known = known, act = act, live = live, prof = prof, at = at, bench = bench, version = addon.version };   -- made once
 ashita.events.register('d3d_present', 'present_cb', function ()
     if (lib == nil) then return; end
     lib.xiperf_frame();                            -- frame boundaries for the stall sampler and the profile
@@ -471,6 +595,7 @@ ashita.events.register('d3d_present', 'present_cb', function ()
         ft_i = ft_i % FT_N + 1; ft_t[ft_i] = t; ft_ms[ft_i] = (t - last_t) * 1000;
         if (ft_n < FT_N) then ft_n = ft_n + 1; end
         if (at.running) then at.tick(t, (t - last_t) * 1000); end
+        if (bench.running) then bench.tick(t, (t - last_t) * 1000); end
     end
     last_t = t;
     if (prof.running and prof.left() <= 0 and lib.xiperf_profile_busy() == 0) then
@@ -509,6 +634,8 @@ ashita.events.register('command', 'command_cb', function (e)
             if (#args > (secs and 3 or 2)) then names = {}; for i = (secs and 4 or 3), #args do names[#names + 1] = args[i]; end end
             say(act.addons(secs, names));
         end
+    elseif (a2 == 'report') then say(act.report());
+    elseif (a2 == 'bench') then say(a3 == 'stop' and bench.stop() or act.bench(args[3]));
     elseif (a2 == 'mark') then mark(e.command:match('^%S+%s+%S+%s+(.+)$') or 'unnamed');
-    else say('/xiperf (or /xp) opens the settings; /xp status, compression, reuse, glare, buffers, net, sse, sample, profile, addons, mark.'); end
+    else say('/xiperf (or /xp) opens the settings; /xp status, report, bench, compression, reuse, glare, buffers, net, sse, sample, profile, addons, mark.'); end
 end);

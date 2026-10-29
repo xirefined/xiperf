@@ -1,11 +1,13 @@
 #!/bin/bash
 # Builds build/xiperf-<version>.dll (32-bit, for FFXI; the version is addon/xiperf.lua's) and the test, then
 # runs the test against an unpacked FFXiMain.dll image at both load addresses the game uses.
-#   bash build.sh [unpacked image]     (default: $XIPERF_IMAGE; without one, only the Lua tests run)
+#   bash build.sh [unpacked image]     (default: $XIPERF_IMAGE, else the installed game's, unpacked; without one, only
+#                                       the Lua tests run). The full tests are written for FFXiMain.dll 2026-10-05.
 #   bash build.sh --no-test
 # Settings for this machine can go in local.env (not committed), e.g.:
 #   XIPERF_IMAGE=/path/to/FFXiMain.unpacked.bin     the game's code, unpacked (never committed)
-#   XIPERF_GAME=/path/to/FINAL FANTASY XI           where the game's DXVK d3d8.dll/d3d9.dll are, for the DXVK run
+#   XIPERF_GAME=/path/to/FINAL FANTASY XI           the game: its FFXiMain.dll checked (below), and its DXVK
+#                                                   d3d8.dll/d3d9.dll, if there, for the DXVK run
 #   XIPERF_ASHITA=C:\path\to\ashita                 for install.ps1
 set -e
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -23,9 +25,22 @@ $cc -O1 -shared -o "$out/fake/d3d9.dll" "$here/tests/fake_d3d9.c"
 $cc -O1 -shared -o "$out/fake/Ashita.dll" "$here/tests/fake_ashita.c" -Wl,--kill-at
 echo "built build/xiperf-$ver.dll"
 [ "$1" = "--no-test" ] && exit 0
-img="${1:-$XIPERF_IMAGE}"
+win() { if command -v wslpath >/dev/null; then wslpath -w "$1"; else echo "$1"; fi; }   # test.exe is a Windows program
+# the installed game: its FFXiMain.dll unpacked (tools/unpack.py; again when the DLL is newer), and whether every fix
+# finds its code in it, going in and out cleanly. This works on any build: after a game update, it says what still works.
+gimg=""
+if [ -n "$XIPERF_GAME" ] && [ -f "$XIPERF_GAME/FFXiMain.dll" ] && command -v python3 >/dev/null; then
+    gimg="$out/game/FFXiMain.unpacked.bin"
+    if [ ! -f "$gimg" ] || [ "$XIPERF_GAME/FFXiMain.dll" -nt "$gimg" ]; then
+        mkdir -p "$out/game"
+        python3 -I "$here/tools/unpack.py" "$XIPERF_GAME/FFXiMain.dll" "$gimg"
+    fi
+    "$out/test.exe" "$(win "$gimg")" "$(win "$out/xiperf-$ver.dll")" 10000000 check > "$out/test_check.log" || true
+    sed 's/^/installed game: /' "$out/test_check.log"
+    grep -q "^5 of 5 fixes find their code in this build" "$out/test_check.log"
+fi
+img="${1:-${XIPERF_IMAGE:-$gimg}}"
 if [ -n "$img" ] && [ -f "$img" ]; then
-    win() { if command -v wslpath >/dev/null; then wslpath -w "$1"; else echo "$1"; fi; }   # test.exe is a Windows program
     for at in "" 0e8e0000; do
         "$out/test.exe" "$(win "$img")" "$(win "$out/xiperf-$ver.dll")" $at > "$out/test$at.log" || true
         grep -E "FAIL|failed|faster|cannot" "$out/test$at.log" || true

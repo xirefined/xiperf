@@ -100,6 +100,15 @@ local function draw_settings(imgui, env)
     if (not env.st.sampler) then imgui.Indent(px(imgui, 16)); note(imgui, 'The stall log is off.'); imgui.Unindent(px(imgui, 16)); end
     head(imgui, 'Last change');
     note(imgui, ui.last or 'Nothing changed yet.');
+    head(imgui, 'Problems');
+    local missing = 0;
+    for _, v in pairs(env.known) do if (v == false) then missing = missing + 1; end end
+    if (missing > 0) then
+        colored(imgui, { 1.0, 0.5, 0.4, 1.0 }, ('%d %s not take. A report helps get %s working again.'):format(missing,
+            missing == 1 and 'fix did' or 'fixes did', missing == 1 and 'it' or 'them'));
+    end
+    if (imgui.Button('Copy report##xiperf_report', { 0, 0 })) then ui.last = env.act.report(); end
+    tip(imgui, 'Versions, which Direct3D 8 the game uses and each fix\'s state, for a GitHub issue. No paths or names.');
 end
 
 local function draw_live(imgui, env)
@@ -134,6 +143,19 @@ local function draw_profile(imgui, env)
         ui.last = env.act.profile(30);
     end
     tip(imgui, 'Records 30 s of play. The summary shows here when done.');
+    head(imgui, 'Benchmark');
+    local b = env.bench;
+    if (b ~= nil and b.running) then
+        text(imgui, ('Fixes %s now; %d s left'):format(b.on and 'on' or 'off', math.ceil(b.left())));
+        if (imgui.Button('Stop##xiperf_bench_stop', { 0, 0 })) then ui.last = b.stop(); end
+    elseif (imgui.Button('Benchmark 60 s##xiperf_bench', { 0, 0 })) then
+        ui.last = env.act.bench(60);
+    end
+    tip(imgui, 'The fixes on, then off, every 5 s, in the same scene. Stand somewhere busy. Compares frame rate, 1% low and hitches.');
+    if (b ~= nil and b.out ~= nil) then
+        for _, line in ipairs(b.out) do wrapped(imgui, line); end
+        note(imgui, 'Saved to ' .. (b.path or ''));
+    end
     if (p.summary ~= nil) then
         head(imgui, 'Last profile');
         for _, line in ipairs(p.summary) do wrapped(imgui, line); end

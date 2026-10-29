@@ -49,6 +49,11 @@ check(called[1] and called[1][1] == 'compression' and called[1][2] == true, 'tic
 check(ui.last == 'compression done', 'the action\'s line is the last change');
 check(greyed['Light glare##xiperf_glare'] and joined:find('Its code was not found in this FFXiMain.dll', 1, true), 'a fix whose code was not found is greyed, with its reason');
 check(not greyed['Model buffers##xiperf_buffers'], 'the others are not greyed');
+check(joined:find('1 fix did not take. A report helps', 1, true), 'a fix that did not take is counted, with the report suggested');
+click['Copy report##xiperf_report'] = true;
+ui.render(im, env);
+click['Copy report##xiperf_report'] = nil;
+check(called[#called][1] == 'report', 'the Copy report button makes the report');
 check(joined:find('118 fps', 1, true) and joined:find('400 reused, 30 made anew', 1, true) and joined:find('1900 of 4096 MB', 1, true), 'the live tab shows the readout');
 click['Profile 30 s##xiperf_prof'] = true;
 seen = {};

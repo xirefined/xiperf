@@ -38,6 +38,7 @@ static const char* kGlare = "6a 00 52 8b 80 bc 0e 00 00 8b 54 24 14 6a 01 68 ? ?
     "8b 7d 04 6a 10 8d 44 24 18 68 ? ? ? ? 8b 17 50 57 ff 52 24 85 c0 75 4a 8b 4c 24 14 c7 44 24 0c 08 00 00 00 53 8d 14 09 "
     "89 54 24 14 8b 54 24 1c 8d 4a 40 8b c2 3b d1 73 11 8b 18 83 c0 08 81 e3 80 00 00 00 03 f3 3b c1 72 ef 8b 4c 24 14 8b 44 "
     "24 10 03 d1 48 89 44 24 10 75 d5 8b 07 57 ff 50 28";
+uint8_t* xi_find_glare(uint8_t* b) { return xi_find(b, kGlare); }   // (report.c)
 typedef struct { uint32_t off, n; uint8_t orig[8]; } Site;   // (off: from where kGlare starts)
 static const Site kCopy = { 0x14, 7, { 0x8b, 0x08, 0x52, 0x50, 0xff, 0x51, 0x70 } };     // 0x6c8f9
 static const Site kLock = { 0x33, 7, { 0x8b, 0x17, 0x50, 0x57, 0xff, 0x52, 0x24 } };     // 0x6c918

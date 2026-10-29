@@ -46,6 +46,13 @@ static int cpu_has_sse(void) {
     return (r[3] >> 25) & 1;
 }
 
+// the reader, when found and exactly two calls go to it (in 2026-10-05: the skinning dispatcher, 0x2f1d3, and the
+// other vertex routine, 0x311b8); else NULL (also used by report.c)
+uint8_t* xi_find_sse(uint8_t* b) {
+    uint8_t* rd = xi_find(b, kReader);
+    return rd && CallsTo(b, rd) == 2 ? rd : NULL;
+}
+
 // on 1 / off 0. Returns 1 done (or already as asked), 0 not this FFXiMain build or no table yet, -1 no SSE.
 EXPORT int xiperf_sse(void* base, int on) {
     uint8_t* b = base ? (uint8_t*)base : (uint8_t*)GetModuleHandleA("FFXiMain.dll");
@@ -56,9 +63,8 @@ EXPORT int xiperf_sse(void* base, int on) {
     }
     if (g_on) return 1;
     if (!b) return 0;
-    const uint8_t* rd = xi_find(b, kReader);
-    // the two callers (in 2026-10-05: the skinning dispatcher, 0x2f1d3, and the other vertex routine, 0x311b8)
-    if (!rd || CallsTo(b, rd) != 2) return 0;
+    const uint8_t* rd = xi_find_sse(b);
+    if (!rd) return 0;
     uint8_t* const* tp = *(uint8_t* const* const*)(rd + 1);   // (an address in the image: relocated with it)
     if (IsBadReadPtr(tp, 4)) return 0;
     uint8_t* table = *tp;

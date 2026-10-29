@@ -389,6 +389,18 @@ static const float kBumpV[2] = { -255.0f, 127.0f };
 uint8_t* xi_find(uint8_t* b, const char* pat);   // util.c
 uint8_t* xi_find_in(uint8_t* at, size_t n, const char* pat);
 static uint8_t* g_at[XN_SITES];   // where each is (found by xiperf_install)
+// every site found, and the bump constants as expected: 1 (at filled), else 0
+static int FindSites(uint8_t* b, uint8_t** at) {
+    for (int i = 0; i < XN_SITES; i++) if (!(at[i] = xi_find(b, kSites[i].pat))) return 0;
+    for (int k = 0; k < 2; k++) {   // (within the bump generator)
+        const uint8_t* ins = xi_find_in(at[3], 0x200, kBumpK[k]);
+        const float* v = ins ? *(const float* const*)(ins + 2) : NULL;
+        if (!v || IsBadReadPtr(v, 4) || *v != kBumpV[k]) return 0;
+    }
+    return 1;
+}
+// (report.c: where the first encoder entry is, or NULL)
+uint8_t* xi_find_encoder(uint8_t* b) { uint8_t* at[XN_SITES]; return FindSites(b, at) ? at[0] : NULL; }
 static int g_installed = 0;
 
 // Suspends every other thread; fails (and resumes) if one is executing inside any [lo[i], hi[i]).
@@ -436,12 +448,7 @@ EXPORT int xiperf_install(void* base) {
     uint8_t* b = base ? (uint8_t*)base : (uint8_t*)GetModuleHandleA("FFXiMain.dll");
     if (!b) return 0;
     uint8_t* at[XN_SITES];
-    for (int i = 0; i < XN_SITES; i++) if (!(at[i] = xi_find(b, kSites[i].pat))) return 0;
-    for (int k = 0; k < 2; k++) {   // (within the bump generator)
-        const uint8_t* ins = xi_find_in(at[3], 0x200, kBumpK[k]);
-        const float* v = ins ? *(const float* const*)(ins + 2) : NULL;
-        if (!v || IsBadReadPtr(v, 4) || *v != kBumpV[k]) return 0;
-    }
+    if (!FindSites(b, at)) return 0;
     memcpy(g_at, at, sizeof(at));
     // the jumps point into this DLL: keep it loaded for the life of the process
     HMODULE self;
@@ -504,6 +511,11 @@ static const struct { const char* pat; uint32_t orig, plain; } kFormatSites[2] =
 };
 static int g_uncompressed = 0;
 static uint8_t* g_fmt[2];   // the two constants (when on)
+// (report.c: where the first constant is when both are found, or NULL)
+uint8_t* xi_find_formats(uint8_t* b) {
+    uint8_t* a = xi_find(b, kFormatSites[0].pat), *c = xi_find(b, kFormatSites[1].pat);
+    return a && c ? a + 19 : NULL;
+}
 int uncompressed_on(void) { return g_uncompressed; }   // (texpool.c: its budget)
 EXPORT int xiperf_uncompressed(void* base, int on) {
     uint8_t* b = base ? (uint8_t*)base : (uint8_t*)GetModuleHandleA("FFXiMain.dll");

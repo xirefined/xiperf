@@ -55,7 +55,9 @@ one (0x39cf9). xiperf rewrites those two format constants to the uncompressed pa
 A1R5G5B5), so D3DX converts straight to plain texels.
 
 It only affects textures created after the switch. FFXI is a 32-bit process (about 4 GB of address space, and
-managed textures keep a system-memory copy), so watch the address-space figure in `/xiperf` in crowded zones.
+managed textures keep a system-memory copy), so watch the address-space figure in `/xiperf` in crowded zones. The
+game's `pol.exe` (Square Enix's and Ashita's bootloader copy) is large-address aware, so on 64-bit Windows it has the
+whole 4 GB, not 2 GB; texture reuse keeps nothing past 80% of it.
 
 ### Light glare
 
@@ -236,12 +238,13 @@ so imguiscale scales it). Four tabs:
 
 - **Settings**: each fix on or off (texture compression, texture reuse, the faster encoder, light glare, model buffers)
   and the stall log with its threshold. The same actions as the commands; compression and reuse are remembered in
-  `xiperf.cfg` the same way. A fix this FFXiMain.dll build does not take is greyed, with the reason.
+  `xiperf.cfg` the same way. A fix that did not take (its code not found) is greyed, with the reason, and counted
+  under Problems, beside the Copy report button (`/xiperf report`).
 - **Live**: frames a second and the worst frame in the last 5 s (measured at each Present), lights read without
   waiting, textures reused and made anew, model buffer locks without waiting, address space used.
 - **Addons**: the addon test (below).
-- **Profile**: a 30 s profile; when it is done, its headline lines (frame times, slow frames, textures, buffers,
-  where the game's thread was, light glare) show in the window, with the file's path.
+- **Profile**: the benchmark (below) and a 30 s profile; when either is done, its headline lines show in the window,
+  with the file's path.
 
 ## The addon test
 
@@ -254,6 +257,28 @@ then `default.txt`; another with `script=<file>` in `xiperf.cfg`), xiperf itself
 while it runs. Unloading xiperf during the test loads back the addon that is out. The results are ranked by what each saves and saved to `addons_<time>.txt`. A quiet spot (a Mog House) gives the
 steadiest numbers.
 
+## The benchmark
+
+`/xiperf bench [s]` (or the Profile tab) compares xiperf's fixes on against off in the same scene: every 5 s, every
+fix that is on goes off, or back on, in turn, for s seconds (60 by default; rounded to whole on-off pairs, 20 to 600).
+The first second after each switch is not counted (switching the encoder suspends the game's threads for a moment).
+Each half's frames give its average frame rate, median frame, 1% low (the 99th percentile frame time as a rate),
+worst frame, frames over 50 ms, and the game thread's CPU time per frame: with a frame-rate cap the frame times stay at
+the cap, and the CPU time is what shows the saving (the result says so when the rates are within 1%). Compression is
+left as it is, since it changes only the textures made from then on. The result goes to the chat log, the window and
+`bench_<time>.txt` (with the report's lines about the PC). Doing the same thing throughout matters more than where:
+standing in a busy town is best. `/xiperf bench stop` stops it, the fixes on again.
+
+## The report
+
+`/xiperf report` (or Copy report in the Settings tab) writes `report.txt` in the addon's folder and puts it on the
+clipboard, for a GitHub issue: xiperf's version; the game's build (FFXiMain.dll's link time and image size, the same
+for everyone on one build); Windows' version (`RtlGetVersion`), and Wine's when it is Wine (`wine_get_version`); the
+CPU's brand string; which Direct3D 8 the game runs on (Windows' own or a replacement, and which of d3d9, d3d11, d3d12,
+Vulkan and DXGI it has loaded); each fix's state (on, off, or did not take and why); the address space; the long
+frames logged. It has no paths and no names (`xiperf_env` in `src/report.c`; the tests check it has no backslash and
+not the user's name).
+
 ## Commands
 
 Every command also answers to `/xp`, the short form: `/xp` opens the window, `/xp profile` profiles.
@@ -262,6 +287,8 @@ Every command also answers to `/xp`, the short form: `/xp` opens the window, `/x
 |---|---|
 | `/xiperf` | The settings window |
 | `/xiperf status` | Status: blocks encoded per format, time spent, bump-map texels, address space, long frames logged |
+| `/xiperf report` | What a bug report needs, to `report.txt` and the clipboard (see [The report](#the-report)) |
+| `/xiperf bench [s]`, `/xiperf bench stop` | The fixes on against off in the same scene, every 5 s for s seconds (default 60; see [The benchmark](#the-benchmark)) |
 | `/xiperf off`, `/xiperf on` | Remove or restore the faster encoder and bump maps |
 | `/xiperf <switch>` | Any of the switches below with no `on` or `off`: says whether it is on |
 | `/xiperf compression off`, `/xiperf compression on` | Texture compression off (the default) or on, for textures created from now on; remembered in `xiperf.cfg` |
@@ -313,16 +340,26 @@ bash build.sh [unpacked FFXiMain image]
 ```
 
 Builds `build/xiperf-<version>.dll` (the version is `addon/xiperf.lua`'s). It needs `i686-w64-mingw32-gcc` (on
-Windows, from WSL: `sudo apt install gcc-mingw-w64-i686`), and `luajit` for the Lua tests. The tests on the game's
-code run against an unpacked FFXiMain.dll image at both load addresses the game uses (0x10000000 and 0x0E8E0000);
-without one, they are skipped and only the Lua tests run. Images of the game's code are never committed.
+Windows, from WSL: `sudo apt install gcc-mingw-w64-i686`), `python3`, and `luajit` for the Lua tests. The tests on
+the game's code run against an unpacked FFXiMain.dll image at both load addresses the game uses (0x10000000 and
+0x0E8E0000); without one, they are skipped and only the Lua tests run. Images of the game's code are never committed.
+
+The image is made from the game's own file: `python3 tools/unpack.py <FFXiMain.dll> <image.bin>`. The file's code is
+LZSS-packed in its POL1 section (the game's start-up stub unpacks it); the tool lays out the sections as Windows loads
+them and unpacks the code into `.text`, giving what the game has in memory at 0x10000000, byte for byte (checked
+against an image dumped from memory). When `XIPERF_GAME` is set, the build unpacks the installed FFXiMain.dll into
+`build/game/` (again whenever the DLL is newer) and checks it: `test.exe <image> <dll> 10000000 check` says which fixes
+find their code in that build and that each goes in and out leaving it exactly as it was, and the build fails unless
+all five do. That works on any build, so after a game update it shows at once what still works. The full tests are
+written for 2026-10-05 (they call the game's functions at their addresses there); `XIPERF_IMAGE` names that image,
+and without it they use the installed game's.
 
 Settings for your machine go in `local.env` beside `build.sh` (not committed), one `KEY=value` a line:
 
 | Key | For |
 |---|---|
-| `XIPERF_IMAGE` | The unpacked FFXiMain.dll image (a WSL path) |
-| `XIPERF_GAME` | The game's folder (a WSL path), when it has DXVK's `d3d8.dll` and `d3d9.dll`: the glare test runs on them too |
+| `XIPERF_IMAGE` | The unpacked FFXiMain.dll 2026-10-05 image the full tests are written for (a WSL path) |
+| `XIPERF_GAME` | The game's folder (a WSL path): its FFXiMain.dll is unpacked and checked, and when it has DXVK's `d3d8.dll` and `d3d9.dll`, the glare test runs on them too |
 | `XIPERF_ASHITA` | The Ashita folder (a Windows path), for `install.ps1` |
 
 The device test (the glare read-back, texture reuse and model buffers on a real Direct3D 8 device) runs on every

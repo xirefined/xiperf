@@ -536,6 +536,28 @@ int main(int argc, char** argv) {
     UncompFn uncomp = (UncompFn)GetProcAddress(m, "xiperf_uncompressed");
     if (!install || !uninstall || !encode || !uncomp) { printf("cannot load %s\n", argv[2]); return 2; }
     if (argc > 4 && !strcmp(argv[4], "glare")) return GlareTest(base, m);
+    // check: on any game build (tools/unpack.py's image of the installed FFXiMain.dll), which fixes find their code,
+    // and each that does goes in and comes out leaving the code exactly as it was. Exit 0 when all do.
+    if (argc > 4 && !strcmp(argv[4], "check")) {
+        typedef int (*SitesFn)(void*, char*, int);
+        typedef int (*OnFn)(void*, int);
+        SitesFn sites = (SitesFn)GetProcAddress(m, "xiperf_sites");
+        OnFn glare = (OnFn)GetProcAddress(m, "xiperf_glare"), vb = (OnFn)GetProcAddress(m, "xiperf_vb");
+        static char lines[1024];
+        int found = sites ? sites(base, lines, sizeof lines) : 0;
+        printf("%s", lines);
+        uint8_t* text = base + 0x1000;
+        size_t len = ((const IMAGE_NT_HEADERS32*)(base + ((const IMAGE_DOS_HEADER*)base)->e_lfanew))->OptionalHeader.SizeOfCode;
+        uint8_t* before = (uint8_t*)malloc(len);
+        memcpy(before, text, len);
+        int clean = 1;
+        if (install(base) == 1) clean &= uninstall() == 1 && !memcmp(before, text, len);
+        if (uncomp(base, 1) == 1) clean &= uncomp(base, 0) == 1 && !memcmp(before, text, len);
+        if (glare(base, 1) == 1) clean &= glare(base, 0) == 1 && !memcmp(before, text, len);
+        if (vb(base, 1) == 1) clean &= vb(base, 0) == 1 && !memcmp(before, text, len);
+        printf("%d of 5 fixes find their code in this build%s\n", found, clean ? "" : "; FAIL: one left the code changed");
+        return found == 5 && clean ? 0 : 1;
+    }
     int fails = 0;
 #define CHECK(ok, ...) do { printf("%s ", (ok) ? "ok  " : "FAIL"); printf(__VA_ARGS__); printf("\n"); if (!(ok)) fails++; } while (0)
 
@@ -805,6 +827,21 @@ int main(int argc, char** argv) {
             ULONG s5 = sizeof t2; DWORD r5 = git(t2, &s5, FALSE);
             CHECK(again && r5 == NO_ERROR && net(0) == 1 && !memcmp(before, e - 5, 7), "net: on and off again (a new refresher each time)");
         }
+    }
+    // the report's lines about the PC: each there, and no path or user name in them
+    {
+        typedef int (*EnvFn)(char*, int);
+        EnvFn env = (EnvFn)GetProcAddress(m, "xiperf_env");
+        static char e[1024], small[40];
+        int n = env ? env(e, sizeof e) : 0;
+        char user[256] = "";
+        DWORD ul = sizeof user;
+        GetUserNameA(user, &ul);
+        printf("%s", e);
+        CHECK(n > 0 && strstr(e, "game: FFXiMain.dll") && strstr(e, "windows: ") && strstr(e, "cpu: ") && strstr(e, "d3d8: "),
+              "report: the game, Windows, the CPU and Direct3D 8");
+        CHECK(!strchr(e, '\\') &&!strstr(e, ":/") && (!user[0] || !strstr(e, user)), "report: no paths or user name");
+        CHECK(env && env(small, sizeof small) == (int)strlen(small) && strlen(small) < sizeof small, "report: a small buffer cut short, ended");
     }
     // stall sampler: a 150 ms "frame" spent in one function must be reported, with this exe as the caller
     {

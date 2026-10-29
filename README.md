@@ -26,6 +26,10 @@ It changes nothing on disk: every fix is applied in memory while the game runs, 
 - **A profiler** (`/xp profile`): where the game spends its time over 30 seconds, written to a file.
 - **An addon cost test** (`/xp addons`): unloads each of your addons in turn and measures what it costs per frame.
 - **A stall log**: any unusually long frame is written to `stalls.log` with what the game was doing.
+- **A benchmark** (`/xp bench`): switches xiperf's fixes on and off every few seconds for a minute, in the same
+  scene, and compares frame rate, 1% lows and hitches with and without them.
+- **A bug report** (`/xp report`, or Copy report in the settings): your versions and each fix's state, copied to
+  the clipboard, ready to paste into an [issue](https://github.com/petreman/xiperf/issues). No paths or names.
 
 ## Install
 
@@ -52,6 +56,8 @@ To update, extract the new zip over the old one and `/addon reload xiperf`.
 |---|---|
 | `/xp` | Opens the settings window |
 | `/xp status` | Lists which fixes are on, in the chat log |
+| `/xp bench` | Compares the game with xiperf's fixes on and off, for a minute |
+| `/xp report` | Copies a bug report (versions, each fix's state) to the clipboard |
 | `/xp profile [seconds]` | Records where the game's time goes, to a file in the addon's folder |
 | `/xp addons` | Measures what each of your other addons costs |
 | `/xp <fix> on` or `off` | Turns one fix on or off: `reuse`, `glare`, `buffers`, `sse`, `net` (with neither, says whether it is on) |

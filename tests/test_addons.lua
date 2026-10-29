@@ -23,8 +23,9 @@ local fakeC = setmetatable({
     QueryPerformanceCounter = function (p) p[0] = clock_us; return 1; end,
 }, { __index = function () return function () return 0; end; end });
 local sample_ms, uncomp_calls = nil, 0;
+local glare_on = false;   -- (the benchmark's test: the game is 1 ms slower a frame with the glare fix off)
 local libfake = setmetatable({ xiperf_thread_ms = function () return cpu_ms; end, xiperf_install = function () return 1; end,
-    xiperf_uncompressed = function () uncomp_calls = uncomp_calls + 1; return 1; end, xiperf_glare = function () return 1; end, xiperf_vb = function () return 1; end,
+    xiperf_uncompressed = function () uncomp_calls = uncomp_calls + 1; return 1; end, xiperf_glare = function (_, on) glare_on = on == 1; return 1; end, xiperf_vb = function () return 1; end,
     xiperf_net = function () return 1; end, xiperf_texpool = function () return 1; end, xiperf_sampler_start = function (_, ms) sample_ms = ms; return 1; end,
     xiperf_profile_busy = function () return 0; end }, { __index = function () return function () return 0; end; end });
 package.loaded.ffi = setmetatable({ cdef = function () end, load = function () return libfake; end, C = fakeC, cast = function (_, v) return v; end },
@@ -61,8 +62,8 @@ check(not exists('xiperf.dll') and not exists('xiperf-2.1.dll') and exists('xipe
 
 -- a frame: 8.33 ms of wall time, the CPU time the loaded addons cost plus 4 ms of the game's own
 local function frame()
-    clock_us = clock_us + 8333;
-    local c = 4;
+    clock_us = clock_us + 8333 + (glare_on and 0 or 1000);
+    local c = glare_on and 4 or 5;
     for n, on in pairs(loaded) do if (on) then c = c + cost[n]; end end
     cpu_ms = cpu_ms + c;
     cb['d3d_present']();
@@ -102,6 +103,25 @@ check(uncomp_calls == n0 + 1, 'compression on');
 -- /xp sample with no number keeps the threshold last set
 cmd('/xp sample 80'); cmd('/xp sample off'); cmd('/xp sample');
 check(sample_ms == 80, '/xp sample without a number keeps the last threshold: ' .. tostring(sample_ms));
+-- the benchmark: the fixes off every other 5 s, the glare fix saving 1 ms a frame of wall and CPU time
+cmd('/xp glare on');
+said = {};
+cmd('/xp bench 40');
+check(said[1] ~= nil and said[1]:find('Benchmark for 40 s', 1, true) ~= nil, 'the benchmark starts: ' .. tostring(said[1]));
+local offs = 0;
+for _ = 1, 120 * 45 do frame(); if (not glare_on) then offs = offs + 1; end end
+local verdict, onrow = nil, nil;
+for _, l in ipairs(said) do if (l:find('^With them on')) then verdict = l; end if (l:find('^fixes on')) then onrow = l; end end
+check(offs > 120 * 15 and offs < 120 * 25, 'off about half the time: ' .. offs .. ' frames');
+check(glare_on, 'the fixes on again at the end');
+check(verdict ~= nil and verdict:find('-1.00 ms game thread', 1, true) ~= nil and verdict:find('+12.0% frame rate', 1, true) ~= nil,
+      'the saving measured: ' .. tostring(verdict));
+check(onrow ~= nil and onrow:find('120.0 fps', 1, true) ~= nil, 'the on half at 120 fps: ' .. tostring(onrow));
+cmd('/xp bench 40');
+for _ = 1, 120 * 7 do frame(); end
+local wasoff = not glare_on;
+cmd('/xp bench stop');
+check(wasoff and glare_on and said[#said]:find('stopped', 1, true) ~= nil, 'stopped while off: the fixes on again');
 -- the addons Ashita has loaded, when it can list them (a fresh load of the addon)
 AshitaCore.GetAddonManager = function () local names = { 'alpha', 'xiperf', 'gamma' };
     return { Count = function () return #names; end, Get = function (_, i) return names[i]; end }; end;
