@@ -1,81 +1,76 @@
 # xiperf
 
-Performance fixes for Final Fantasy XI on [Ashita v4](https://www.ashitaxi.com/). xiperf makes the game itself do
-less waiting and less needless work, so it runs smoother: shorter freezes when you zone or when players and NPCs
-load in, fewer hitches walking into new areas, steadier frame rates in busy towns.
+Performance fixes for FINAL FANTASY XI on [Ashita v4](https://www.ashitaxi.com/): shorter loading freezes, fewer
+hitches, steadier frame rates in busy towns. Nothing on disk is changed, and every fix can be switched off.
 
-It changes nothing on disk: every fix is applied in memory while the game runs, and each can be switched off.
+## What you get
 
-## What it fixes
+- Shorter freezes when you zone, and when players and NPCs load in around you
+- Fewer hitches walking into new areas and as gear loads
+- Sharper textures (with texture compression off, the default)
+- Steadier frame rates in towns full of street lamps
+- Smoother crowds on AMD processors
+- A benchmark (`/xp bench`) that shows what xiperf does on your PC: a minute of the same scene, with the fixes on and
+  off in turn
+- A settings window (`/xp`): every fix on or off, with a short explanation, and a live frame-rate readout
 
-- **Loading freezes.** The game prepares every texture on its main thread as it loads, with slow 2000s-era code.
-  xiperf does that work faster, and by default skips texture compression altogether, which also makes textures
-  sharper (it uses more memory; you can turn compression back on).
-- **Hitches in new areas.** As models and gear load, the game keeps making new textures and waiting on the graphics
-  card to refill model data. xiperf reuses textures the game has finished with and refills model data without
-  waiting.
-- **Towns full of lights.** For every light's glare, the game stops and waits for the graphics card to finish the
-  whole frame so far. xiperf gives it the reading from a few frames earlier instead, so it never waits.
-- **Characters on AMD processors.** The game has fast code for moving characters' bodies (SSE) but its 2000s
-  processor check only picks it on Intel CPUs. xiperf lets AMD CPUs use it too.
-- **The Network window.** Its numbers are read in the background instead of on the game's thread.
+## Requirements
 
-## Tools
-
-- **A settings window** (`/xp`): every fix on or off, with a short explanation, and a live readout of your frame rate.
-- **A profiler** (`/xp profile`): where the game spends its time over 30 seconds, written to a file.
-- **An addon cost test** (`/xp addons`): unloads each of your addons in turn and measures what it costs per frame.
-- **A stall log**: any unusually long frame is written to `stalls.log` with what the game was doing.
-- **A benchmark** (`/xp bench`): switches xiperf's fixes on and off every few seconds for a minute, in the same
-  scene, and compares frame rate, 1% lows and hitches with and without them.
-- **A bug report** (`/xp report`, or Copy report in the settings): your versions and each fix's state, copied to
-  the clipboard, ready to paste into an [issue](https://github.com/petreman/xiperf/issues). No paths or names.
+- [Ashita v4](https://www.ashitaxi.com/)
+- The game's own graphics, or DXVK, dgVoodoo2 or d3d8to9: xiperf is tested on each
 
 ## Install
 
-Needs Ashita v4. xiperf works with the game's own graphics (Direct3D 8) and with the graphics wrappers
-players use: DXVK, dgVoodoo2 (on Direct3D 11 or 12) and d3d8to9. Its automated tests run on all of them; in game it
-has been played most with DXVK.
+1. Download `xiperf-<version>.zip` from [Releases](https://github.com/petreman/xiperf/releases) (not the green
+   Code button).
+2. Extract it into your Ashita folder: the one with `ashita-cli.exe`, `addons` and `scripts` in it (on HorizonXI:
+   `HorizonXI\Game`). It lands in `addons\xiperf`.
+3. In game: `/addon load xiperf`. To load it every time, add that line to your Ashita script.
 
-**Linux, Steam Deck and macOS:** it uses nothing Windows-only beyond what Ashita itself needs, so it should work
-wherever Ashita v4 runs, including under Wine, Proton or CrossOver. It hasn't been tested there yet; if you try it,
-please say how it went in an [issue](https://github.com/petreman/xiperf/issues).
+## Update
 
-1. Download `xiperf-<version>.zip` from the [releases](https://github.com/petreman/xiperf/releases).
-2. Extract it into your Ashita folder (the one with `addons` and `scripts` in it): it lands in `addons\xiperf`.
-3. In game, `/addon load xiperf`, or put that line in your Ashita script to load it at start-up.
-4. `/xp` opens the settings window.
+Extract the new zip over your `addons\xiperf` folder, then `/addon reload xiperf`. Your settings are kept (in
+`addons\xiperf\xiperf.cfg`).
 
-To update, extract the new zip over the old one and `/addon reload xiperf`.
-
-## Commands
-
-`/xp` is short for `/xiperf`; either works.
+## Use
 
 | Command | What it does |
 |---|---|
 | `/xp` | Opens the settings window |
-| `/xp status` | Lists which fixes are on, in the chat log |
+| `/xp status` | Says which fixes are on, in the chat log |
 | `/xp bench` | Compares the game with xiperf's fixes on and off, for a minute |
-| `/xp report` | Copies a bug report (versions, each fix's state) to the clipboard |
-| `/xp profile [seconds]` | Records where the game's time goes, to a file in the addon's folder |
-| `/xp addons` | Measures what each of your other addons costs |
-| `/xp <fix> on` or `off` | Turns one fix on or off: `reuse`, `glare`, `buffers`, `sse`, `net` (with neither, says whether it is on) |
-| `/xp compression on` or `off` | Turns the game's texture compression back on (smoother, softer) or off (the default: sharper) |
+| `/xp compression on` or `off` | Texture compression on (fewer small hitches, softer) or off (the default: sharper) |
+| `/xp report` | Copies a bug report to the clipboard |
 
-The full list is in [TECHNICAL.md](TECHNICAL.md).
+`/xiperf` works in place of `/xp`. Every command: [docs/commands.md](docs/commands.md).
+
+## Troubleshooting
+
+- **Nothing happens after `/addon load xiperf`:** check the folder is `addons\xiperf` (not `addons\xiperf\xiperf`
+  or `addons\xiperf-main`).
+- **"xiperf-<version>.dll is missing" (or it won't load):** your antivirus may have removed it. Restore it and add
+  an exception for `addons\xiperf`.
+- **A fix says it did not take, after a game update:** that fix stays off and the game runs as it would without it,
+  until a new xiperf release. Please report it (below).
+- **Running out of memory in crowded areas:** turn texture compression on (`/xp compression on`).
+- **A problem to report:** open an [issue](https://github.com/petreman/xiperf/issues) with your xiperf and Ashita
+  versions, your graphics setup (DXVK, dgVoodoo2, or the game's own) and the output of `/xp report`.
+
+## Uninstall
+
+`/addon unload xiperf`, delete `addons\xiperf`, and remove the line from your Ashita script.
 
 ## Good to know
 
-- **Game updates.** Each fix finds the game code it changes by that code's own instructions, not at a fixed place,
-  so it keeps working when an update moves the code around, as most updates do. If an update changes the code
-  itself, or xiperf can't be sure it found the right place, that fix stays off (the game runs as it would without
-  it) until a new xiperf release. The settings window shows which fixes are on.
-- **Square Enix's terms.** Like every Ashita addon that changes the game's code in memory, xiperf is outside what
-  Square Enix's terms of service allow. Use it at your own risk.
-- **How it works.** What each fix changes, how it was found and tested, and how to build xiperf yourself:
-  [TECHNICAL.md](TECHNICAL.md).
+- Most game updates don't stop xiperf: each fix finds the game code it needs wherever an update moves it.
+- Works on its own, and with the rest of the suite: xihdui, ximap, xirange, xiperf, imguiscale. To load them all,
+  in this order:
+  `/addon load imguiscale`, `/addon load xiperf`, `/addon load xihdui`, `/addon load xirange`, `/addon load ximap`
+- Like every addon that changes the game, it's outside Square Enix's terms of service. Use at your own risk.
+- Linux/Wine: untested; reports welcome.
 
-## Licence
+## Credits and licence
 
-MIT (see [LICENSE](LICENSE)). Everything here is written for this project; no third-party code.
+MIT ([LICENSE](LICENSE)), by petreman. The code is written by Claude (Anthropic) and checked in game by the
+author. No third-party code. How it works and how to build it: [TECHNICAL.md](TECHNICAL.md). Changes:
+[CHANGELOG.md](CHANGELOG.md).
