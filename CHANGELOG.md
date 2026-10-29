@@ -1,5 +1,13 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.26 (2026-10-29)
+
+- Fixed a crash with texture reuse on DXVK (on a test server, 2026-10-29). To keep no texture still bound to a texture
+  stage, reuse asked the device what each stage held, every time the game let go of a texture. DXVK's state blocks
+  hold plain pointers, so a stage can hold a texture already freed, and asking about it crashed the game. Reuse no
+  longer asks: a bound texture is kept like any other, which is safe because the device holds its own reference to
+  what is bound (Windows' Direct3D 8 and DXVK alike).
+
 ## 2.25 (2026-10-29)
 
 - `/xiperf bench [s]` (and the Profile tab): the fixes on against off in the same scene, every 5 s in turn for 60 s;

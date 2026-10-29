@@ -98,8 +98,13 @@ of a kind and 48 MB in all with compression on, 24 MB with it off (uncompressed 
 managed one keeps a copy in system memory too, in a 32-bit process), and nothing at all while the process's address
 space is more than 80% used (what is kept is let go of then). The next CreateTexture of that kind gets it back, its
 level of detail and priority set to 0, after its description is checked again. The game (D3DX) writes every level of a new texture before using it, so
-what it held before never shows. A texture still bound to a texture stage is never kept: binding takes no reference
-the game sees, with Windows' Direct3D 8 and with DXVK alike. Off (`/xiperf reuse off`), the kept ones are let go of
+what it held before never shows. A texture still bound to a texture stage is kept like any other (2.26): binding takes
+a reference of the device's own, not one the game sees (the game's last Release says 0 while it is bound, with
+Windows' Direct3D 8 and with DXVK alike), so the pool's reference keeps it alive whatever the device does. Up to 2.25
+a bound one was not kept, found by asking the device what each stage held (GetTexture) inside the Release. DXVK's
+state blocks hold plain pointers, so a block applied after its texture was freed leaves a stage holding freed memory,
+and GetTexture's reference on it crashed the game (a test server, 2026-10-29). Nothing in the Release calls into the
+device now, and the test checks it makes no GetTexture call. Off (`/xiperf reuse off`), the kept ones are let go of
 and every call goes straight through.
 
 Only the game's own textures are kept and handed back (2.23). The hooked CreateTexture is the device's, so every
@@ -123,8 +128,8 @@ take 0.03 ms. 2.5 kept only 128x64 and up, so the first one made anew was a 64x6
 from 32x32 is kept, so past the first minutes nearly none is made anew.
 
 Tested on a real device with Windows' Direct3D 8 and with the game's DXVK (`build.sh` runs both when it finds the
-game's `d3d8.dll`/`d3d9.dll`): kept and handed back, one reference, the right size and levels, small ones and bound
-ones let go of, a profile's hooks on top and off again, off putting everything back.
+game's `d3d8.dll`/`d3d9.dll`): kept and handed back, one reference, the right size and levels, small ones let go of,
+bound ones kept with no call into the device, a profile's hooks on top and off again, off putting everything back.
 
 ### SSE skinning
 

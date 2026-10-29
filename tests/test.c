@@ -156,6 +156,13 @@ static HRESULT VbLockAs(const VbArgs* a) {
 }
 // a stand-in DLL from build\fake (beside this program, or two folders up for the copies in build\dxvk and
 // build\wrappers\<name>)
+// the device's GetTexture, counted (put in its vtable around a Release)
+static void* g_gettex_next;
+static int g_gettex_calls;
+static HRESULT __stdcall CountGetTexture(IDirect3DDevice8* dev, DWORD s, IDirect3DBaseTexture8** out) {
+    g_gettex_calls++;
+    return ((HRESULT(__stdcall*)(IDirect3DDevice8*, DWORD, IDirect3DBaseTexture8**))g_gettex_next)(dev, s, out);
+}
 static HMODULE LoadFake(const char* name) {
     static const char* const up[3] = { "fake\\", "..\\fake\\", "..\\..\\fake\\" };
     for (int i = 0; i < 3; i++) {
@@ -425,19 +432,28 @@ static int GlareTest(unsigned char* base, HMODULE m) {
             ULONG rcz = c ? IDirect3DTexture8_Release(c) : 99;
             pst(ps);
             GCHECK(c && rcz == 0 && ps[3] == 1 && ps[5] == 0, "reuse: a 16x16 is let go of as before (kept %g)", ps[3]);
-            // bound to a stage, the game's Release is not the last: not kept while the device holds it
+            // let go of while bound to a stage: kept like any other (the device holds its own reference), and the
+            // Release asks the device nothing (2.26: GetTexture there crashed on DXVK, a stage holding freed memory)
             IDirect3DDevice8_SetTexture(dev, 0, (IDirect3DBaseTexture8*)b);
+            void* gt0 = dvt[60];
+            DWORD op;
+            int counting = VirtualProtect(&dvt[60], sizeof(void*), PAGE_READWRITE, &op);
+            if (counting) { g_gettex_next = gt0; dvt[60] = (void*)CountGetTexture; }
             ULONG rb = IDirect3DTexture8_Release(b);
+            if (counting) { dvt[60] = gt0; VirtualProtect(&dvt[60], sizeof(void*), op, &op); }
             pst(ps);
-            GCHECK(ps[5] == 0, "reuse: let go of while bound to a stage, not kept (release said %lu)", rb);
+            GCHECK(rb == 0 && ps[5] == 1, "reuse: let go of while bound to a stage, kept (release said %lu, in the pool %g)", rb, ps[5]);
+            GCHECK(counting && g_gettex_calls == 0, "reuse: the Release asks the device nothing (%d GetTexture calls)", g_gettex_calls);
             IDirect3DDevice8_SetTexture(dev, 0, NULL);
             pst(ps);
-            printf("      unbound: %s (the device's own release %s through the hook)\n", ps[5] == 1 ? "kept" : "let go of", ps[5] == 1 ? "goes" : "does not go");
-            GCHECK(ps[5] <= 1, "reuse: unbound, kept at most once");
-            // whether it was kept or not, the next of its kind is a good 128x128 one
+            GCHECK(ps[5] == 1, "reuse: unbound, still kept once (in the pool %g)", ps[5]);
+            // the next of its kind is that one, a good 128x128 texture
             HRESULT hd = MK(128, 128, &d2);
             dd.Width = 0; if (d2) IDirect3DTexture8_GetLevelDesc(d2, 0, &dd);
-            GCHECK(SUCCEEDED(hd) && d2 && dd.Width == 128 && dd.Height == 128 && IDirect3DTexture8_GetLevelCount(d2) == 6, "reuse: after that, the next of its kind is fine");
+            rc = d2 ? IDirect3DTexture8_AddRef(d2) : 0;
+            if (d2) IDirect3DTexture8_Release(d2);
+            GCHECK(SUCCEEDED(hd) && d2 == b && rc == 2 && dd.Width == 128 && dd.Height == 128 && IDirect3DTexture8_GetLevelCount(d2) == 6,
+                   "reuse: after that, the next of its kind is the one kept while bound, one reference, and fine (%lu)", rc);
             // with a profile running too: its CreateTexture timing goes on top of reuse's and comes off again
             char pp[MAX_PATH]; GetTempPathA(MAX_PATH, pp); strcat(pp, TempTag()); strcat(pp, "poolprofile.txt");
             void* pooled_ct = dvt[20];

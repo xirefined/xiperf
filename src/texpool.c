@@ -17,11 +17,17 @@
 // never shows. Everything else, and every call while off, goes straight through.
 //
 // A texture is only pooled or handed out after its description is checked against its kind again (an address noted
-// once may be another texture's later, if one was freed without going through the hooked Release). Nor is one kept
-// while a texture stage still holds it: binding takes no reference the game sees (Windows' Direct3D 8 and DXVK's
-// alike), so the game's last Release can come while it is bound; the device lets go of it later by itself, without
-// the hooked Release. The table of noted textures is cleared when it fills (such textures leave stale addresses in
-// it): a texture no longer noted is just let go of as before.
+// once may be another texture's later, if one was freed without going through the hooked Release). The table of noted
+// textures is cleared when it fills (such textures leave stale addresses in it): a texture no longer noted is just let
+// go of as before.
+//
+// A texture still bound to a stage is kept like any other (2.26). Binding takes a reference of the device's own, not
+// one the game sees (Windows' Direct3D 8 and DXVK's alike: the game's last Release says 0 while it is bound, and the
+// device lets go of its own later without the hooked Release), so the one the pool holds keeps it alive either way.
+// Up to 2.25 a bound one was not kept, found by asking the device what each stage holds (GetTexture) inside this
+// Release: but DXVK's state blocks hold plain pointers, so a block applied after its texture was freed leaves the
+// stage holding freed memory, and GetTexture's reference on it crashed the game (2026-10-29). Nothing here calls into
+// the device from a Release.
 //
 // Only the game's own textures (2.23). The hooked CreateTexture serves every caller in the process: Ashita's fonts
 // and primitives and other addons (xihdui, ximap) make textures through the same device, and may not write every level
@@ -74,7 +80,6 @@ static void** g_tvt;
 static CreateTex_t g_create_orig;
 static Ref_t g_release_orig, g_addref;
 static int g_on;
-static IDirect3DDevice8* g_dev;
 static uint32_t g_bytes;
 static double g_made, g_reused, g_kept, g_let_go, g_others;
 static volatile LONG g_generation;
@@ -182,18 +187,6 @@ static int Matches(IDirect3DTexture8* t, const Kind* k) {
            IDirect3DTexture8_GetLevelCount(t) == k->lv;
 }
 
-// is t bound to one of the device's texture stages?
-static int Bound(IDirect3DTexture8* t) {
-    if (!g_dev) return 1;
-    for (DWORD s = 0; s < 8; s++) {
-        IDirect3DBaseTexture8* b = NULL;
-        if (FAILED(IDirect3DDevice8_GetTexture(g_dev, s, &b)) || !b) continue;
-        if (*(void***)b == g_tvt) g_release_orig((IDirect3DTexture8*)b); else IDirect3DBaseTexture8_Release(b);
-        if (b == (IDirect3DBaseTexture8*)t) return 1;
-    }
-    return 0;
-}
-
 static ULONG __stdcall tp_release(IDirect3DTexture8* t) {
     Noted* n;
     if (g_on && t && (n = FindNoted(t, 0)) != NULL) {
@@ -201,7 +194,7 @@ static ULONG __stdcall tp_release(IDirect3DTexture8* t) {
         g_release_orig(t);
         if (c == 2) {
             Kind* k = &g_kinds[n->kind];
-            if (Matches(t, k) && k->n < TP_PER_KIND && g_bytes + k->bytes <= Budget() && !SpaceLow() && !Bound(t)) {
+            if (Matches(t, k) && k->n < TP_PER_KIND && g_bytes + k->bytes <= Budget() && !SpaceLow()) {
                 k->t[k->n++] = t;                   // kept: still alive, the reference the game let go of ours now
                 g_bytes += k->bytes;
                 g_kept++;
@@ -283,7 +276,6 @@ EXPORT int xiperf_texpool(void* dev, int on) {
             xi_write(&g_dvt[20], &fn, sizeof fn);
             chain_register((void*)tp_create, (void**)&g_create_orig);
         }
-        g_dev = (IDirect3DDevice8*)dev;
         g_on = 1;
         return 1;
     }
