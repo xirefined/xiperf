@@ -20,14 +20,13 @@
 #include <string.h>
 
 #define EXPORT __declspec(dllexport)
-#define VB_RVA 0x2ce9d
-
+uint8_t* xi_find(uint8_t* b, const char* pat);   // util.c
+// The lock, found with the code around it: mov eax,[esi+4Ch]; lea ecx,[esp+28h]; push ebx; push ecx; mov ecx,[esi+58h]
+// before, test eax,eax; jz; push ebx; call edi after (in FFXiMain.dll 2026-10-05 from 0x2ce91; the lock at +12)
+static const char* kAround = "8b 46 4c 8d 4c 24 28 53 51 8b 4e 58 8b 10 c1 e1 03 51 53 50 ff 52 2c 85 c0 74 05 53 ff d7 eb";
 static const uint8_t kOrig[11] = { 0x8b, 0x10, 0xc1, 0xe1, 0x03, 0x51, 0x53, 0x50, 0xff, 0x52, 0x2c };
-// around it: mov eax,[esi+4Ch]; lea ecx,[esp+28h]; push ebx; push ecx; mov ecx,[esi+58h] / test eax,eax; jz; push ebx; call edi
-static const uint8_t kBefore[12] = { 0x8b, 0x46, 0x4c, 0x8d, 0x4c, 0x24, 0x28, 0x53, 0x51, 0x8b, 0x4e, 0x58 };   // 0x2ce91
-static const uint8_t kAfter[8] = { 0x85, 0xc0, 0x74, 0x05, 0x53, 0xff, 0xd7, 0xeb };                          // 0x2cea8
 
-static uint8_t* g_vbase;
+static uint8_t* g_vsite;                     // the lock (when on)
 static int g_on;
 static double g_fast, g_asked, g_skip_size, g_skip_kind;
 const uint8_t* volatile g_vb_obj;            // esi at the game's lock (entry stub)
@@ -63,19 +62,21 @@ int xi_write(void* at, const void* b, int n);   // util.c
 EXPORT int xiperf_vb(void* base, int on) {
     uint8_t* b = base ? (uint8_t*)base : (uint8_t*)GetModuleHandleA("FFXiMain.dll");
     if (!on) {
-        if (g_on && g_vbase) Patch(g_vbase + VB_RVA, kOrig, 11);
+        if (g_on && g_vsite) Patch(g_vsite, kOrig, 11);
         g_on = 0;
         return 1;
     }
     if (g_on) return 1;
-    if (!b || memcmp(b + VB_RVA - 12, kBefore, 12) || memcmp(b + VB_RVA, kOrig, 11) || memcmp(b + VB_RVA + 11, kAfter, 8)) return 0;
+    uint8_t* at = xi_find(b, kAround);
+    if (!at) return 0;
+    at += 12;
     HMODULE self;
     GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)&xiperf_vb, &self);
     uint8_t c[11] = { 0xc1, 0xe1, 0x03, 0x51, 0x53, 0x50, 0xE8 };
-    int32_t rel = (int32_t)((uint8_t*)xiperf_vb_lock - (b + VB_RVA + 11));
+    int32_t rel = (int32_t)((uint8_t*)xiperf_vb_lock - (at + 11));
     memcpy(c + 7, &rel, 4);
-    g_vbase = b;
-    Patch(b + VB_RVA, c, 11);
+    g_vsite = at;
+    Patch(at, c, 11);
     g_on = 1;
     return 1;
 }

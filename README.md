@@ -61,9 +61,10 @@ The full list is in [TECHNICAL.md](TECHNICAL.md).
 
 ## Good to know
 
-- **Game updates.** Each fix is made for the current game version and checks the game's code before changing
-  anything. If an update changes that code, the fix stays off (the game runs as it would without xiperf) until a
-  new xiperf release. The settings window shows which fixes are on.
+- **Game updates.** Each fix finds the game code it changes by that code's own instructions, not at a fixed place,
+  so it keeps working when an update moves the code around, as most updates do. If an update changes the code
+  itself, or xiperf can't be sure it found the right place, that fix stays off (the game runs as it would without
+  it) until a new xiperf release. The settings window shows which fixes are on.
 - **Square Enix's terms.** Like every Ashita addon that changes the game's code in memory, xiperf is outside what
   Square Enix's terms of service allow. Use it at your own risk.
 - **How it works.** What each fix changes, how it was found and tested, and how to build xiperf yourself:

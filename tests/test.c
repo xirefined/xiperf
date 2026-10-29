@@ -503,6 +503,21 @@ static int GlareTest(unsigned char* base, HMODULE m) {
     return fails ? 1 : 0;
 }
 
+// whether the bytes of a that differ from b (both the image from 0x1000, len long) are all within the sites: pairs of
+// address in the image and length, ending in 0; and at least one differs
+static int DiffsOnlyAt(const uint8_t* a, const uint8_t* b, size_t len, const uint32_t* sites) {
+    int any = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (a[i] == b[i]) continue;
+        uint32_t rva = (uint32_t)i + 0x1000;
+        int ok = 0;
+        for (const uint32_t* s = sites; *s; s += 2) if (rva >= s[0] && rva < s[0] + s[1]) ok = 1;
+        if (!ok) { printf("      differs at 0x%x\n", rva); return 0; }
+        any = 1;
+    }
+    return any;
+}
+
 int main(int argc, char** argv) {
     setvbuf(stdout, NULL, _IONBF, 0);   // (all of it shown, even if it crashes)
     if (argc < 3) { printf("usage: test image.bin xiperf.dll [load address]\n"); return 2; }
@@ -711,6 +726,50 @@ int main(int argc, char** argv) {
         *tp = 0;
         CHECK(sse(base, 1) == 0, "sse: no table yet (the game not started): nothing done");
         *tp = was;
+    }
+    // a game update that moves the code: every fix finds its code by its bytes, not at a fixed address. The game's code
+    // moved up by D bytes (as code added before it would; the calls within it still meet, the data stays put): each
+    // fix goes in at its new place, and comes out leaving the code exactly as it was.
+    {
+        typedef int (*OnFn)(void*, int);
+        OnFn glare = (OnFn)GetProcAddress(m, "xiperf_glare"), vb = (OnFn)GetProcAddress(m, "xiperf_vb"), sse = (OnFn)GetProcAddress(m, "xiperf_sse");
+        const size_t D = 0x35, codeLen = 0x32762e;   // (.text's size; the section has room after it)
+        memmove(text + D, text, codeLen);
+        memset(text, 0xcc, D);
+        uint8_t* moved = (uint8_t*)malloc(textLen);
+        memcpy(moved, text, textLen);
+        // the bytes that differ from the moved code, and whether they are all within [at, at + n) of the sites given
+        #define DIFFS_ONLY_AT(...) DiffsOnlyAt(text, moved, textLen, (const uint32_t[]){ __VA_ARGS__, 0 })
+        int in = install(base) == 1, at = 1;
+        static const uint32_t ent[4] = { 0x2f379c, 0x2f37b4, 0x2f38c8, 0x1e0a0 };
+        for (int i = 0; i < 4; i++) at &= base[ent[i] + D] == 0xE9;
+        CHECK(in && at && DIFFS_ONLY_AT(0x2f379c + D, 5, 0x2f37b4 + D, 5, 0x2f38c8 + D, 5, 0x1e0a0 + D, 5),
+              "moved code: the encoders and bump maps go in at their new place");
+        CHECK(uninstall() == 1 && !memcmp(text, moved, textLen), "moved code: and come out exactly");
+        int u = uncomp(base, 1) == 1 && *(uint32_t*)(base + 0x39c6c + D) == 0x15 && *(uint32_t*)(base + 0x39cfd + D) == 0x19 &&
+                DIFFS_ONLY_AT(0x39c6c + D, 4, 0x39cfd + D, 4);
+        CHECK(u && uncomp(base, 0) == 1 && !memcmp(text, moved, textLen), "moved code: no-compression in at the new place, and out");
+        int g = glare && glare(base, 1) == 1 && base[0x6c8f9 + D + 2] == 0xE8 && base[0x6c918 + D + 2] == 0xE8 && base[0x6c966 + D + 1] == 0xE8 &&
+                DIFFS_ONLY_AT(0x6c8f9 + D, 7, 0x6c918 + D, 7, 0x6c966 + D, 6);
+        CHECK(g && glare(base, 0) == 1 && !memcmp(text, moved, textLen), "moved code: glare in at the new place, and out");
+        int v = vb && vb(base, 1) == 1 && base[0x2ce9d + D + 6] == 0xE8 && DIFFS_ONLY_AT(0x2ce9d + D, 11);
+        CHECK(v && vb(base, 0) == 1 && !memcmp(text, moved, textLen), "moved code: buffers in at the new place, and out");
+        static uint8_t table[32];
+        uint8_t** tp = (uint8_t**)(base + 0x4566e8);
+        uint8_t* was = *tp;
+        *tp = table; table[9] = 0;
+        CHECK(sse && sse(base, 1) == 1 && table[9] == 1 && sse(base, 0) == 1 && table[9] == 0, "moved code: SSE skinning finds its reader and both callers");
+        // code it is not sure of: a byte changed inside what glare looks for, or what the buffers fix looks for twice over
+        base[0x6c93b + D] ^= 0xff;
+        int gr = glare(base, 1) == 0;
+        base[0x6c93b + D] ^= 0xff;
+        CHECK(gr && !memcmp(text, moved, textLen), "moved code: glare refused when a byte of its code differs (nothing written)");
+        memcpy(text, base + 0x2ce91 + D, 31);
+        CHECK(vb(base, 1) == 0, "moved code: buffers refused when what it looks for is there twice");
+        CHECK(!memcmp(text + D, moved + D, textLen - D), "moved code: (nothing written)");
+        *tp = was;
+        memcpy(text, before, textLen);   // (the code back where it was, for the tests after)
+        free(moved);
     }
     // the network adapters' table: GetIfTable through Windows' own entry answered from xiperf's copy, the same answer
     {

@@ -31,13 +31,17 @@
 #define GL_HASH 1024                                  // (a power of two, at least twice GL_LIGHTS)
 int xi_write(void* at, const void* b, int n);         // util.c
 
-typedef struct { uint32_t rva, n; uint8_t orig[8]; } Site;
-static const Site kCopy = { 0x6c8f9, 7, { 0x8b, 0x08, 0x52, 0x50, 0xff, 0x51, 0x70 } };
-static const Site kLock = { 0x6c918, 7, { 0x8b, 0x17, 0x50, 0x57, 0xff, 0x52, 0x24 } };
-static const Site kUnlock = { 0x6c966, 6, { 0x8b, 0x07, 0x57, 0xff, 0x50, 0x28 } };
-// more of the function's bytes, checked too (the rects' addresses at 0x6c8f5 and 0x6c914 are relocated: skipped)
-static const uint8_t kBefore[16] = { 0x6a, 0x00, 0x52, 0x8b, 0x80, 0xbc, 0x0e, 0x00, 0x00, 0x8b, 0x54, 0x24, 0x14, 0x6a, 0x01, 0x68 };   // 0x6c8e5
-static const uint8_t kRead[13] = { 0x85, 0xc0, 0x75, 0x4a, 0x8b, 0x4c, 0x24, 0x14, 0xc7, 0x44, 0x24, 0x0c, 0x08 };   // 0x6c91f
+uint8_t* xi_find(uint8_t* b, const char* pat);        // util.c
+// The code from 0x6c8e5 to the unlock (in FFXiMain.dll 2026-10-05), found by its bytes: the copy, the lock, the loop
+// counting bright texels and the unlock ("?": the rects' addresses, which move with the image)
+static const char* kGlare = "6a 00 52 8b 80 bc 0e 00 00 8b 54 24 14 6a 01 68 ? ? ? ? 8b 08 52 50 ff 51 70 8b 44 24 0c 50 8b 08 ff 51 08 "
+    "8b 7d 04 6a 10 8d 44 24 18 68 ? ? ? ? 8b 17 50 57 ff 52 24 85 c0 75 4a 8b 4c 24 14 c7 44 24 0c 08 00 00 00 53 8d 14 09 "
+    "89 54 24 14 8b 54 24 1c 8d 4a 40 8b c2 3b d1 73 11 8b 18 83 c0 08 81 e3 80 00 00 00 03 f3 3b c1 72 ef 8b 4c 24 14 8b 44 "
+    "24 10 03 d1 48 89 44 24 10 75 d5 8b 07 57 ff 50 28";
+typedef struct { uint32_t off, n; uint8_t orig[8]; } Site;   // (off: from where kGlare starts)
+static const Site kCopy = { 0x14, 7, { 0x8b, 0x08, 0x52, 0x50, 0xff, 0x51, 0x70 } };     // 0x6c8f9
+static const Site kLock = { 0x33, 7, { 0x8b, 0x17, 0x50, 0x57, 0xff, 0x52, 0x24 } };     // 0x6c918
+static const Site kUnlock = { 0x81, 6, { 0x8b, 0x07, 0x57, 0xff, 0x50, 0x28 } };         // 0x6c966
 
 static IDirect3DSurface8* g_stage[GL_LAG + 1][GL_MAX];
 static const void* g_stkey[GL_LAG + 1][GL_MAX];      // whose sample each is (the light)
@@ -49,7 +53,7 @@ static Light g_lights[GL_LIGHTS];
 static uint16_t g_lhash[GL_HASH];                    // each light's entry (index + 1) by its key, open addressing
 static Light* g_cur;                                 // the light the game is copying, locking and unlocking now
 const void* volatile g_glare_light;                  // ebp at the game's CopyRects call (entry stub)
-static uint8_t* g_gbase;
+static uint8_t* g_gbase;                             // where kGlare is (when on)
 static int g_on;
 static double g_total, g_why_fmt, g_new;
 static int g_why;                    // why the last call was passed on unchanged (0 none; see xiperf_glare_copy)
@@ -169,9 +173,9 @@ static void PatchCall(uint8_t* b, const Site* s, void* fn) {
     int pushes = s->n - 2 - 3;                          // (2: mov reg,[obj]; 3: call [reg+x])
     memcpy(c, s->orig + 2, pushes);
     c[pushes] = 0xE8;
-    int32_t rel = (int32_t)((uint8_t*)fn - (b + s->rva + s->n));
+    int32_t rel = (int32_t)((uint8_t*)fn - (b + s->off + s->n));
     memcpy(c + pushes + 1, &rel, 4);
-    Patch(b + s->rva, c, s->n);
+    Patch(b + s->off, c, s->n);
 }
 
 // on 1 / off 0. Returns 1 done, 0 not this FFXiMain build (nothing changed). Called on the game thread, the only
@@ -180,9 +184,9 @@ EXPORT int xiperf_glare(void* base, int on) {
     uint8_t* b = base ? (uint8_t*)base : (uint8_t*)GetModuleHandleA("FFXiMain.dll");
     if (!on) {
         if (g_on && g_gbase) {
-            Patch(g_gbase + kCopy.rva, kCopy.orig, kCopy.n);
-            Patch(g_gbase + kLock.rva, kLock.orig, kLock.n);
-            Patch(g_gbase + kUnlock.rva, kUnlock.orig, kUnlock.n);
+            Patch(g_gbase + kCopy.off, kCopy.orig, kCopy.n);
+            Patch(g_gbase + kLock.off, kLock.orig, kLock.n);
+            Patch(g_gbase + kUnlock.off, kUnlock.orig, kUnlock.n);
         }
         g_on = 0;
         ClearLights();
@@ -196,8 +200,7 @@ EXPORT int xiperf_glare(void* base, int on) {
         return 1;
     }
     if (g_on) return 1;
-    if (!b || memcmp(b + 0x6c8e5, kBefore, 16) || memcmp(b + kCopy.rva, kCopy.orig, kCopy.n) || memcmp(b + kLock.rva, kLock.orig, kLock.n) ||
-        memcmp(b + 0x6c91f, kRead, 13) || memcmp(b + kUnlock.rva, kUnlock.orig, kUnlock.n)) return 0;
+    if (!(b = xi_find(b, kGlare))) return 0;
     HMODULE self;
     GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)&xiperf_glare, &self);
     g_gbase = b; g_idx = 0;

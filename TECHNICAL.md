@@ -3,7 +3,7 @@
 How each fix works, what was measured while making it, the full command list, and how to build, test and
 release. For installing and using xiperf, see the [README](README.md).
 
-An Ashita v4 addon of performance fixes for retail FFXI (FFXiMain.dll 2026-10-05), each a byte-checked patch to the
+An Ashita v4 addon of performance fixes for retail FFXI (made on FFXiMain.dll 2026-10-05), each a patch to the
 game's own code on its main thread. It shortens the freezes when zones, other players' gear and NPCs load, stops the
 game waiting on the GPU for its light glare (towns full of lamps ran at 40-50 fps), and logs what the game is doing
 during any long frame. It was called fastdxt until 2.0, when it had become more than the texture encoder.
@@ -12,7 +12,9 @@ FFXI compresses each texture as it loads, in software, on its main thread. It us
 (FFXiMain 0x2f2700-0x2f3800): x87 float code with error-diffusion dithering. A stall sampler found that code inside
 the 500-700 ms freezes in Jeuno. xiperf replaces it, and one other slow loader, with faster code of its own.
 
-It patches nothing on any other FFXiMain.dll build: it checks the bytes at every site first.
+Every fix finds the code it patches by a pattern of that code's bytes, not at a fixed address (see
+[Finding the game's code](#finding-the-games-code)), so it still applies when a game update moves the code. Where the
+pattern is not there, or is there more than once, the fix changes nothing. Addresses in this file are 2026-10-05's.
 
 ## What it does
 
@@ -275,6 +277,34 @@ Every command also answers to `/xp`, the short form: `/xp` opens the window, `/x
 
 `tools/sweep.py <marks.log> <truefps frames folder>` matches TrueFPS frame captures (`/truefps frames save`) to the
 marks and compares the settings.
+
+## Finding the game's code
+
+Each fix finds its code with `xi_find` (`src/util.c`): a pattern of hex bytes, `?` for any byte, searched in
+FFXiMain.dll's executable sections. Only a pattern found exactly once is used; none, or two or more, and the fix
+stays off and nothing is written. The `?` bytes are the ones that change with where the code sits: absolute
+addresses (the rects of the glare copy, the texture code's table pointer, the bump generator's constants) and a call
+out of the function (the DXT1 entry's). Everything else, the struct offsets and constants a fix relies on included,
+must match, so a pattern still matching means the same instructions.
+
+| Fix | Pattern (2026-10-05 address) | Then |
+|---|---|---|
+| encoders, bump maps | the first 24 bytes of each replaced function (0x2f379c, 0x2f37b4, 0x2f38c8, 0x1e0a0) | the bump generator's two constants read through the instructions that load them (within 0x200 bytes of its start), and checked (-255, 127) |
+| no compression | each format constant with 15 bytes before and 14 after (0x39c59, 0x39cea) | the constant at +19 |
+| glare | the copy, lock, bright-texel loop and unlock (0x6c8e5, 135 bytes) | the three calls at +0x14, +0x33, +0x81 |
+| model buffers | the lock with 12 bytes before and 8 after (0x2ce91) | the lock at +12 |
+| SSE skinning | the CPU table reader `mov eax,[table]; mov al,[eax+9]; ret` (0xd680) | exactly two `call`s to it in the game's code; the table through the reader's address |
+
+The network fix hooks Windows' GetIfTable, and texture reuse the Direct3D device: neither depends on the game's
+build.
+
+`test.exe` checks this on the real image: every fix also goes in with the game's code moved 0x35 bytes up (as code
+added before it would move it: calls within it still meet, data stays put), at its new place, and comes out leaving
+the code exactly as it was; glare is refused with one byte of its code changed, and the buffers fix when its pattern
+is there twice.
+
+To make a pattern for new code: take the bytes, make `?` every byte a relocation covers and every call or jump out of
+the function, and check it is found once (`xi_find`; a byte-pattern search over the unpacked image does the same).
 
 ## Build, test, install
 

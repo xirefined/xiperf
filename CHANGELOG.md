@@ -1,5 +1,15 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.24 (2026-10-29)
+
+- Every fix finds the game code it patches by a pattern of its bytes (`xi_find`, with `?` for addresses and calls
+  out of the function) instead of at a fixed address, so the fixes keep working when a game update moves the code.
+  A pattern not found, or found more than once, leaves that fix off and the code untouched, as before. The SSE fix
+  reads the CPU table's address from the reader it finds and needs exactly two calls to it.
+- Tested with the game's code moved: every fix goes in at the new place and comes out exactly; refused when a byte of
+  its code differs or its pattern is there twice.
+- A fix that did not find its code says so: "its code was not found in this FFXiMain.dll (a game update changed it)".
+
 ## 2.23 (2026-10-29)
 
 - Texture reuse hands textures back, and keeps them, only for the game's own calls. The hooked CreateTexture is the

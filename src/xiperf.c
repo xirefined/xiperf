@@ -374,15 +374,21 @@ static void __attribute__((thiscall)) BumpFast(const uint8_t* self, const uint8_
 }
 
 // ---- patching FFXiMain ----
-// The first 16 bytes of each replaced function in FFXiMain.dll 2026-10-05 (no absolute addresses in them).
+// Each replaced function, found by its first 24 bytes (in FFXiMain.dll 2026-10-05 at 0x2f379c, 0x2f37b4, 0x2f38c8 and
+// 0x1e0a0; "?": a call out of it, which moves with the code). orig: its first 5 bytes, put back when off.
 #define XN_SITES 4
-static const struct { uint32_t rva; uint8_t orig[16]; void* fn; } kSites[XN_SITES] = {
-    { 0x2f379c, { 0x8b, 0x44, 0x24, 0x08, 0x6a, 0x01, 0xff, 0x74, 0x24, 0x08, 0xe8, 0xf0, 0xf4, 0xff, 0xff, 0x85 }, (void*)&Enc1 },
-    { 0x2f37b4, { 0x55, 0x8b, 0xec, 0x83, 0xec, 0x50, 0x53, 0x8b, 0x5d, 0x08, 0x56, 0x57, 0x6a, 0x10, 0x33, 0xd2 }, (void*)&Enc3 },
-    { 0x2f38c8, { 0x55, 0x8d, 0x6c, 0x24, 0x90, 0x81, 0xec, 0xa0, 0x00, 0x00, 0x00, 0x53, 0x8b, 0x5d, 0x7c, 0x56 }, (void*)&Enc5 },
-    { 0x01e0a0, { 0x83, 0xec, 0x44, 0x0f, 0xbf, 0x41, 0x34, 0x8b, 0x54, 0x24, 0x4c, 0x55, 0x57, 0x89, 0x44, 0x24 }, (void*)&BumpFast },
+static const struct { const char* pat; uint8_t orig[5]; void* fn; } kSites[XN_SITES] = {
+    { "8b 44 24 08 6a 01 ff 74 24 08 e8 ? ? ? ? 85 c0 59 59 7c 02 33 c0 c3", { 0x8b, 0x44, 0x24, 0x08, 0x6a }, (void*)&Enc1 },
+    { "55 8b ec 83 ec 50 53 8b 5d 08 56 57 6a 10 33 d2 59 33 c0 8d 7d b0 89 13", { 0x55, 0x8b, 0xec, 0x83, 0xec }, (void*)&Enc3 },
+    { "55 8d 6c 24 90 81 ec a0 00 00 00 53 8b 5d 7c 56 57 83 c3 0c 8b 03 89 45", { 0x55, 0x8d, 0x6c, 0x24, 0x90 }, (void*)&Enc5 },
+    { "83 ec 44 0f bf 41 34 8b 54 24 4c 55 57 89 44 24 38 0f bf 79 36 8b 4c 24", { 0x83, 0xec, 0x44, 0x0f, 0xbf }, (void*)&BumpFast },
 };
-static uint8_t* g_base = 0;
+// the bump generator's two constants (-255 and 127, which BumpFast assumes), through the instructions that read them
+static const char* kBumpK[2] = { "d8 0d ? ? ? ? 8b f8 81 c7 80 00 00 00", "d8 3d ? ? ? ? db 44 24 3c d8 c9 e8" };
+static const float kBumpV[2] = { -255.0f, 127.0f };
+uint8_t* xi_find(uint8_t* b, const char* pat);   // util.c
+uint8_t* xi_find_in(uint8_t* at, size_t n, const char* pat);
+static uint8_t* g_at[XN_SITES];   // where each is (found by xiperf_install)
 static int g_installed = 0;
 
 // Suspends every other thread; fails (and resumes) if one is executing inside any [lo[i], hi[i]).
@@ -411,11 +417,10 @@ static int SuspendOthersIn(const uintptr_t* lo, const uintptr_t* hi, int n) {
     CloseHandle(snap);
     return clear;
 }
-static int SuspendOthers(uintptr_t lo, uintptr_t hi) { return SuspendOthersIn(&lo, &hi, 1); }
 // the first 5 bytes of every replaced function
-static int SuspendOthersSites(uint8_t* b) {
+static int SuspendOthersSites(void) {
     uintptr_t lo[XN_SITES], hi[XN_SITES];
-    for (int i = 0; i < XN_SITES; i++) { lo[i] = (uintptr_t)(b + kSites[i].rva); hi[i] = lo[i] + 5; }
+    for (int i = 0; i < XN_SITES; i++) { lo[i] = (uintptr_t)g_at[i]; hi[i] = lo[i] + 5; }
     return SuspendOthersIn(lo, hi, XN_SITES);
 }
 static void ResumeOthers(void) {
@@ -430,21 +435,26 @@ EXPORT int xiperf_install(void* base) {
     if (g_installed) return 1;
     uint8_t* b = base ? (uint8_t*)base : (uint8_t*)GetModuleHandleA("FFXiMain.dll");
     if (!b) return 0;
-    for (int i = 0; i < XN_SITES; i++) if (memcmp(b + kSites[i].rva, kSites[i].orig, 16) != 0) return 0;
-    if (*(const float*)(b + 0x32a348) != -255.0f || *(const float*)(b + 0x32a34c) != 127.0f) return 0;   // the bump constants
+    uint8_t* at[XN_SITES];
+    for (int i = 0; i < XN_SITES; i++) if (!(at[i] = xi_find(b, kSites[i].pat))) return 0;
+    for (int k = 0; k < 2; k++) {   // (within the bump generator)
+        const uint8_t* ins = xi_find_in(at[3], 0x200, kBumpK[k]);
+        const float* v = ins ? *(const float* const*)(ins + 2) : NULL;
+        if (!v || IsBadReadPtr(v, 4) || *v != kBumpV[k]) return 0;
+    }
+    memcpy(g_at, at, sizeof(at));
     // the jumps point into this DLL: keep it loaded for the life of the process
     HMODULE self;
     GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)&xiperf_install, &self);
     for (int attempt = 0; attempt < 50; attempt++) {
-        if (SuspendOthersSites(b)) {
+        if (SuspendOthersSites()) {
             for (int i = 0; i < XN_SITES; i++) {
                 uint8_t j[5] = { 0xE9 };
-                int32_t rel = (int32_t)((uint8_t*)kSites[i].fn - (b + kSites[i].rva + 5));
+                int32_t rel = (int32_t)((uint8_t*)kSites[i].fn - (g_at[i] + 5));
                 memcpy(j + 1, &rel, 4);
-                Write(b + kSites[i].rva, j, 5);
+                Write(g_at[i], j, 5);
             }
             ResumeOthers();
-            g_base = b;
             g_installed = 1;
             return 1;
         }
@@ -457,9 +467,9 @@ EXPORT int xiperf_install(void* base) {
 EXPORT int xiperf_uninstall(void) {
     if (!g_installed) return 1;
     for (int attempt = 0; attempt < 50; attempt++) {
-        if (SuspendOthersSites(g_base)) {
+        if (SuspendOthersSites()) {
             for (int i = 0; i < XN_SITES; i++) {   // (only xiperf's own jump: another tool's is left as it is)
-                uint8_t* at = g_base + kSites[i].rva;
+                uint8_t* at = g_at[i];
                 if (at[0] == 0xE9 && at + 5 + *(const int32_t*)(at + 1) == (uint8_t*)kSites[i].fn) Write(at, kSites[i].orig, 5);
             }
             ResumeOthers();
@@ -483,42 +493,41 @@ EXPORT int xiperf_uninstall(void) {
 // (2x for 16-bit), and FFXI is a 32-bit process (about 4 GB of address space; managed textures keep a
 // system-memory copy), so watch xiperf_stats out[5] in crowded zones. Only textures created after the
 // switch change. Code, so the game never rewrites it (unlike its compression settings).
-// Around each: before, `xor eax,eax; mov al,[esi+2Ah]; mov [esp+..],ecx; mov ecx,` (then a relocated address, not
-// checked); after, `mov [esp+..],eax; lea edx,[esp+..]; mov eax,[ecx+0Ch]; push 1; push edx`.
-static const struct { uint32_t rva; uint8_t orig[8]; uint32_t plain; uint8_t before[11], after[14]; } kFormatSites[2] = {
-    { 0x39c68, { 0xc7, 0x44, 0x24, 0x1c, 0x44, 0x58, 0x54, 0x33 }, 0x15,   // mov [esp+1Ch],'DXT3' -> A8R8G8B8
-      { 0x33, 0xc0, 0x8a, 0x46, 0x2a, 0x89, 0x4c, 0x24, 0x14, 0x8b, 0x0d },
-      { 0x89, 0x44, 0x24, 0x18, 0x8d, 0x54, 0x24, 0x1c, 0x8b, 0x41, 0x0c, 0x6a, 0x01, 0x52 } },
-    { 0x39cf9, { 0xc7, 0x44, 0x24, 0x20, 0x44, 0x58, 0x54, 0x31 }, 0x19,   // mov [esp+20h],'DXT1' -> A1R5G5B5
-      { 0x33, 0xc0, 0x8a, 0x46, 0x2a, 0x89, 0x4c, 0x24, 0x18, 0x8b, 0x0d },
-      { 0x89, 0x44, 0x24, 0x1c, 0x8d, 0x54, 0x24, 0x20, 0x8b, 0x41, 0x0c, 0x6a, 0x01, 0x52 } },
+// Each found with the code around it: before, `xor eax,eax; mov al,[esi+2Ah]; mov [esp+..],ecx; mov ecx,` (then an
+// address: "?"); after, `mov [esp+..],eax; lea edx,[esp+..]; mov eax,[ecx+0Ch]; push 1; push edx`. The constant is at
+// +19 (in FFXiMain.dll 2026-10-05: 0x39c6c and 0x39cfd).
+static const struct { const char* pat; uint32_t orig, plain; } kFormatSites[2] = {
+    { "33 c0 8a 46 2a 89 4c 24 14 8b 0d ? ? ? ? c7 44 24 1c 44 58 54 33 89 44 24 18 8d 54 24 1c 8b 41 0c 6a 01 52",
+      0x33545844, 0x15 },   // mov [esp+1Ch],'DXT3' -> A8R8G8B8
+    { "33 c0 8a 46 2a 89 4c 24 18 8b 0d ? ? ? ? c7 44 24 20 44 58 54 31 89 44 24 1c 8d 54 24 20 8b 41 0c 6a 01 52",
+      0x31545844, 0x19 },   // mov [esp+20h],'DXT1' -> A1R5G5B5
 };
 static int g_uncompressed = 0;
-static uint8_t* g_ubase = 0;
+static uint8_t* g_fmt[2];   // the two constants (when on)
 int uncompressed_on(void) { return g_uncompressed; }   // (texpool.c: its budget)
 EXPORT int xiperf_uncompressed(void* base, int on) {
     uint8_t* b = base ? (uint8_t*)base : (uint8_t*)GetModuleHandleA("FFXiMain.dll");
     if (!b) return 0;
     if (!!on == g_uncompressed) return 1;
     if (on) {
-        for (int i = 0; i < 2; i++)   // not this build
-            if (memcmp(b + kFormatSites[i].rva, kFormatSites[i].orig, 8) || memcmp(b + kFormatSites[i].rva - 15, kFormatSites[i].before, 11) ||
-                memcmp(b + kFormatSites[i].rva + 8, kFormatSites[i].after, 14)) return 0;
+        for (int i = 0; i < 2; i++) {   // (not found: not this build)
+            uint8_t* at = xi_find(b, kFormatSites[i].pat);
+            if (!at) return 0;
+            g_fmt[i] = at + 19;
+        }
         HMODULE self;
         GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)&xiperf_uncompressed, &self);
-    } else {
-        b = g_ubase;
     }
+    uintptr_t lo[2] = { (uintptr_t)g_fmt[0] - 4, (uintptr_t)g_fmt[1] - 4 }, hi[2] = { lo[0] + 8, lo[1] + 8 };   // the two instructions
     for (int attempt = 0; attempt < 50; attempt++) {
-        if (SuspendOthers((uintptr_t)(b + 0x39c68), (uintptr_t)(b + 0x39cf9 + 8))) {
+        if (SuspendOthersIn(lo, hi, 2)) {
             for (int i = 0; i < 2; i++) {
-                uint8_t* imm = b + kFormatSites[i].rva + 4;
-                if (on) Write(imm, (const uint8_t*)&kFormatSites[i].plain, 4);
-                else if (memcmp(imm, &kFormatSites[i].plain, 4) == 0) Write(imm, kFormatSites[i].orig + 4, 4);
+                uint8_t* imm = g_fmt[i];
+                if (on) Write(imm, &kFormatSites[i].plain, 4);
+                else if (memcmp(imm, &kFormatSites[i].plain, 4) == 0) Write(imm, &kFormatSites[i].orig, 4);
             }
             ResumeOthers();
             g_uncompressed = !!on;
-            g_ubase = b;
             return 1;
         }
         ResumeOthers();

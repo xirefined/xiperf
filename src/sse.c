@@ -11,15 +11,30 @@
 // This sets byte 9 (SSE) when the CPU has SSE, as the game's detection does for Intel ones, after it has run (the
 // table is filled before addons load). Exactly two places read it (both through 0xd680): the skinning dispatcher and
 // another vertex routine of the same kind (0x311a0), each then taking its SSE version. Nothing is patched in the
-// game's code; off puts the byte back as it was. Only when the readers' bytes are as in this build.
+// game's code; off puts the byte back as it was. The reader is found by its bytes (0xd680 in FFXiMain.dll 2026-10-05),
+// the table through the address in it; only when exactly two calls in the game's code go to it.
 #include <windows.h>
 #include <intrin.h>
 #include <stdint.h>
 #include <string.h>
 
 #define EXPORT __declspec(dllexport)
-#define TABLE_RVA 0x4566e8        // the game's pointer to its CPU table
-#define READER_RVA 0xd680         // mov eax,[0x104566e8]; mov al,[eax+9]; ret
+// the reader: mov eax,[the game's pointer to its CPU table]; mov al,[eax+9]; ret
+static const char* kReader = "a1 ? ? ? ? 8a 40 09 c3";
+uint8_t* xi_find(uint8_t* b, const char* pat);   // util.c
+
+// how many call rel32 in the image's code go to fn (counting stops at 3)
+static int CallsTo(uint8_t* b, const uint8_t* fn) {
+    const IMAGE_NT_HEADERS32* nt = (const IMAGE_NT_HEADERS32*)(b + *(const uint32_t*)(b + 0x3c));
+    const IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
+    int c = 0;
+    for (int i = 0; i < nt->FileHeader.NumberOfSections && c < 3; i++) {
+        if (!(sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) || sec[i].Misc.VirtualSize < 5) continue;
+        const uint8_t* p = b + sec[i].VirtualAddress, *end = p + sec[i].Misc.VirtualSize - 5;
+        for (; p <= end && c < 3; p++) if (*p == 0xE8 && p + 5 + *(const int32_t*)(p + 1) == fn) c++;
+    }
+    return c;
+}
 
 static uint8_t* g_flag;           // the table's byte 9 when set by xiperf
 static uint8_t g_was;
@@ -41,17 +56,12 @@ EXPORT int xiperf_sse(void* base, int on) {
     }
     if (g_on) return 1;
     if (!b) return 0;
-    const uint8_t* rd = b + READER_RVA;
-    // a1 <table ptr address> 8a 40 09 c3, the address being the image's own 0x...4566e8 (relocated with it)
-    if (rd[0] != 0xa1 || *(const uint32_t*)(rd + 1) != (uint32_t)(uintptr_t)(b + TABLE_RVA) || rd[5] != 0x8a || rd[6] != 0x40 || rd[7] != 0x09 || rd[8] != 0xc3)
-        return 0;
-    // the two callers: the skinning dispatcher (0x2f1d3) and the other vertex routine (0x311b8)
-    static const uint32_t callers[2] = { 0x2f1d3, 0x311b8 };
-    for (int i = 0; i < 2; i++) {
-        const uint8_t* c = b + callers[i];
-        if (c[0] != 0xE8 || c + 5 + *(const int32_t*)(c + 1) != rd) return 0;
-    }
-    uint8_t* table = *(uint8_t**)(b + TABLE_RVA);
+    const uint8_t* rd = xi_find(b, kReader);
+    // the two callers (in 2026-10-05: the skinning dispatcher, 0x2f1d3, and the other vertex routine, 0x311b8)
+    if (!rd || CallsTo(b, rd) != 2) return 0;
+    uint8_t* const* tp = *(uint8_t* const* const*)(rd + 1);   // (an address in the image: relocated with it)
+    if (IsBadReadPtr(tp, 4)) return 0;
+    uint8_t* table = *tp;
     if (!table || IsBadWritePtr(table + 9, 1)) return 0;
     if (!cpu_has_sse()) return -1;
     g_flag = table + 9;

@@ -40,7 +40,7 @@
 
 addon.name      = 'xiperf';
 addon.author    = 'petreman';
-addon.version   = '2.23';
+addon.version   = '2.24';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU, textures reused, a stall sampler and a profiler.';
 addon.link      = 'https://github.com/petreman/xiperf';
 
@@ -107,10 +107,10 @@ local function device() return ffi.cast('void*', AshitaCore:GetDirect3DDevice())
 
 local function say(msg) print(chat.header(addon.name):append(chat.message(msg))); end
 
--- What is on now (st), and which fixes this FFXiMain.dll build does not take (known[key] == false).
+-- What is on now (st), and which fixes did not find their code in this FFXiMain.dll (known[key] == false).
 local st = { sample_ms = 50 };
 local known = {};
-local NOT_KNOWN = 'this FFXiMain.dll is not the build xiperf knows; nothing changed.';
+local NOT_KNOWN = 'its code was not found in this FFXiMain.dll (a game update changed it); nothing changed.';
 
 -- The actions, shared by the commands and the window: each turns a fix on or off and returns what it says.
 local act = {};

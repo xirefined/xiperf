@@ -45,7 +45,7 @@ local function colored(imgui, c, t) imgui.TextColored(c, esc(t)); end
 local function head(imgui, name) imgui.Spacing(); colored(imgui, HEAD, name); imgui.Separator(); imgui.Spacing(); end
 local function note(imgui, t) imgui.PushTextWrapPos(0); imgui.TextDisabled(esc(t)); imgui.PopTextWrapPos(); end
 
-local NOT_THIS_BUILD = 'Not for this FFXiMain.dll build.';
+local NOT_THIS_BUILD = 'Its code was not found in this FFXiMain.dll (a game update changed it).';
 
 -- a switch: key in env.st (on or off), env.known[key] false greys it with the reason
 local function switch(imgui, env, key, label, t)
@@ -182,7 +182,7 @@ ui.TABS = {
     { name = 'Addons', draw = draw_addons },
 };
 
--- env: { st = the switches' states, known = false where a fix is not for this build, act = the actions (each
+-- env: { st = the switches' states, known = false where a fix did not find its code, act = the actions (each
 -- returns a line saying what changed), live = function returning the readout, prof = the profile's state, version }
 function ui.render(imgui, env)
     if (not ui.open[1]) then return; end
