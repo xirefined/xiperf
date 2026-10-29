@@ -180,6 +180,18 @@ function act.report()
         lines[#lines + 1] = ('%s: %s'):fmt(k, state);
     end
     lines[#lines + 1] = ('address space: %.0f of %.0f MB; long frames: %d'):fmt(s[5], s[6], lib.xiperf_long_frames());
+    -- what each fix has done so far (a test can see it worked: texture reuse kept and handed some back)
+    local t = ffi.new('double[10]');
+    lib.xiperf_texpool_stats(t);
+    lines[#lines + 1] = ('reuse counts: %d made, %d handed back, %d kept, %d let go of, %d kept now (%.1f of %.0f MB%s), %d not the game\'s')
+        :fmt(t[1], t[2], t[3], t[4], t[5], t[6], t[8], t[9] == 1 and ', none while the address space is low' or '', t[7]);
+    local g = ffi.new('double[6]');
+    lib.xiperf_glare_stats(g);
+    lines[#lines + 1] = ('glare counts: %d lights read in all, %d new lights'):fmt(g[2], g[5]);
+    local v = ffi.new('double[5]');
+    lib.xiperf_vb_stats(v);
+    lines[#lines + 1] = ('buffers counts: %d locks, %d without waiting'):fmt(v[1], v[2]);
+    lines[#lines + 1] = ('encoder counts: blocks DXT1 %d, DXT3 %d, DXT5 %d; bump maps %d texels'):fmt(s[0], s[1], s[2], s[8]);
     local text = table.concat(lines, '\n') .. '\n';
     local f = io.open(dir .. '\\report.txt', 'w');
     if (f ~= nil) then f:write(text); f:close(); end

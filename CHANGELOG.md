@@ -7,6 +7,8 @@
   hold plain pointers, so a stage can hold a texture already freed, and asking about it crashed the game. Reuse no
   longer asks: a bound texture is kept like any other, which is safe because the device holds its own reference to
   what is bound (Windows' Direct3D 8 and DXVK alike).
+- `/xiperf report` also says what each fix has done so far: texture reuse's textures made, handed back, kept and let
+  go of (and what it holds now), the glare fix's lights, the model buffer locks without waiting, the encoder's blocks.
 
 ## 2.25 (2026-10-29)
 

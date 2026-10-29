@@ -9,7 +9,7 @@ on. Back to the [README](../README.md).
 |---|---|
 | `/xp` | Opens the settings window |
 | `/xp status` | Says which fixes are on, and what each has done, in the chat log |
-| `/xp report` | Copies a bug report to the clipboard and saves it as `report.txt` in the addon folder: your versions, graphics setup and each fix's state (no paths or names) |
+| `/xp report` | Copies a bug report to the clipboard and saves it as `report.txt` in the addon folder: your versions, graphics setup, each fix's state and what each has done (no paths or names) |
 
 ## The fixes
 

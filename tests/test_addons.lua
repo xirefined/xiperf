@@ -122,6 +122,13 @@ for _ = 1, 120 * 7 do frame(); end
 local wasoff = not glare_on;
 cmd('/xp bench stop');
 check(wasoff and glare_on and said[#said]:find('stopped', 1, true) ~= nil, 'stopped while off: the fixes on again');
+-- the report has each fix's counts: texture reuse's made, handed back, kept and let go of
+libfake.xiperf_texpool_stats = function (t) t[0] = 1; t[1] = 40; t[2] = 25; t[3] = 30; t[4] = 2; t[5] = 3; t[6] = 0.5; t[8] = 24; end
+cmd('/xp report');
+local rf = io.open(tmp .. '/report.txt', 'r');
+local rt = rf and rf:read('*a') or ''; if (rf) then rf:close(); end
+check(rt:find('reuse: on', 1, true) ~= nil and rt:find('reuse counts: 40 made, 25 handed back, 30 kept, 2 let go of, 3 kept now (0.5 of 24 MB)', 1, true) ~= nil,
+      'the report has texture reuse\'s counts: ' .. rt);
 -- the addons Ashita has loaded, when it can list them (a fresh load of the addon)
 AshitaCore.GetAddonManager = function () local names = { 'alpha', 'xiperf', 'gamma' };
     return { Count = function () return #names; end, Get = function (_, i) return names[i]; end }; end;

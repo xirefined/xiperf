@@ -281,7 +281,9 @@ clipboard, for a GitHub issue: xiperf's version; the game's build (FFXiMain.dll'
 for everyone on one build); Windows' version (`RtlGetVersion`), and Wine's when it is Wine (`wine_get_version`); the
 CPU's brand string; which Direct3D 8 the game runs on (Windows' own or a replacement, and which of d3d9, d3d11, d3d12,
 Vulkan and DXGI it has loaded); each fix's state (on, off, or did not take and why); the address space; the long
-frames logged. It has no paths and no names (`xiperf_env` in `src/report.c`; the tests check it has no backslash and
+frames logged; what the fixes have done so far (2.26: texture reuse's made, handed back, kept and let go of, and what
+it holds now; the lights the glare fix read; the model buffer locks without waiting; the encoder's blocks and bump
+map texels), so a test, or a report, shows a fix that is on is also doing something. It has no paths and no names (`xiperf_env` in `src/report.c`; the tests check it has no backslash and
 not the user's name).
 
 ## Commands
