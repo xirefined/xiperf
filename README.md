@@ -54,7 +54,7 @@ To update, extract the new zip over the old one and `/addon reload xiperf`.
 | `/xp status` | Lists which fixes are on, in the chat log |
 | `/xp profile [seconds]` | Records where the game's time goes, to a file in the addon's folder |
 | `/xp addons` | Measures what each of your other addons costs |
-| `/xp <fix> on` or `off` | Turns one fix on or off: `reuse`, `glare`, `buffers`, `sse`, `net` |
+| `/xp <fix> on` or `off` | Turns one fix on or off: `reuse`, `glare`, `buffers`, `sse`, `net` (with neither, says whether it is on) |
 | `/xp compression on` or `off` | Turns the game's texture compression back on (smoother, softer) or off (the default: sharper) |
 
 The full list is in [TECHNICAL.md](TECHNICAL.md).

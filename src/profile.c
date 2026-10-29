@@ -20,6 +20,10 @@
 #define EXPORT __declspec(dllexport)
 void chain_register(void *hook, void **next);                         /* chain.c */
 int xi_leave(void **vtbl, int slot, void *hook, void *next);
+int xi_write(void *at, const void *b, int n);                         /* util.c */
+int xi_looks_like_return(uint32_t v);
+/* a value on the stack (in a known module) that points just past a call instruction */
+#define LooksLikeReturn(v) xi_looks_like_return(v)
 
 static volatile DWORD g_prof_tid;            /* the game thread */
 static volatile LONG g_prof_busy;
@@ -82,7 +86,7 @@ static double g_pf_ms[PFR_MAX];
 static volatile LONG g_pf_n; static volatile int g_pf_on; static LONGLONG g_pf_last;
 static int s_fr[PS_MAX], s_mod[PS_MAX]; static DWORD s_game[PS_MAX], s_ip[PS_MAX];
 /* each sample's own code: where the thread was if that is not Windows' or a C runtime's, else the nearest return
- * address that is not (the game, DXVK, an addon, hdui, xiperf: whose work it was) */
+ * address that is not (the game, DXVK, an addon, xihdui, xiperf: whose work it was) */
 static DWORD s_own[PS_MAX];
 /* each sample's chain: where the thread was, then the first return address in each next module up the stack */
 #define CH_N 8
@@ -138,7 +142,12 @@ static int kscmp(const void *a, const void *b) {
     double sx = x->key ? x->slow / g_ks_nslow - x->norm / g_ks_nnorm : -9, sy = y->key ? y->slow / g_ks_nslow - y->norm / g_ks_nnorm : -9;
     return sx < sy ? 1 : sx > sy ? -1 : 0;
 }
+/* set by the profile's thread when its run is over: profile_frame takes the hooks out, on the game thread (where every
+ * hook in these chains is put in and taken out, so the chains are never changed by two threads at once) */
+static volatile LONG g_unhook;
+static void tex_hooks_off(void);
 void profile_frame(void) {
+    if (g_unhook && InterlockedExchange(&g_unhook, 0)) tex_hooks_off();
     if (!g_pf_on) return;
     LARGE_INTEGER t, fq; QueryPerformanceCounter(&t); QueryPerformanceFrequency(&fq);
     if (g_pf_last && g_pf_n < PFR_MAX) { g_pf_ms[g_pf_n] = (t.QuadPart - g_pf_last) * 1000.0 / fq.QuadPart; InterlockedIncrement(&g_pf_n); }
@@ -164,12 +173,7 @@ static TexMade g_tm[TM_MAX]; static int g_ntm;
 static volatile int g_in_create;
 double texpool_reused(void);   /* texpool.c */
 static double qms(void) { LARGE_INTEGER t, f; QueryPerformanceCounter(&t); QueryPerformanceFrequency(&f); return t.QuadPart * 1000.0 / f.QuadPart; }
-static void slot_put(void **vt, int i, void *fn) {
-    DWORD old;
-    if (!VirtualProtect(&vt[i], sizeof(void *), PAGE_EXECUTE_READWRITE, &old)) return;
-    vt[i] = fn;
-    VirtualProtect(&vt[i], sizeof(void *), old, &old);
-}
+static void slot_put(void **vt, int i, void *fn) { xi_write(&vt[i], &fn, sizeof fn); }
 static HRESULT __stdcall tx_lock(IDirect3DTexture8 *t, UINT lv, D3DLOCKED_RECT *lr, const RECT *r, DWORD fl) {
     if (!g_tx_on) return g_tl_orig(t, lv, lr, r, fl);
     double a = qms(); HRESULT hr = g_tl_orig(t, lv, lr, r, fl); double d = qms() - a;
@@ -287,6 +291,7 @@ static void buf_hooks_off(void *dvt_was) {
     if (g_ibvt && xi_leave(g_ibvt, 11, (void *)bf_ibl, (void *)g_ibl_orig)) g_ibvt = NULL;
 }
 static void tex_hooks_on(void *dev) {
+    g_unhook = 0;
     g_ntm = 0; g_ntk = 0; g_ct_ms = g_ct_max = g_lk_ms = g_lk_max = g_ul_ms = g_ul_max = 0; g_ct_n = g_lk_n = g_ul_n = g_ct_fail = 0;
     memset(g_pf_ct, 0, sizeof g_pf_ct); memset(g_pf_lk, 0, sizeof g_pf_lk); memset(g_pf_cn, 0, sizeof g_pf_cn);
     if (!dev) return;
@@ -294,13 +299,12 @@ static void tex_hooks_on(void *dev) {
     buf_hooks_on((IDirect3DDevice8 *)dev);
     g_tx_on = 1;
 }
-/* off: the hooks pass straight through; taken out of the vtables, put back or spliced out (else left, passing through) */
+/* off (game thread): the hooks pass straight through; taken out of the vtables, put back or spliced out (else left,
+ * passing through) */
 static void tex_hooks_off(void) {
     g_tx_on = 0;
     buf_hooks_off(g_dvt);
-    void **dv = g_dvt;
     if (g_dvt && xi_leave(g_dvt, 20, (void *)tx_create, (void *)g_ct_orig)) g_dvt = NULL;
-    (void)dv;
     if (g_tvt) {
         int a = xi_leave(g_tvt, 16, (void *)tx_lock, (void *)g_tl_orig), b = xi_leave(g_tvt, 17, (void *)tx_unlock, (void *)g_tu_orig);
         if (a && b) g_tvt = NULL;   /* (one left in: both kept, passing through, so they are not put in twice) */
@@ -316,8 +320,6 @@ static const char *fmtname(D3DFORMAT f) {
 }
 static const char *poolname(D3DPOOL p) { return p == D3DPOOL_MANAGED ? "managed" : p == D3DPOOL_DEFAULT ? "default" : p == D3DPOOL_SYSTEMMEM ? "sysmem" : "scratch"; }
 static int tkcmp(const void *a, const void *b) { double x = ((const TexKind *)a)->ms, y = ((const TexKind *)b)->ms; return x < y ? 1 : x > y ? -1 : 0; }
-static void *g_prof_dev;
-
 static int dcmp(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return x < y ? -1 : x > y; }
 
 static ULONGLONG cpu(HANDLE t) { FILETIME c, e, k, u; GetThreadTimes(t, &c, &e, &k, &u); return ((ULONGLONG)k.dwHighDateTime << 32 | k.dwLowDateTime) + ((ULONGLONG)u.dwHighDateTime << 32 | u.dwLowDateTime); }
@@ -382,9 +384,7 @@ static DWORD WINAPI prof_thread(void *unused) {
             int ng = 0;
             for (unsigned i = 0; i < got / 4 && ng < GS_N; i++) {
                 if (modof(stk[i]) != game) continue;
-                const uint8_t *c = (const uint8_t *)(uintptr_t)stk[i];
-                if (IsBadReadPtr(c - 7, 7) || !(c[-5] == 0xE8 || (c[-6] == 0xFF && (c[-5] & 0x38) == 0x10) || (c[-2] == 0xFF && (c[-1] & 0x38) == 0x10) ||
-                    (c[-3] == 0xFF && (c[-2] & 0x38) == 0x10) || (c[-7] == 0xFF && (c[-6] & 0x38) == 0x10))) continue;
+                if (!LooksLikeReturn(stk[i])) continue;
                 s_gstk[si][ng++] = stk[i];
             }
             memset(s_chain[si], 0, sizeof s_chain[si]);
@@ -393,9 +393,7 @@ static DWORD WINAPI prof_thread(void *unused) {
             for (unsigned i = 0; i < got / 4 && nc < CH_N; i++) {
                 int mm = modof(stk[i]);
                 if (mm < 0 || mm == lastm) continue;
-                const uint8_t *c = (const uint8_t *)(uintptr_t)stk[i];
-                if (IsBadReadPtr(c - 7, 7) || !(c[-5] == 0xE8 || (c[-6] == 0xFF && (c[-5] & 0x38) == 0x10) || (c[-2] == 0xFF && (c[-1] & 0x38) == 0x10) ||
-                    (c[-3] == 0xFF && (c[-2] & 0x38) == 0x10) || (c[-7] == 0xFF && (c[-6] & 0x38) == 0x10))) continue;
+                if (!LooksLikeReturn(stk[i])) continue;
                 s_chain[si][nc++] = stk[i]; lastm = mm;
             }
         }
@@ -409,9 +407,7 @@ static DWORD WINAPI prof_thread(void *unused) {
             for (unsigned i = 0; i < got / 4 && !(s8 && s9); i++) {
                 int mm = modof(stk[i]);
                 if (mm < 0 || (mm != waitmod[0] && mm != waitmod[1])) continue;
-                const uint8_t *c = (const uint8_t *)(uintptr_t)stk[i];
-                if (IsBadReadPtr(c - 7, 7) || !(c[-5] == 0xE8 || (c[-6] == 0xFF && (c[-5] & 0x38) == 0x10) || (c[-2] == 0xFF && (c[-1] & 0x38) == 0x10) ||
-                    (c[-3] == 0xFF && (c[-2] & 0x38) == 0x10) || (c[-7] == 0xFF && (c[-6] & 0x38) == 0x10))) continue;
+                if (!LooksLikeReturn(stk[i])) continue;
                 if (mm == waitmod[0] && !s8) { add(h8, stk[i]); s8 = 1; }
                 if (mm == waitmod[1] && !s9) { add(h9, stk[i]); s9 = 1; }
             }
@@ -420,11 +416,7 @@ static DWORD WINAPI prof_thread(void *unused) {
         for (unsigned i = 0; i < got / 4 && !(seen_other && seen_game && seen_w == 7 && seen_own); i++) {
             int mm = modof(stk[i]);
             if (mm < 0) continue;
-            const uint8_t *c = (const uint8_t *)(uintptr_t)stk[i];
-            if (IsBadReadPtr(c - 7, 7)) continue;
-            int call = c[-5] == 0xE8 || (c[-6] == 0xFF && (c[-5] & 0x38) == 0x10) || (c[-2] == 0xFF && (c[-1] & 0x38) == 0x10) ||
-                       (c[-3] == 0xFF && (c[-2] & 0x38) == 0x10) || (c[-7] == 0xFF && (c[-6] & 0x38) == 0x10);
-            if (!call) continue;
+            if (!LooksLikeReturn(stk[i])) continue;
             if (!seen_own && !p_sys[mm]) { s_own[si] = stk[i]; seen_own = 1; }
             if (!seen_other && mm != m) { add(h_call, stk[i]); if (m >= 0) m_from[m][mm]++; seen_other = 1; }
             if (!seen_game && mm == game) { add(h_game, stk[i]); seen_game = 1; if (si >= 0) s_game[si] = stk[i]; }
@@ -434,7 +426,8 @@ static DWORD WINAPI prof_thread(void *unused) {
     }
     timeEndPeriod(1);
     g_pf_on = 0;
-    tex_hooks_off();
+    g_tx_on = 0;                                    /* the hooks pass straight through from now; out at the next frame */
+    InterlockedExchange(&g_unhook, 1);
     Sleep(20);                                      /* (a hook call under way finishes its sums) */
     double wall = (GetTickCount() - start) / 1000.0;
     fprintf(f, "xiperf profile: %d samples of thread %lu over %.1f s (%d failed)\n\nthreads, CPU over the run:\n", n, (unsigned long)g_prof_tid, wall, nfail);
@@ -570,7 +563,7 @@ static DWORD WINAPI prof_thread(void *unused) {
         for (int i = 0; i < g_ntk && i < 20; i++)
             fprintf(f, "  %4ux%-4u %2u %-9s %-8s %4lx: %4d, %7.1f ms, %.2f\n", g_tk[i].w, g_tk[i].h, g_tk[i].lv, fmtname(g_tk[i].fmt), poolname(g_tk[i].pool),
                     (unsigned long)g_tk[i].usage, g_tk[i].n, g_tk[i].ms, g_tk[i].max);
-        double tp[7] = { 0 }; extern void xiperf_texpool_stats(double *); xiperf_texpool_stats(tp);
+        double tp[10] = { 0 }; extern void xiperf_texpool_stats(double *); xiperf_texpool_stats(tp);
         fprintf(f, "texture reuse %s: %g made, %g handed back, %g kept, %g let go of, %g kept now (%.1f MB) (since it was turned on)\n",
                 tp[0] ? "on" : "off", tp[1], tp[2], tp[3], tp[4], tp[5], tp[6]);
         /* each texture made in a frame that ran slow, in order: ms into the frame, size, ms (r: handed back by reuse) */
@@ -722,7 +715,6 @@ EXPORT int xiperf_profile_busy(void) { return g_prof_busy != 0; }
 EXPORT int xiperf_profile(const char *path, int ms, void *dev) {
     if (InterlockedExchange(&g_prof_busy, 1)) return -1;
     g_prof_tid = GetCurrentThreadId();
-    g_prof_dev = dev;
     tex_hooks_on(dev);                              /* (on the game thread: before any frame of the run) */
     strncpy(g_prof_path, path, MAX_PATH - 1); g_prof_ms = ms < 500 ? 500 : ms > 60000 ? 60000 : ms;
     HANDLE h = CreateThread(NULL, 0, prof_thread, NULL, 0, NULL);

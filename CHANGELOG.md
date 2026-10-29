@@ -1,5 +1,32 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.23 (2026-10-29)
+
+- Texture reuse hands textures back, and keeps them, only for the game's own calls. The hooked CreateTexture is the
+  device's, so Ashita's fonts and primitives and other addons (xihdui, ximap) went through it too and could be given a
+  kept texture with what it held before. The call's return address must be in FFXiMain.dll; past code that only
+  passes the call on (Ashita's device, xiperf's profile hook, a DLL of the chain protocol) the call that reached it is
+  found up the stack by its arguments. Other callers go straight through (`/xiperf status`: "not the game's"). Tested
+  with a stand-in Ashita.dll on every Direct3D 8 the tests run on.
+- Texture reuse keeps 24 MB at most with compression off (48 MB with it on), and nothing while the address space is
+  more than 80% used.
+- `xiperf_texpool_generation()`: how many textures have been handed back out, for addons that cache by texture address.
+- The stall sampler costs less: 1 ms timer ticks only while it samples a long frame (2.22 held them all session),
+  return addresses checked in memory instead of a ReadProcessMemory call a stack word, the module list retaken at most
+  every 5 s, at most one report every 2 s, and stalls.log moved to stalls.old.log past 1 MB. Long frames are measured
+  on the game thread. Stopping it no longer closes the handles of a sampler thread still running.
+- The profile's hooks are taken out on the game thread, at the frame after the run, instead of from its own thread.
+- Unloading xiperf during the addon test loads back the addon that is out. The test takes the addons Ashita has
+  loaded, else the startup script's (`script=<file>` in xiperf.cfg for another than xi.txt).
+- Commands: a switch with no `on` or `off` says whether it is on (`/xp compression` alone turned compression off);
+  `/xp sample` without a number keeps the threshold last set; a fix that does not take at load says so, off ones too.
+- No compression checks the code around its two sites too; uninstalling the encoder undoes only xiperf's own jumps.
+- The network refresher can be turned off and on at once (each its own generation), and its copy is let go of; light
+  glare's own surfaces are let go of when it is turned off; a light's sample is found by a hash.
+- The settings window's sizes follow the font (imguiscale). No allocation per frame in the addon. Old DLLs found by
+  listing the folder. One code-writing helper and one return-address check (`src/util.c`); stale names fixed;
+  `xiperf_watched_threads` removed.
+
 ## 2.22 (2026-10-28)
 
 - `/xp`, a short form of `/xiperf` for every command (the suite's short commands: `/xp`, `/xh`, `/xm`, `/xr`).

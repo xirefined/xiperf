@@ -1,4 +1,4 @@
-// xiperf: leaving a Direct3D vtable chain cleanly (the protocol hdui, minimapnative and xiperf share).
+// xiperf: leaving a Direct3D vtable chain cleanly (the protocol xihdui, ximap and xiperf share).
 //
 // When another hook was put into a slot after one of xiperf's, the vtable points at it and it calls xiperf's: putting
 // the slot back would cut it out, so xiperf's hook used to stay as a pass-through until the game restarted. Instead,
@@ -12,6 +12,7 @@
 // xiperf's hooks register where they keep the function they call next (chain_register), so these can be answered.
 #include <windows.h>
 
+int xi_write(void* at, const void* b, int n);   // util.c
 #define EXPORT __declspec(dllexport)
 #define CHAIN_MAX 32
 
@@ -53,12 +54,6 @@ int xi_splice_out(void** vtbl, int slot, void* mine, void* my_next) {
 // hook out of vtbl[slot]: the slot put back when it is on top, else spliced out. 1 when it is out of the chain (it
 // may still be called by whoever held it a moment ago: it stays loaded), 0 when it stays in as a pass-through.
 int xi_leave(void** vtbl, int slot, void* hook, void* next) {
-    if (vtbl[slot] == hook) {
-        DWORD old;
-        if (!VirtualProtect(&vtbl[slot], sizeof(void*), PAGE_EXECUTE_READWRITE, &old)) return 0;
-        vtbl[slot] = next;
-        VirtualProtect(&vtbl[slot], sizeof(void*), old, &old);
-        return 1;
-    }
+    if (vtbl[slot] == hook) return xi_write(&vtbl[slot], &next, sizeof next);
     return xi_splice_out(vtbl, slot, hook, next);
 }

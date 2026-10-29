@@ -28,7 +28,9 @@ function im.Checkbox(label, c)
 end
 function im.Button(label) return click[label] == true; end
 function im.SliderInt() return false; end
-function im.GetFontSize() return 13; end
+local font, winsize = 13, nil;
+function im.GetFontSize() return font; end
+function im.SetNextWindowSize(sz) winsize = sz; end
 
 local called = {};
 local st = { compression = false, reuse = true, encoder = true, glare = true, buffers = true, sampler = true, sample_ms = 50 };
@@ -60,6 +62,8 @@ check(joined:find('slow frames (over 12.6 ms): 12', 1, true) and joined:find('In
 check(joined:find('-1.20 ms a frame (-15.0%)', 1, true) and joined:find('alpha, beta', 1, true), 'the addons tab lists them and the last test');
 check(joined:find('95% 9.3', 1, true) and joined:find('31.4%  FFXiMain.dll', 1, true), 'lines with % in them show as they are');
 check(bare == 0, 'no text reaches imgui with a bare % (it would crash the game): ' .. bare);
+font = 26; ui.render(im, env); font = 13;
+check(winsize ~= nil and winsize[1] == 840 and winsize[2] == 940, 'sizes follow the font (imguiscale): ' .. tostring(winsize and winsize[1]));
 ui.open[1] = false; seen = {};
 ui.render(im, env);
 check(#seen == 0, 'closed: nothing drawn');

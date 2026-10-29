@@ -56,13 +56,8 @@ EXPORT __attribute__((naked)) void xiperf_vb_lock(void) {
     __asm__ volatile ("movl %%esi, %0\n\tjmp %P1" :: "m"(g_vb_obj), "i"(vb_lock));
 }
 
-static void Patch(uint8_t* at, const uint8_t* b, int n) {
-    DWORD old;
-    VirtualProtect(at, n, PAGE_EXECUTE_READWRITE, &old);
-    memcpy(at, b, n);
-    VirtualProtect(at, n, old, &old);
-    FlushInstructionCache(GetCurrentProcess(), at, n);
-}
+int xi_write(void* at, const void* b, int n);   // util.c
+#define Patch xi_write
 // on 1 / off 0. Returns 1 done, 0 not this FFXiMain build (nothing changed). Called on the game thread, the only one
 // that runs this function of the game's.
 EXPORT int xiperf_vb(void* base, int on) {

@@ -28,6 +28,8 @@
 #define GL_LAG 3
 #define GL_MAX 160
 #define GL_LIGHTS 512
+#define GL_HASH 1024                                  // (a power of two, at least twice GL_LIGHTS)
+int xi_write(void* at, const void* b, int n);         // util.c
 
 typedef struct { uint32_t rva, n; uint8_t orig[8]; } Site;
 static const Site kCopy = { 0x6c8f9, 7, { 0x8b, 0x08, 0x52, 0x50, 0xff, 0x51, 0x70 } };
@@ -44,6 +46,7 @@ static unsigned g_fr;
 // each light's latest sample read back (fmt 0: none yet)
 typedef struct { const void* key; unsigned used; D3DFORMAT fmt; int bpp; uint8_t d[16 * 16 * 4]; } Light;
 static Light g_lights[GL_LIGHTS];
+static uint16_t g_lhash[GL_HASH];                    // each light's entry (index + 1) by its key, open addressing
 static Light* g_cur;                                 // the light the game is copying, locking and unlocking now
 const void* volatile g_glare_light;                  // ebp at the game's CopyRects call (entry stub)
 static uint8_t* g_gbase;
@@ -56,16 +59,37 @@ static int Bpp(D3DFORMAT f) {
     if (f == D3DFMT_R5G6B5 || f == D3DFMT_X1R5G5B5 || f == D3DFMT_A1R5G5B5 || f == D3DFMT_A4R4G4B4) return 2;
     return 0;
 }
-// a light's entry (add: made, in place of an empty one or the one unused longest)
-static Light* FindLight(const void* key, int add) {
-    Light* old = &g_lights[0];
-    for (int i = 0; i < GL_LIGHTS; i++) {
-        if (g_lights[i].key == key && key) return &g_lights[i];
-        if (g_lights[i].used < old->used) old = &g_lights[i];
+static unsigned HashOf(const void* key) { return (unsigned)(((uintptr_t)key >> 2) * 2654435761u) & (GL_HASH - 1); }
+static void ClearLights(void) { memset(g_lights, 0, sizeof g_lights); memset(g_lhash, 0, sizeof g_lhash); }
+// key's entry out of the hash (the run after it put back in place)
+static void Unhash(const void* key) {
+    unsigned h = HashOf(key);
+    while (g_lhash[h] && g_lights[g_lhash[h] - 1].key != key) h = (h + 1) & (GL_HASH - 1);
+    if (!g_lhash[h]) return;
+    g_lhash[h] = 0;
+    for (unsigned j = (h + 1) & (GL_HASH - 1); g_lhash[j]; j = (j + 1) & (GL_HASH - 1)) {
+        uint16_t e = g_lhash[j];
+        g_lhash[j] = 0;
+        unsigned k = HashOf(g_lights[e - 1].key);
+        while (g_lhash[k]) k = (k + 1) & (GL_HASH - 1);
+        g_lhash[k] = e;
     }
+}
+// a light's entry (add: made, in place of an empty one or the one unused longest). Found by its key's hash; only a
+// light seen for the first time looks through them all, for the one to replace.
+static Light* FindLight(const void* key, int add) {
+    if (!key) return NULL;
+    for (unsigned h = HashOf(key); g_lhash[h]; h = (h + 1) & (GL_HASH - 1))
+        if (g_lights[g_lhash[h] - 1].key == key) return &g_lights[g_lhash[h] - 1];
     if (!add) return NULL;
+    Light* old = &g_lights[0];
+    for (int i = 0; i < GL_LIGHTS && old->key; i++) if (!g_lights[i].key || g_lights[i].used < old->used) old = &g_lights[i];
+    if (old->key) Unhash(old->key);
     memset(old, 0, sizeof *old);
     old->key = key; old->used = g_fr;
+    unsigned h = HashOf(key);
+    while (g_lhash[h]) h = (h + 1) & (GL_HASH - 1);
+    g_lhash[h] = (uint16_t)(old - g_lights + 1);
     return old;
 }
 
@@ -138,13 +162,7 @@ void glare_frame(void) {
     g_n[k] = 0; g_slot = k; g_idx = 0;
 }
 
-static void Patch(uint8_t* at, const uint8_t* b, int n) {
-    DWORD old;
-    VirtualProtect(at, n, PAGE_EXECUTE_READWRITE, &old);
-    memcpy(at, b, n);
-    VirtualProtect(at, n, old, &old);
-    FlushInstructionCache(GetCurrentProcess(), at, n);
-}
+#define Patch xi_write
 // the call's pushes kept, the vtable load dropped, the indirect call made a direct one to fn
 static void PatchCall(uint8_t* b, const Site* s, void* fn) {
     uint8_t c[8];
@@ -167,8 +185,14 @@ EXPORT int xiperf_glare(void* base, int on) {
             Patch(g_gbase + kUnlock.rva, kUnlock.orig, kUnlock.n);
         }
         g_on = 0;
-        memset(g_lights, 0, sizeof g_lights);
+        ClearLights();
         g_cur = NULL;
+        // xiperf's own surfaces let go of (made again when it is turned on)
+        for (int k = 0; k <= GL_LAG; k++) {
+            for (int i = 0; i < GL_MAX; i++) if (g_stage[k][i]) { IDirect3DSurface8_Release(g_stage[k][i]); g_stage[k][i] = NULL; }
+            g_n[k] = 0;
+        }
+        g_idx = 0;
         return 1;
     }
     if (g_on) return 1;
@@ -177,7 +201,7 @@ EXPORT int xiperf_glare(void* base, int on) {
     HMODULE self;
     GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)&xiperf_glare, &self);
     g_gbase = b; g_idx = 0;
-    memset(g_lights, 0, sizeof g_lights); g_cur = NULL;
+    ClearLights(); g_cur = NULL;
     PatchCall(b, &kCopy, (void*)xiperf_glare_copy);
     PatchCall(b, &kLock, (void*)xiperf_glare_lock);
     PatchCall(b, &kUnlock, (void*)xiperf_glare_unlock);

@@ -1,15 +1,15 @@
 --[[
 * xiperf_ui - the settings window (/xiperf opens it), in tabs: Settings (each fix on or off, the stall log), Live
-* (frame rate and what the fixes are doing now), Profile (a 30 s profile, its summary shown here). Changes apply at
-* once, through the same actions as the commands, and the remembered ones are saved the same way. Laid out and worded
-* as hdui's window is (/hdui), so the two read alike: titled sections, a line on what each tab covers, a short tooltip
-* on every setting (a sentence a line), and a greyed setting with a one-line reason. Drawn with Ashita's imgui
-* binding; `imgui` is passed in.
+* (frame rate and what the fixes are doing now), Profile (a 30 s profile, its summary shown here), Addons (the addon
+* test). Changes apply at once, through the same actions as the commands, and the remembered ones are saved the same
+* way. Laid out and worded as xihdui's window is (/xh), so the two read alike: titled sections, a line on what each
+* tab covers, a short tooltip on every setting (a sentence a line), and a greyed setting with a one-line reason. Sizes
+* follow the font (imguiscale makes it larger). Drawn with Ashita's imgui binding; `imgui` is passed in.
 --]]
 
 local ui = {};
 
-local HEAD = { 0.95, 0.80, 0.45, 1.0 }           -- (sections' titles: the game's gold, as hdui's)
+local HEAD = { 0.95, 0.80, 0.45, 1.0 }           -- (sections' titles: the game's gold, as xihdui's)
 local state = {};
 local function cell(key, init)
     local c = state[key];
@@ -19,7 +19,13 @@ end
 
 ui.open = { false };
 
--- a hovered item's tooltip: each sentence on a line of its own, wrapped at about 24 characters' widths (as hdui's)
+-- n pixels at imgui's own 13 px font, scaled with the font in use (imguiscale)
+local function px(imgui, n)
+    local fs = imgui.GetFontSize and imgui.GetFontSize();
+    return math.floor(n * (type(fs) == 'number' and fs or 13) / 13 + 0.5);
+end
+
+-- a hovered item's tooltip: each sentence on a line of its own, wrapped at about 24 characters' widths (as xihdui's)
 local function tip(imgui, t)
     if (t == nil or not imgui.IsItemHovered()) then return; end
     local fs = imgui.GetFontSize and imgui.GetFontSize();
@@ -50,7 +56,7 @@ local function switch(imgui, env, key, label, t)
     if (imgui.Checkbox(label .. '##xiperf_' .. key, c)) then ui.last = env.act[key](c[1]); end
     if (off and imgui.EndDisabled ~= nil) then imgui.EndDisabled(); end
     tip(imgui, t);
-    if (off) then imgui.Indent(16); note(imgui, NOT_THIS_BUILD); imgui.Unindent(16); end
+    if (off) then imgui.Indent(px(imgui, 16)); note(imgui, NOT_THIS_BUILD); imgui.Unindent(px(imgui, 16)); end
 end
 
 local function draw_settings(imgui, env)
@@ -81,7 +87,7 @@ local function draw_settings(imgui, env)
     local ms = cell('sample_ms', 50);
     ms[1] = env.st.sample_ms or 50;
     if (not env.st.sampler and imgui.BeginDisabled ~= nil) then imgui.BeginDisabled(true); end
-    imgui.PushItemWidth(210);
+    imgui.PushItemWidth(px(imgui, 210));
     local moved = imgui.SliderInt('Longer than##xiperf_sample_ms', ms, 20, 200, '%d ms');
     imgui.PopItemWidth();
     if (not env.st.sampler and imgui.EndDisabled ~= nil) then imgui.EndDisabled(); end
@@ -91,7 +97,7 @@ local function draw_settings(imgui, env)
         ui.ms_dirty = false;
         if (env.st.sampler) then ui.last = env.act.sampler(true, env.st.sample_ms); end
     end
-    if (not env.st.sampler) then imgui.Indent(16); note(imgui, 'The stall log is off.'); imgui.Unindent(16); end
+    if (not env.st.sampler) then imgui.Indent(px(imgui, 16)); note(imgui, 'The stall log is off.'); imgui.Unindent(px(imgui, 16)); end
     head(imgui, 'Last change');
     note(imgui, ui.last or 'Nothing changed yet.');
 end
@@ -147,7 +153,7 @@ local function draw_addons(imgui, env)
         if (imgui.Button('Stop##xiperf_addons_stop', { 0, 0 })) then ui.last = at.stop(); end
         tip(imgui, 'The addon out now is loaded back.');
     else
-        imgui.PushItemWidth(210);
+        imgui.PushItemWidth(px(imgui, 210));
         imgui.SliderInt('Each##xiperf_addon_secs', secs, 3, 30, '%d s');
         imgui.PopItemWidth();
         tip(imgui, 'Each measure with and without an addon, three pairs an addon. Longer: steadier numbers.');
@@ -158,7 +164,9 @@ local function draw_addons(imgui, env)
         if (#names == 0 and imgui.EndDisabled ~= nil) then imgui.EndDisabled(); end
         tip(imgui, 'Each addon measured with it and right away without it, three times. xiperf itself stays.');
     end
-    note(imgui, #names > 0 and ('From scripts\\xi.txt: ' .. table.concat(names, ', ')) or 'No /addon load lines found in scripts\\xi.txt.');
+    local from = at.source or 'the startup script';
+    note(imgui, #names > 0 and ((from == 'loaded now' and 'Loaded now' or ('From ' .. from)) .. ': ' .. table.concat(names, ', '))
+        or ('No addons loaded, and no /addon load lines in ' .. from .. '.'));
     if (at.out ~= nil) then
         head(imgui, 'Last test');
         for _, l in ipairs(at.out) do wrapped(imgui, l); end
@@ -178,7 +186,7 @@ ui.TABS = {
 -- returns a line saying what changed), live = function returning the readout, prof = the profile's state, version }
 function ui.render(imgui, env)
     if (not ui.open[1]) then return; end
-    imgui.SetNextWindowSize({ 420, 470 }, ImGuiCond_FirstUseEver or 4);
+    imgui.SetNextWindowSize({ px(imgui, 420), px(imgui, 470) }, ImGuiCond_FirstUseEver or 4);
     if (imgui.Begin(('xiperf %s###xiperf_settings'):format(env.version or ''), ui.open, ImGuiWindowFlags_NoCollapse or 0)) then
         if (imgui.BeginTabBar('##xiperf_tabs', 0)) then
             for _, tb in ipairs(ui.TABS) do

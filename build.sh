@@ -20,6 +20,7 @@ cc=i686-w64-mingw32-gcc
 $cc -O2 -msse2 -mfpmath=sse -Wall -shared -static-libgcc -s -o "$out/xiperf-$ver.dll" "$here"/src/*.c -lwinmm -Wl,--kill-at
 $cc -O2 -msse2 -mfpmath=sse -o "$out/test.exe" "$here/tests/test.c" -lm -lwinmm
 $cc -O1 -shared -o "$out/fake/d3d9.dll" "$here/tests/fake_d3d9.c"
+$cc -O1 -shared -o "$out/fake/Ashita.dll" "$here/tests/fake_ashita.c" -Wl,--kill-at
 echo "built build/xiperf-$ver.dll"
 [ "$1" = "--no-test" ] && exit 0
 img="${1:-$XIPERF_IMAGE}"

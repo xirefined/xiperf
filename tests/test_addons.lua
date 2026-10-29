@@ -9,6 +9,8 @@ local function check(ok, what) checks = checks + 1; if (not ok) then fails = fai
 local tmp = os.tmpname(); os.remove(tmp); os.execute('mkdir -p ' .. tmp .. '/scripts');
 local sf = io.open(tmp .. '/scripts/xi.txt', 'w');
 sf:write('/addon load alpha\n/addon load xiperf\n# a comment\n/addon load beta\n/addon load gamma\n'); sf:close();
+-- older builds' DLLs beside it (and this one's: version 'test')
+for _, n in ipairs({ 'xiperf.dll', 'xiperf-2.1.dll', 'xiperf-test.dll', 'other.dll' }) do local f = io.open(tmp .. '/' .. n, 'w'); f:write('x'); f:close(); end
 
 -- the clock (QueryPerformanceCounter at 1 MHz) and the game thread's CPU time, both moved by the test
 local clock_us, cpu_ms = 0, 0;
@@ -20,9 +22,10 @@ local fakeC = setmetatable({
     QueryPerformanceFrequency = function (p) p[0] = 1000000; return 1; end,
     QueryPerformanceCounter = function (p) p[0] = clock_us; return 1; end,
 }, { __index = function () return function () return 0; end; end });
+local sample_ms, uncomp_calls = nil, 0;
 local libfake = setmetatable({ xiperf_thread_ms = function () return cpu_ms; end, xiperf_install = function () return 1; end,
-    xiperf_uncompressed = function () return 1; end, xiperf_glare = function () return 1; end, xiperf_vb = function () return 1; end,
-    xiperf_net = function () return 1; end, xiperf_texpool = function () return 1; end, xiperf_sampler_start = function () return 1; end,
+    xiperf_uncompressed = function () uncomp_calls = uncomp_calls + 1; return 1; end, xiperf_glare = function () return 1; end, xiperf_vb = function () return 1; end,
+    xiperf_net = function () return 1; end, xiperf_texpool = function () return 1; end, xiperf_sampler_start = function (_, ms) sample_ms = ms; return 1; end,
     xiperf_profile_busy = function () return 0; end }, { __index = function () return function () return 0; end; end });
 package.loaded.ffi = setmetatable({ cdef = function () end, load = function () return libfake; end, C = fakeC, cast = function (_, v) return v; end },
     { __index = realffi });
@@ -33,7 +36,8 @@ package.loaded.imgui = setmetatable({}, { __index = function () return function 
 local said = {};
 _G.print = function (m) said[#said + 1] = tostring(m); end
 local cb = {};
-_G.ashita = { events = { register = function (ev, _, fn) cb[ev] = fn; end }, memory = { find = function () return 0; end } };
+_G.ashita = { events = { register = function (ev, _, fn) cb[ev] = fn; end }, memory = { find = function () return 0; end },
+    fs = { get_dir = function () return { 'xiperf.dll', 'xiperf-2.1.dll', 'xiperf-test.dll' }; end } };
 _G.addon = { path = tmp .. '/', version = 'test' };
 _G.AshitaCore = {
     GetInstallPath = function () return tmp .. '/'; end,
@@ -46,10 +50,14 @@ _G.AshitaCore = {
 };
 
 -- the scratch install's paths use \ in xiperf.lua (Windows): let io.open take them here
-local real_open = io.open;
+local real_open, real_remove = io.open, os.remove;
 io.open = function (p, m) return real_open((p:gsub('\\', '/')), m); end
+os.remove = function (p) return real_remove((p:gsub('\\', '/'))); end
+local function exists(n) local f = real_open(tmp .. '/' .. n, 'r'); if (f) then f:close(); end return f ~= nil; end
 dofile('addon/xiperf.lua');
 cb['load']();
+check(not exists('xiperf.dll') and not exists('xiperf-2.1.dll') and exists('xiperf-test.dll') and exists('other.dll'),
+      'older builds\' DLLs removed (listed from the folder), this one and others kept');
 
 -- a frame: 8.33 ms of wall time, the CPU time the loaded addons cost plus 4 ms of the game's own
 local function frame()
@@ -79,6 +87,29 @@ cmd('/xiperf addons 5 alpha beta');
 for _ = 1, 120 * 8 do frame(); end      -- (into alpha's run without it: with it takes 6 s)
 cmd('/xp addons stop');   -- (the short form)
 check(queued[1] == '/addon unload alpha' and queued[#queued] == '/addon load alpha' and loaded.alpha, 'stopped: the addon out is loaded back: ' .. table.concat(queued, '; '));
+-- xiperf unloaded while the test runs: the addon out is loaded back too
+queued = {};
+cmd('/xiperf addons 5 beta');
+for _ = 1, 120 * 8 do frame(); end
+cb['unload']();
+check(queued[1] == '/addon unload beta' and queued[#queued] == '/addon load beta' and loaded.beta, 'unloading xiperf mid-test loads the addon out back: ' .. table.concat(queued, '; '));
+-- a switch with no on or off says what it is, and changes nothing
+local n0 = uncomp_calls;
+cmd('/xp compression');
+check(uncomp_calls == n0 and said[#said]:find('Texture compression is off', 1, true) ~= nil, 'no argument: the switch\'s state said, nothing changed: ' .. said[#said]);
+cmd('/xp compression on');
+check(uncomp_calls == n0 + 1, 'compression on');
+-- /xp sample with no number keeps the threshold last set
+cmd('/xp sample 80'); cmd('/xp sample off'); cmd('/xp sample');
+check(sample_ms == 80, '/xp sample without a number keeps the last threshold: ' .. tostring(sample_ms));
+-- the addons Ashita has loaded, when it can list them (a fresh load of the addon)
+AshitaCore.GetAddonManager = function () local names = { 'alpha', 'xiperf', 'gamma' };
+    return { Count = function () return #names; end, Get = function (_, i) return names[i]; end }; end;
+dofile('addon/xiperf.lua');
+cb['load']();
+cmd('/xiperf addons 5');
+check(said[#said]:find('Testing 2 addons', 1, true) ~= nil, 'the addons loaded now, xiperf left out: ' .. said[#said]);
+cmd('/xiperf addons stop');
 os.execute('rm -rf ' .. tmp);
 print = function (...) io.write(table.concat({ ... }, ' '), '\n'); end
 print(('test_addons.lua: %d checks, %d failed'):format(checks, fails));

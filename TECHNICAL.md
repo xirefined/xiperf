@@ -26,7 +26,7 @@ It patches nothing on any other FFXiMain.dll build: it checks the bytes at every
 | Network numbers from a copy | on | Windows' GetIfTable, which PlayOnline's core calls from the game's thread for the Network window, answered from a copy refreshed every 500 ms off it |
 | Texture reuse | on (remembered) | A texture the game lets go of, of the kinds it makes (managed, 32x32 and up), is kept and handed back the next time it makes one of that kind, instead of DXVK making one anew |
 | Light glare without waiting | on | The game's per-light 16x16 brightness read-back is given the sample from a few frames before instead of waiting for the GPU |
-| Stall sampler | on, 50 ms | Frames over the threshold are written to `stalls.log`: where the game thread was, and what DXVK's threads and any other thread inside Direct3D were doing |
+| Stall sampler | on, 50 ms | Frames over the threshold are written to `stalls.log` (at most one every 2 s; past 1 MB it becomes `stalls.old.log`): where the game thread was, and what DXVK's threads and any other thread inside Direct3D were doing |
 
 ### The encoder
 
@@ -90,11 +90,28 @@ locks, 9 ms). Nearly all were A8R8G8B8, managed, 6 levels: 128x128, 128x64 and 1
 xiperf hooks the device's CreateTexture and the textures' Release (one vtable entry each, on top of what is there).
 A texture of a kind it keeps (managed, no usage flags, at least 32x32, at most 512 a side) made through the hook is
 noted; when the game lets go of its last reference to it, xiperf keeps it instead (the game is told 0), at most 48
-of a kind and 48 MB in all. The next CreateTexture of that kind gets it back, its level of detail and priority set to
-0, after its description is checked again. The game (D3DX) writes every level of a new texture before using it, so
+of a kind and 48 MB in all with compression on, 24 MB with it off (uncompressed textures are 4x the size, and a
+managed one keeps a copy in system memory too, in a 32-bit process), and nothing at all while the process's address
+space is more than 80% used (what is kept is let go of then). The next CreateTexture of that kind gets it back, its
+level of detail and priority set to 0, after its description is checked again. The game (D3DX) writes every level of a new texture before using it, so
 what it held before never shows. A texture still bound to a texture stage is never kept: binding takes no reference
 the game sees, with Windows' Direct3D 8 and with DXVK alike. Off (`/xiperf reuse off`), the kept ones are let go of
 and every call goes straight through.
+
+Only the game's own textures are kept and handed back (2.23). The hooked CreateTexture is the device's, so every
+caller in the process goes through it: Ashita's fonts and primitives, and other addons (xihdui, ximap), which may not
+write every level of a new texture as D3DX does. A texture is handed back, or noted to be kept, only when the call
+came from FFXiMain.dll's code. The game's calls reach the hook through Ashita's device (Ashita.dll passes them on to
+the real one), and maybe through other hooks above xiperf's (its own profile's, or a DLL of the chain protocol below).
+So when the call's return address is in such code, xiperf looks up the stack for the call that reached it: a return
+address after a call instruction with all six of the request's arguments (size, levels, usage, format, pool) above
+it, as a hook passing the call on gives them. Any other caller's call goes straight through (`/xiperf status` counts
+them: "not the game's"). The device test checks this with a stand-in `Ashita.dll` (`tests/fake_ashita.c`): the game's
+call through it under a 3 KB frame is served, and a texture it makes itself is not.
+
+`xiperf_texpool_generation()` (an export, `unsigned` and no arguments) counts the textures handed back out of the
+pool. An addon that keeps anything by texture address (a cache of what it found in a texture, say) can clear it
+when the count moves: an address it saw may now be another texture.
 
 What the making costs (2.6's log of each texture made): DXVK waits about 6 ms once a frame, on the first texture
 made anew in it (the game thread in a kernel wait under d3d9.dll), whatever its size; the others made in that frame
@@ -146,13 +163,21 @@ sample.
 
 ### Stall sampler
 
-The addon calls the DLL at every Present. Once a frame has run past half the threshold, a background thread pauses
-each watched thread about once a millisecond and copies its instruction pointer and the top of its stack. While a
-thread is paused, the sampler makes only kernel calls, so it cannot deadlock on a lock that thread holds.
+The addon calls the DLL at every Present, which measures each frame on the game thread. Once a frame has run past
+half the threshold, a background thread pauses each watched thread about once a millisecond and copies its
+instruction pointer and the top of its stack. While a thread is paused, the sampler makes only kernel calls, so it
+cannot deadlock on a lock that thread holds.
 
-A frame that ends over the threshold is written to the log: the commonest code locations (module+offset) and
-callers, for the game thread and the others. A frame is only reported when exactly one frame boundary passed, so
-the sampler's own delays are never counted as a long frame.
+A frame that ends over the threshold (its length as the game thread measured it, so the sampler's own delays never
+count) is written to the log: the commonest code locations (module+offset) and callers, for the game thread and the
+others.
+
+What it costs when no frame is long: its thread wakes at Windows' timer tick (about 15.6 ms) to look at the frame;
+it asks for 1 ms ticks (`timeBeginPeriod`) only while it samples a long frame, until that frame ends (2.22 held
+them all session). Return addresses are recognised from the code in memory (2.22 made a ReadProcessMemory call per
+stack word in a module), and an address in no known module retakes the module list at most every 5 s. A zone load
+is a run of long frames: at most one is written every 2 s, the next saying how many were not. Past 1 MB the log is
+moved to `stalls.old.log` (replacing the one before) and begun anew.
 
 ## Measured
 
@@ -191,16 +216,21 @@ the default for its sharper textures; `/xiperf compression on` is the smoother o
 
 ## Leaving chains cleanly
 
-xiperf, hdui and minimapnative each hook a few Direct3D vtable entries, so their hooks chain. Each DLL answers two
+xiperf, xihdui and ximap each hook a few Direct3D vtable entries, so their hooks chain. Each DLL answers two
 exports for its own hook functions: `int xi_chain_next(void *hook, void **next)` (1 and what the hook calls next, or 0
 if it is not one of its own) and `int xi_chain_relink(void *hook, void *next)` (1 once it calls `next` instead).
 Leaving a slot it is not on top of, xiperf walks the chain from the vtable down and has the hook above its own call
 past it (`xi_splice_out`, `src/chain.c`); a hook of a DLL without the protocol ends the walk, and xiperf's then stays
 as a pass-through.
 
+Every hook is put in and taken out on the game thread, so xiperf never changes a chain while another addon does. A
+profile's timing hooks are taken out at the first frame after its run (2.22 took them out from the profile's own
+thread).
+
 ## The settings window
 
-`/xiperf` opens it (`addon/xiperf_ui.lua`, Ashita's imgui, laid out as hdui's window is). Three tabs:
+`/xiperf` opens it (`addon/xiperf_ui.lua`, Ashita's imgui, laid out as xihdui's window is; its sizes follow the font,
+so imguiscale scales it). Four tabs:
 
 - **Settings**: each fix on or off (texture compression, texture reuse, the faster encoder, light glare, model buffers)
   and the stall log with its threshold. The same actions as the commands; compression and reuse are remembered in
@@ -217,8 +247,9 @@ as a pass-through.
 each addon, three pairs of s seconds with it and s seconds without it (5 by default), loaded back each time; the
 median of the pairs' differences, with half their spread as that addon's noise. It reads the game thread's CPU time per frame,
 not the frame time, since with headroom the frame rate cap keeps that at the cap's whatever an addon costs. The
-addons are the ones the startup script loads (`scripts\xi.txt`), xiperf itself never; stand still somewhere busy while
-it runs. The results are ranked by what each saves and saved to `addons_<time>.txt`. A quiet spot (a Mog House) gives the
+addons are the ones Ashita has loaded (its addon manager), else the ones the startup script loads (`scripts\xi.txt`,
+then `default.txt`; another with `script=<file>` in `xiperf.cfg`), xiperf itself never; stand still somewhere busy
+while it runs. Unloading xiperf during the test loads back the addon that is out. The results are ranked by what each saves and saved to `addons_<time>.txt`. A quiet spot (a Mog House) gives the
 steadiest numbers.
 
 ## Commands
@@ -230,8 +261,9 @@ Every command also answers to `/xp`, the short form: `/xp` opens the window, `/x
 | `/xiperf` | The settings window |
 | `/xiperf status` | Status: blocks encoded per format, time spent, bump-map texels, address space, long frames logged |
 | `/xiperf off`, `/xiperf on` | Remove or restore the faster encoder and bump maps |
+| `/xiperf <switch>` | Any of the switches below with no `on` or `off`: says whether it is on |
 | `/xiperf compression off`, `/xiperf compression on` | Texture compression off (the default) or on, for textures created from now on; remembered in `xiperf.cfg` |
-| `/xiperf sample <ms>`, `/xiperf sample off` | Log frames longer than `<ms>` (default 50), or stop logging |
+| `/xiperf sample [ms]`, `/xiperf sample off` | Log frames longer than `ms` (50 at load; without a number, the last one set), or stop logging |
 | `/xiperf glare off`, `/xiperf glare on` | The light glare read back the game's way (waiting for the GPU), or without waiting (the default); not remembered |
 | `/xiperf buffers off`, `/xiperf buffers on` | The model vertex buffer locked the game's way (waiting), or without waiting (the default); not remembered |
 | `/xiperf sse off`, `/xiperf sse on` | Characters skinned with the game's x87 code, or its SSE code (the default); not remembered |
@@ -285,7 +317,10 @@ The test checks:
 - uninstalling leaves the code byte-identical;
 - the no-compression switch sets its values and restores the game's;
 - the bump maps match the game's code bit for bit;
-- the stall sampler finds a thread calling into Direct3D and ignores DXVK's own.
+- the stall sampler finds a thread calling into Direct3D and ignores DXVK's own;
+- on the device: texture reuse hands back only to the game's calls (this program stands for FFXiMain), also through a
+  stand-in `Ashita.dll` passing the call on and through the profile's hook, and not to another caller or to the
+  stand-in's own textures.
 
 ```
 .\install.ps1 [-Ashita <ashita folder>]

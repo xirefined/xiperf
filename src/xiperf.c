@@ -1,25 +1,28 @@
-// xiperf.dll (fastdxt until 2.0) - performance fixes for FFXI's main thread. This file: a fast replacement for the
-// software DXT (S3TC) block encoder that FFXI's statically
-// linked D3DX8 runs on its main thread whenever a texture loads (other players' gear, NPCs, zone
-// textures). That encoder (FFXiMain 0x2f2700-0x2f3800) works in x87 floats with error-diffusion
-// dithering and showed up as the in-world freeze in our stall sampler (500-700 ms in Jeuno).
+// xiperf.dll (fastdxt until 2.0) - performance fixes for FFXI's main thread, loaded by the Ashita addon
+// addons/xiperf (LuaJIT FFI). Each fix is a byte-checked change to the game's own code or a hook on top of
+// Direct3D's, made and undone on the game thread; each file is one fix:
+//   xiperf.c    the faster DXT encoder and bump maps, no compression, the stall sampler (this file)
+//   texpool.c   textures reused instead of made anew        glare.c     the light glare without waiting
+//   vblock.c    the model vertex buffer without waiting     sse.c       the game's SSE skinning on AMD CPUs
+//   netcache.c  the network adapters' table from a copy     profile.c   /xiperf profile
+//   chain.c     leaving vtable chains cleanly               util.c      shared helpers
 //
-// The three per-format block encoders D3DX calls through its codec object are redirected here:
+// This file. The software DXT (S3TC) block encoder FFXI's statically linked D3DX8 runs on its main thread
+// whenever a texture loads (FFXiMain 0x2f2700-0x2f3800: x87 floats, error-diffusion dithering; 500-700 ms freezes
+// in Jeuno) is replaced: the three per-format block encoders D3DX calls through its codec object jump here:
 //   0x2f379c  DXT1 encode(out, in)   (in = 16 texels of RGBA floats; alpha < 0.5 = transparent)
 //   0x2f37b4  DXT3 encode(out, in)   (DXT2's premultiplying wrapper calls this one)
 //   0x2f38c8  DXT5 encode(out, in)   (DXT4's wrapper calls this one)
 // Each returns 0 (S_OK). Same block format and memory use as before; only the encoder changes:
 // principal-axis endpoints refined by least squares, nearest-palette indices, no dithering.
-// Own implementation (written for this project; no third-party code).
+// Own implementation (written for this project; no third-party code). Also here: the bump-map generator
+// (0x1e0a0) replaced by an exact faster copy, the switch that turns texture compression off, and the stall sampler.
 //
-// Also: the bump-map generator (0x1e0a0) replaced by an exact faster copy, an optional switch that turns
-// texture compression off, and a stall sampler that logs where the game is during long frames. glare.c: the
-// light glare without waiting for the GPU. profile.c: whole-frame profiles.
-//
-// Exports (cdecl): xiperf_install(base) 1 = patched, 0 = not this FFXiMain build (nothing changed),
-// -1 = could not write; xiperf_uninstall(); xiperf_uncompressed(base, on); xiperf_stats(double[10]);
-// xiperf_frame(), xiperf_sampler_start(log, ms), xiperf_sampler_stop(), xiperf_long_frames();
-// xiperf_encode(fmt, out, in) for tests. Loaded by the Ashita addon addons/xiperf (LuaJIT FFI).
+// Exports (cdecl), from this file: xiperf_install(base) 1 = patched, 0 = not this FFXiMain build (nothing
+// changed), -1 = could not write; xiperf_uninstall(); xiperf_uncompressed(base, on); xiperf_stats(double[10]);
+// xiperf_frame() (at every Present); xiperf_sampler_start(log, ms), xiperf_sampler_stop(), xiperf_long_frames();
+// xiperf_encode(fmt, out, in) for tests. The others: xiperf_glare*, xiperf_texpool*, xiperf_vb*, xiperf_sse*,
+// xiperf_net*, xiperf_profile*, xiperf_thread_ms, xi_chain_next/xi_chain_relink (each in its file).
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <tlhelp32.h>
@@ -419,13 +422,9 @@ static void ResumeOthers(void) {
     for (int i = 0; i < g_nsusp; i++) { ResumeThread(g_susp[i]); CloseHandle(g_susp[i]); }
     g_nsusp = 0;
 }
-static void Write(uint8_t* at, const uint8_t* b, int n) {
-    DWORD old;
-    VirtualProtect(at, n, PAGE_EXECUTE_READWRITE, &old);
-    memcpy(at, b, n);
-    VirtualProtect(at, n, old, &old);
-    FlushInstructionCache(GetCurrentProcess(), at, n);
-}
+int xi_write(void* at, const void* b, int n);   // util.c
+int xi_looks_like_return(uint32_t v);
+#define Write xi_write
 
 EXPORT int xiperf_install(void* base) {
     if (g_installed) return 1;
@@ -459,8 +458,10 @@ EXPORT int xiperf_uninstall(void) {
     if (!g_installed) return 1;
     for (int attempt = 0; attempt < 50; attempt++) {
         if (SuspendOthersSites(g_base)) {
-            for (int i = 0; i < XN_SITES; i++)
-                if (g_base[kSites[i].rva] == 0xE9) Write(g_base + kSites[i].rva, kSites[i].orig, 5);
+            for (int i = 0; i < XN_SITES; i++) {   // (only xiperf's own jump: another tool's is left as it is)
+                uint8_t* at = g_base + kSites[i].rva;
+                if (at[0] == 0xE9 && at + 5 + *(const int32_t*)(at + 1) == (uint8_t*)kSites[i].fn) Write(at, kSites[i].orig, 5);
+            }
             ResumeOthers();
             g_installed = 0;
             return 1;
@@ -482,18 +483,27 @@ EXPORT int xiperf_uninstall(void) {
 // (2x for 16-bit), and FFXI is a 32-bit process (about 4 GB of address space; managed textures keep a
 // system-memory copy), so watch xiperf_stats out[5] in crowded zones. Only textures created after the
 // switch change. Code, so the game never rewrites it (unlike its compression settings).
-static const struct { uint32_t rva; uint8_t orig[8]; uint32_t plain; } kFormatSites[2] = {
-    { 0x39c68, { 0xc7, 0x44, 0x24, 0x1c, 0x44, 0x58, 0x54, 0x33 }, 0x15 },   // mov [esp+1Ch],'DXT3' -> A8R8G8B8
-    { 0x39cf9, { 0xc7, 0x44, 0x24, 0x20, 0x44, 0x58, 0x54, 0x31 }, 0x19 },   // mov [esp+20h],'DXT1' -> A1R5G5B5
+// Around each: before, `xor eax,eax; mov al,[esi+2Ah]; mov [esp+..],ecx; mov ecx,` (then a relocated address, not
+// checked); after, `mov [esp+..],eax; lea edx,[esp+..]; mov eax,[ecx+0Ch]; push 1; push edx`.
+static const struct { uint32_t rva; uint8_t orig[8]; uint32_t plain; uint8_t before[11], after[14]; } kFormatSites[2] = {
+    { 0x39c68, { 0xc7, 0x44, 0x24, 0x1c, 0x44, 0x58, 0x54, 0x33 }, 0x15,   // mov [esp+1Ch],'DXT3' -> A8R8G8B8
+      { 0x33, 0xc0, 0x8a, 0x46, 0x2a, 0x89, 0x4c, 0x24, 0x14, 0x8b, 0x0d },
+      { 0x89, 0x44, 0x24, 0x18, 0x8d, 0x54, 0x24, 0x1c, 0x8b, 0x41, 0x0c, 0x6a, 0x01, 0x52 } },
+    { 0x39cf9, { 0xc7, 0x44, 0x24, 0x20, 0x44, 0x58, 0x54, 0x31 }, 0x19,   // mov [esp+20h],'DXT1' -> A1R5G5B5
+      { 0x33, 0xc0, 0x8a, 0x46, 0x2a, 0x89, 0x4c, 0x24, 0x18, 0x8b, 0x0d },
+      { 0x89, 0x44, 0x24, 0x1c, 0x8d, 0x54, 0x24, 0x20, 0x8b, 0x41, 0x0c, 0x6a, 0x01, 0x52 } },
 };
 static int g_uncompressed = 0;
 static uint8_t* g_ubase = 0;
+int uncompressed_on(void) { return g_uncompressed; }   // (texpool.c: its budget)
 EXPORT int xiperf_uncompressed(void* base, int on) {
     uint8_t* b = base ? (uint8_t*)base : (uint8_t*)GetModuleHandleA("FFXiMain.dll");
     if (!b) return 0;
     if (!!on == g_uncompressed) return 1;
     if (on) {
-        for (int i = 0; i < 2; i++) if (memcmp(b + kFormatSites[i].rva, kFormatSites[i].orig, 8) != 0) return 0;   // not this build
+        for (int i = 0; i < 2; i++)   // not this build
+            if (memcmp(b + kFormatSites[i].rva, kFormatSites[i].orig, 8) || memcmp(b + kFormatSites[i].rva - 15, kFormatSites[i].before, 11) ||
+                memcmp(b + kFormatSites[i].rva + 8, kFormatSites[i].after, 14)) return 0;
         HMODULE self;
         GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)&xiperf_uncompressed, &self);
     } else {
@@ -539,15 +549,22 @@ EXPORT void xiperf_stats(double* out) {
 // ---- stall sampler ----
 // Names what the game thread is doing during a long frame, and what DXVK's own threads are doing at the
 // same time (the game sometimes waits for them: DXVK makes a D3D call wait when its worker thread has
-// too much queued). The addon calls xiperf_frame() at every Present; a background thread, once a frame
-// has run longer than half the threshold, pauses each watched thread about once a millisecond, copies
-// its instruction pointer and the top of its stack, and lets it go. While a thread is paused only kernel
-// calls are made (no allocation, no locks), so it cannot deadlock on a lock that thread holds. When the
-// frame ends and was over the threshold, the samples are written to the log per thread: where the code
-// was (module+offset, 16-byte buckets) and the commonest return addresses on the stack (the callers).
+// too much queued). The addon calls xiperf_frame() at every Present, which measures each frame; a background
+// thread, once a frame has run longer than half the threshold, pauses each watched thread about once a millisecond,
+// copies its instruction pointer and the top of its stack, and lets it go. While a thread is paused only kernel
+// calls are made (no allocation, no locks), so it cannot deadlock on a lock that thread holds. When the frame
+// ends and was over the threshold, the samples are written to the log per thread: where the code was
+// (module+offset, 16-byte buckets) and the commonest return addresses on the stack (the callers).
+// What it costs when nothing is long: the thread wakes at the system's timer tick (about 15.6 ms) to look at the
+// frame; only while it samples does it ask Windows for 1 ms ticks (timeBeginPeriod), and only until the frame ends.
+// At most one report every XS_REPORT_GAP ms (a zone load is a run of long frames: the next report says how many
+// were not written); past XS_LOG_MAX the log is moved to stalls.old.log (replacing the one before) and begun anew.
 #define XS_MAX_SAMPLES 2048
 #define XS_RETS 6
 #define XS_THREADS 16
+#define XS_REPORT_GAP 2000
+#define XS_LOG_MAX (1u << 20)
+#define XS_MODS_EVERY 5000   // an address in no known module: the module list taken again at most this often (ms)
 typedef struct { uint32_t eip; uint32_t ret[XS_RETS]; } StallSample;
 typedef struct { uint32_t base, size; char name[32]; } ModRange;
 typedef struct { HANDLE h; DWORD id; char name[64]; int n; StallSample s[XS_MAX_SAMPLES]; } Watched;
@@ -555,21 +572,28 @@ static Watched g_watch[XS_THREADS];   // [0] = the game thread, then DXVK's name
 static int g_nwatch = 0, g_nfixed = 0;
 static uint32_t g_d3d8Lo, g_d3d8Hi, g_d3d9Lo, g_d3d9Hi;
 static uint32_t g_stack[512];
-static ModRange g_mods[512];
+static ModRange g_mods[512];          // by base, for a binary search
 static int g_nmods = 0;
+static DWORD g_modsAt = 0;            // when they were taken (GetTickCount)
 static HANDLE g_samplerThread = 0;
 static volatile LONG g_samplerRun = 0;
 static volatile LONG64 g_frameStart = 0;
 static volatile LONG g_frameId = 0;
+static volatile LONG64 g_frameLen[16];   // each frame's length (counter ticks) as the game thread measured it, by id
 static double g_thresholdMs = 50.0;
 static char g_logPath[MAX_PATH];
 static volatile LONG g_longFrames = 0;
 
 static void Name(uint32_t a, char* out);
+static int CmpMod(const void* a, const void* b) {
+    uint32_t x = ((const ModRange*)a)->base, y = ((const ModRange*)b)->base;
+    return x < y ? -1 : x > y;
+}
 static void LoadModules(void) {
-    g_nmods = 0;
+    g_modsAt = GetTickCount();
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, GetCurrentProcessId());
     if (snap == INVALID_HANDLE_VALUE) return;
+    g_nmods = 0;
     MODULEENTRY32 me;
     me.dwSize = sizeof(me);
     for (BOOL ok = Module32First(snap, &me); ok && g_nmods < 512; ok = Module32Next(snap, &me)) {
@@ -579,6 +603,7 @@ static void LoadModules(void) {
         lstrcpynA(m->name, me.szModule, sizeof(m->name));
     }
     CloseHandle(snap);
+    qsort(g_mods, g_nmods, sizeof(ModRange), CmpMod);
     g_d3d8Lo = g_d3d8Hi = g_d3d9Lo = g_d3d9Hi = 0;
     for (int i = 0; i < g_nmods; i++) {
         if (!lstrcmpiA(g_mods[i].name, "d3d8.dll")) { g_d3d8Lo = g_mods[i].base; g_d3d8Hi = g_mods[i].base + g_mods[i].size; }
@@ -586,24 +611,17 @@ static void LoadModules(void) {
     }
 }
 static const ModRange* ModOf(uint32_t a) {
-    for (int i = 0; i < g_nmods; i++) if (a - g_mods[i].base < g_mods[i].size) return &g_mods[i];
-    return 0;
-}
-static int ReadSelf(uint32_t at, void* out, size_t n) {
-    SIZE_T got = 0;
-    return ReadProcessMemory(GetCurrentProcess(), (LPCVOID)(uintptr_t)at, out, n, &got) && got == n;
+    int lo = 0, hi = g_nmods - 1;
+    while (lo <= hi) {   // the last module starting at or below a
+        int mid = (lo + hi) / 2;
+        if (g_mods[mid].base <= a) lo = mid + 1; else hi = mid - 1;
+    }
+    return hi >= 0 && a - g_mods[hi].base < g_mods[hi].size ? &g_mods[hi] : 0;
 }
 // A value on the stack that points just past a call instruction in a loaded module.
 static int LooksLikeReturn(uint32_t v) {
-    if (!ModOf(v)) return 0;
-    uint8_t b[7];
-    if (!ReadSelf(v - 7, b, 7)) return 0;
-    if (b[2] == 0xE8) return 1;                                     // call rel32
-    if (b[1] == 0xFF && (b[2] & 0x38) == 0x10) return 1;            // call [mem] (6 bytes, e.g. FF 15)
-    if (b[4] == 0xFF && (b[5] & 0x38) == 0x10) return 1;            // call [reg+disp8] (3 bytes)
-    if (b[5] == 0xFF && (b[6] & 0x38) == 0x10) return 1;            // call reg / [reg] (2 bytes)
-    if (b[0] == 0xFF && (b[1] & 0x38) == 0x10) return 1;            // call [reg+disp32] (7 bytes)
-    return 0;
+    const ModRange* m = ModOf(v);
+    return m && v - m->base >= 7 && xi_looks_like_return(v);
 }
 
 // DXVK names its threads ("dxvk-cs", "dxvk-submit", ...): watch those besides the game thread.
@@ -720,7 +738,7 @@ static int AddCount(Count* t, int n, int cap, uint32_t key) {
 static int CmpCount(const void* a, const void* b) { return ((const Count*)b)->count - ((const Count*)a)->count; }
 static void Name(uint32_t a, char* out) {
     const ModRange* m = ModOf(a);
-    if (!m) { LoadModules(); m = ModOf(a); }
+    if (!m && GetTickCount() - g_modsAt >= XS_MODS_EVERY) { LoadModules(); m = ModOf(a); }   // (loaded since?)
     if (m) wsprintfA(out, "%s+0x%x", m->name, a - m->base);
     else wsprintfA(out, "0x%08x", a);
 }
@@ -754,14 +772,26 @@ static void WriteThread(HANDLE f, const Watched* w, const char* label, int codes
     }
     WriteFile(f, "\r\n", 2, &wr, 0);
 }
-static void Report(double ms) {
+// skipped: long frames since the last report that were not written (XS_REPORT_GAP)
+static void Report(double ms, int skipped) {
+    WIN32_FILE_ATTRIBUTE_DATA fa;
+    if (GetFileAttributesExA(g_logPath, GetFileExInfoStandard, &fa) && (fa.nFileSizeHigh || fa.nFileSizeLow > XS_LOG_MAX)) {
+        char old[MAX_PATH + 8];
+        lstrcpynA(old, g_logPath, MAX_PATH);
+        int n = lstrlenA(old);
+        if (n > 4 && !lstrcmpiA(old + n - 4, ".log")) old[n - 4] = 0;
+        lstrcatA(old, ".old.log");
+        MoveFileExA(g_logPath, old, MOVEFILE_REPLACE_EXISTING);
+    }
     HANDLE f = CreateFileA(g_logPath, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_ALWAYS, 0, 0);
     if (f == INVALID_HANDLE_VALUE) return;
-    char line[128], label[96];
+    char line[160], label[96];
     SYSTEMTIME st;
     GetLocalTime(&st);
     DWORD wr;
-    int len = wsprintfA(line, "[%02d:%02d:%02d] long frame %d ms\r\n", st.wHour, st.wMinute, st.wSecond, (int)ms);
+    int len = skipped ? wsprintfA(line, "[%02d:%02d:%02d] long frame %d ms (%d more since the last one written, not written)\r\n",
+                                  st.wHour, st.wMinute, st.wSecond, (int)ms, skipped)
+                      : wsprintfA(line, "[%02d:%02d:%02d] long frame %d ms\r\n", st.wHour, st.wMinute, st.wSecond, (int)ms);
     WriteFile(f, line, len, &wr, 0);
     WriteThread(f, &g_watch[0], "  game thread", 8, 10);
     for (int i = 1; i < g_nwatch; i++) {
@@ -779,18 +809,22 @@ static DWORD WINAPI SamplerMain(LPVOID p) {
     const double perMs = (double)fq.QuadPart / 1000.0;
     LONG cur = g_frameId;
     LONG64 curStart = g_frameStart;
-    DWORD lastScan = GetTickCount();
-    int scanned = 0;
-    timeBeginPeriod(1);
+    DWORD lastScan = GetTickCount(), lastReport = 0;
+    int scanned = 0, fine = 0, skipped = 0;   // (fine: 1 ms timer ticks asked for, while sampling)
     while (g_samplerRun) {
         Sleep(1);
         LONG id = g_frameId;
         LONG64 start = g_frameStart;
         if (id != cur) {   // that frame ended
-            // Only one frame boundary may have passed: if this thread was held up (rescanning threads, or
-            // the OS did not run it), several short frames went by and their sum is not one long frame.
-            double ms = (double)(start - curStart) / perMs;
-            if (id == cur + 1 && ms >= g_thresholdMs && g_watch[0].n > 0) { InterlockedIncrement(&g_longFrames); Report(ms); }
+            if (fine) { timeEndPeriod(1); fine = 0; }
+            // its length as the game thread measured it (this thread may have been held up, and seen several
+            // frames end at once: their sum is not one long frame)
+            double ms = id - cur <= 15 ? (double)g_frameLen[cur & 15] / perMs : 0;
+            if (ms >= g_thresholdMs && g_watch[0].n > 0) {
+                InterlockedIncrement(&g_longFrames);
+                if (!lastReport || GetTickCount() - lastReport >= XS_REPORT_GAP) { Report(ms, skipped); skipped = 0; lastReport = GetTickCount(); }
+                else skipped++;
+            }
             DropD3dCallers();
             for (int i = 0; i < g_nwatch; i++) g_watch[i].n = 0;
             scanned = 0;
@@ -801,11 +835,12 @@ static DWORD WINAPI SamplerMain(LPVOID p) {
         LARGE_INTEGER now;
         QueryPerformanceCounter(&now);
         if ((double)(now.QuadPart - curStart) / perMs >= g_thresholdMs * 0.5) {
+            if (!fine) { timeBeginPeriod(1); fine = 1; }
             if (!scanned) { scanned = 1; FindD3dCallers(); }
             for (int i = 0; i < g_nwatch; i++) TakeSample(&g_watch[i]);
         }
     }
-    timeEndPeriod(1);
+    if (fine) timeEndPeriod(1);
     return 0;
 }
 
@@ -817,12 +852,25 @@ EXPORT void xiperf_frame(void) {
     profile_frame();
     LARGE_INTEGER t;
     QueryPerformanceCounter(&t);
+    if (g_frameStart) g_frameLen[g_frameId & 15] = t.QuadPart - g_frameStart;   // (before the id moves on)
     g_frameStart = t.QuadPart;
     InterlockedIncrement(&g_frameId);
 }
-// Call from the game thread: it is the one sampled. threshold in ms; log appended to logPath.
+// The sampler's thread and the threads it watched let go of (once the thread has ended).
+static void SamplerClose(void) {
+    if (g_samplerThread) CloseHandle(g_samplerThread);
+    g_samplerThread = 0;
+    for (int i = 0; i < g_nwatch; i++) CloseHandle(g_watch[i].h);
+    g_nwatch = g_nfixed = 0;
+}
+// Call from the game thread: it is the one sampled. threshold in ms; log appended to logPath. 0: not started (also
+// while a sampler stopped before is still finishing).
 EXPORT int xiperf_sampler_start(const char* logPath, int thresholdMs) {
     if (g_samplerRun) return 1;
+    if (g_samplerThread) {   // its stop's wait ran out: its handles are its own until it has ended
+        if (WaitForSingleObject(g_samplerThread, 0) != WAIT_OBJECT_0) return 0;
+        SamplerClose();
+    }
     lstrcpynA(g_logPath, logPath, MAX_PATH);
     g_thresholdMs = thresholdMs > 5 ? thresholdMs : 50;
     if (!DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &g_watch[0].h,
@@ -838,16 +886,14 @@ EXPORT int xiperf_sampler_start(const char* logPath, int thresholdMs) {
     xiperf_frame();
     g_samplerRun = 1;
     g_samplerThread = CreateThread(0, 0, SamplerMain, 0, 0, 0);
-    return g_samplerThread != 0;
+    if (!g_samplerThread) { g_samplerRun = 0; SamplerClose(); return 0; }
+    return 1;
 }
 EXPORT void xiperf_sampler_stop(void) {
     if (!g_samplerRun) return;
     g_samplerRun = 0;
-    WaitForSingleObject(g_samplerThread, 2000);
-    CloseHandle(g_samplerThread);
-    for (int i = 0; i < g_nwatch; i++) CloseHandle(g_watch[i].h);
-    g_nwatch = 0;
-    g_samplerThread = 0;
+    // Not ended within 2 s (writing a report to a slow disk, say): its thread and the watched threads' handles are
+    // left to it, closed by the next start once it has ended (which refuses until then).
+    if (WaitForSingleObject(g_samplerThread, 2000) == WAIT_OBJECT_0) SamplerClose();
 }
 EXPORT int xiperf_long_frames(void) { return g_longFrames; }
-EXPORT int xiperf_watched_threads(void) { return g_nwatch; }

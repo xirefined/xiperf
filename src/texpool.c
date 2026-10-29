@@ -22,6 +22,25 @@
 // alike), so the game's last Release can come while it is bound; the device lets go of it later by itself, without
 // the hooked Release. The table of noted textures is cleared when it fills (such textures leave stale addresses in
 // it): a texture no longer noted is just let go of as before.
+//
+// Only the game's own textures (2.23). The hooked CreateTexture serves every caller in the process: Ashita's fonts
+// and primitives and other addons (xihdui, ximap) make textures through the same device, and may not write every level
+// of a new one. So a texture is handed back, or noted (so kept when let go of), only when the game asked for it: the
+// call came from FFXiMain.dll's code (xiperf_texpool_from sets other code, for the tests). The return address of the
+// call that reached the hook says so; while that is in code that only passes the call on (xiperf's own profile hook
+// above this one, Ashita's device, which the game's calls go through before the real one, or a DLL of the chain
+// protocol: xihdui, ximap), the return address of the call that reached that is looked for up the stack: a return
+// address after a call, with the request's own arguments (size, levels, usage, format, pool: all six) above it, as a
+// hook passing the call on gives them. (All six: the argument slots a caller pushed for an earlier call stay on the
+// stack, and a call with fewer arguments made from the same place sits under most of them.) Any other caller's calls
+// go straight through. Ashita's device is a stand-in in the tests (tests/fake_ashita.c).
+//
+// The pool's budget is TP_BYTES with compression on, TP_BYTES_PLAIN with it off (uncompressed textures are 4x the
+// size, in a 32-bit process; a managed texture also keeps a copy in system memory), and nothing is kept while the
+// process's address space is more than TP_AS_FULL used (what is kept is let go of then).
+//
+// xiperf_texpool_generation() counts the textures handed back out: an addon that keeps texture pointers (a cache
+// by address) can clear it when the count moves, since one it knew may now be another texture at the same address.
 #include <windows.h>
 #include <d3d8.h>
 #include <stdint.h>
@@ -30,10 +49,16 @@
 #define EXPORT __declspec(dllexport)
 void chain_register(void* hook, void** next);                         // chain.c
 int xi_leave(void** vtbl, int slot, void* hook, void* next);
+int xi_write(void* at, const void* b, int n);                         // util.c
+int xi_looks_like_return(uint32_t v);
+int uncompressed_on(void);                                            // xiperf.c
 #define TP_KINDS 32
 #define TP_PER_KIND 48
 #define TP_BYTES (48u << 20)
+#define TP_BYTES_PLAIN (24u << 20)
+#define TP_AS_FULL 0.80
 #define TP_NOTED 8192
+#define TP_SCAN 4096   // stack words looked through for the call a hook passed on
 
 typedef HRESULT(__stdcall* CreateTex_t)(IDirect3DDevice8*, UINT, UINT, UINT, DWORD, D3DFORMAT, D3DPOOL, IDirect3DTexture8**);
 typedef ULONG(__stdcall* Ref_t)(IDirect3DTexture8*);
@@ -51,7 +76,60 @@ static Ref_t g_release_orig, g_addref;
 static int g_on;
 static IDirect3DDevice8* g_dev;
 static uint32_t g_bytes;
-static double g_made, g_reused, g_kept, g_let_go;
+static double g_made, g_reused, g_kept, g_let_go, g_others;
+static volatile LONG g_generation;
+static uintptr_t g_from_lo, g_from_hi;   // the game's code: FFXiMain.dll's image (or what xiperf_texpool_from set)
+
+// 2 the game's code, 1 code that passes the call on (a hook), 0 any other (by its module; the last few remembered)
+static int CodeKind(uint32_t a) {
+    static uint32_t ca[16]; static uint8_t ck[16];
+    if (a - g_from_lo < g_from_hi - g_from_lo) return 2;
+    unsigned i = (a >> 2) & 15;
+    if (ca[i] == a) return ck[i];
+    int k = 0;
+    HMODULE m = NULL, self = NULL;
+    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)&CodeKind, &self);
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)(uintptr_t)a, &m) && m) {
+        char p[MAX_PATH];
+        DWORD n = GetModuleFileNameA(m, p, MAX_PATH);
+        const char* b = p + n;
+        while (b > p && b[-1] != '\\' && b[-1] != '/') b--;
+        k = m == self || GetProcAddress(m, "xi_chain_next") || (n && !lstrcmpiA(b, "Ashita.dll"));
+    }
+    ca[i] = a; ck[i] = (uint8_t)k;
+    return k;
+}
+// Did the game ask for this texture? args: the hook's own arguments (dev, w, h, levels, usage, format, pool, out),
+// its return address just below them.
+static __attribute__((noinline)) int FromGame(const uint32_t* args) {
+    int k = CodeKind(args[-1]);
+    if (k != 1) return k == 2;
+    uintptr_t top;
+    __asm__ ("movl %%fs:4, %0" : "=r"(top));   // (the thread's stack base, from its TEB)
+    const uint32_t* p = args + 8;
+    const uint32_t* end = (uintptr_t)(p + TP_SCAN) < top - 32 ? p + TP_SCAN : (const uint32_t*)(top - 32);
+    for (; p < end; p++) {   // p[0] a return address, p[1] the object called, p[2..7] the request
+        int same = 0;
+        for (int i = 1; i <= 6; i++) same += p[i + 1] == args[i];
+        if (same < 6 || !xi_looks_like_return(p[0])) continue;
+        if ((k = CodeKind(p[0])) != 1) return k == 2;
+        p += 8;
+    }
+    return 0;
+}
+static uint32_t Budget(void) { return uncompressed_on() ? TP_BYTES_PLAIN : TP_BYTES; }
+// the process's address space more than TP_AS_FULL used (asked of Windows at most once a second)
+static int SpaceLow(void) {
+    static DWORD at; static int low;
+    DWORD now = GetTickCount();
+    if (!at || now - at >= 1000) {
+        MEMORYSTATUSEX m;
+        m.dwLength = sizeof m;
+        at = now | 1;
+        if (GlobalMemoryStatusEx(&m) && m.ullTotalVirtual) low = (double)(m.ullTotalVirtual - m.ullAvailVirtual) > TP_AS_FULL * (double)m.ullTotalVirtual;
+    }
+    return low;
+}
 
 static unsigned Slot(IDirect3DTexture8* t) { return (unsigned)(((uintptr_t)t >> 4) * 2654435761u) % TP_NOTED; }
 static Noted* FindNoted(IDirect3DTexture8* t, int add) {
@@ -85,9 +163,9 @@ static uint32_t Bytes(UINT w, UINT h, UINT lv, D3DFORMAT f) {
     for (UINT i = 0; i < lv && (w || h); i++) { b += (uint64_t)(w ? w : 1) * (h ? h : 1) * bpp8 / 8; w >>= 1; h >>= 1; }
     return (uint32_t)b;
 }
-// the kind a request (or a texture) is, -1 if not one kept
+// the kind a request (or a texture) is; -1 if not one yet (or no room for another), -2 if never one kept
 static int KindOf(UINT w, UINT h, UINT lv_req, DWORD usage, D3DFORMAT fmt, D3DPOOL pool, int add) {
-    if (pool != D3DPOOL_MANAGED || usage || w < 32 || h < 32 || w > 512 || h > 512) return -1;
+    if (pool != D3DPOOL_MANAGED || usage || w < 32 || h < 32 || w > 512 || h > 512) return -2;
     for (int i = 0; i < g_nkinds; i++)
         if (g_kinds[i].w == w && g_kinds[i].h == h && g_kinds[i].lv_req == lv_req && g_kinds[i].fmt == fmt) return i;
     if (!add || g_nkinds >= TP_KINDS) return -1;
@@ -123,7 +201,7 @@ static ULONG __stdcall tp_release(IDirect3DTexture8* t) {
         g_release_orig(t);
         if (c == 2) {
             Kind* k = &g_kinds[n->kind];
-            if (Matches(t, k) && k->n < TP_PER_KIND && g_bytes + k->bytes <= TP_BYTES && !Bound(t)) {
+            if (Matches(t, k) && k->n < TP_PER_KIND && g_bytes + k->bytes <= Budget() && !SpaceLow() && !Bound(t)) {
                 k->t[k->n++] = t;                   // kept: still alive, the reference the game let go of ours now
                 g_bytes += k->bytes;
                 g_kept++;
@@ -136,9 +214,21 @@ static ULONG __stdcall tp_release(IDirect3DTexture8* t) {
     return g_release_orig(t);
 }
 
+// kept textures let go of until the pool is down to limit bytes
+static void LetGoTo(uint32_t limit) {
+    for (int i = 0; i < g_nkinds && g_bytes > limit; i++) {
+        Kind* k = &g_kinds[i];
+        while (k->n > 0 && g_bytes > limit) { IDirect3DTexture8* t = k->t[--k->n]; g_bytes -= k->bytes; Forget(t); g_release_orig(t); g_let_go++; }
+    }
+}
+
 static HRESULT __stdcall tp_create(IDirect3DDevice8* dev, UINT w, UINT h, UINT lv, DWORD usage, D3DFORMAT fmt, D3DPOOL pool, IDirect3DTexture8** out) {
     if (!g_on || !out) return g_create_orig(dev, w, h, lv, usage, fmt, pool, out);
-    int ki = KindOf(w, h, lv, usage, fmt, pool, 1);
+    int ki = -1;
+    if (KindOf(w, h, lv, usage, fmt, pool, 0) != -2) {   // a kind kept: the game's call, or straight through
+        if (FromGame((const uint32_t*)__builtin_frame_address(0) + 2)) ki = KindOf(w, h, lv, usage, fmt, pool, 1); else g_others++;
+    }
+    if (g_bytes && (SpaceLow() || g_bytes > Budget())) LetGoTo(SpaceLow() ? 0 : Budget());
     if (ki >= 0) {
         Kind* k = &g_kinds[ki];
         while (k->n > 0) {
@@ -151,6 +241,7 @@ static HRESULT __stdcall tp_create(IDirect3DDevice8* dev, UINT w, UINT h, UINT l
             if (n) n->kind = ki;
             *out = t;                               // its one reference the game's again
             g_reused++;
+            InterlockedIncrement(&g_generation);
             return D3D_OK;
         }
     }
@@ -161,12 +252,8 @@ static HRESULT __stdcall tp_create(IDirect3DDevice8* dev, UINT w, UINT h, UINT l
         g_tvt = *(void***)*out;
         g_addref = (Ref_t)g_tvt[1];
         g_release_orig = (Ref_t)g_tvt[2];
-        DWORD old;
-        if (VirtualProtect(&g_tvt[2], sizeof(void*), PAGE_EXECUTE_READWRITE, &old)) {
-            g_tvt[2] = (void*)tp_release;
-            chain_register((void*)tp_release, (void**)&g_release_orig);
-            VirtualProtect(&g_tvt[2], sizeof(void*), old, &old);
-        }
+        void* fn = (void*)tp_release;
+        if (xi_write(&g_tvt[2], &fn, sizeof fn)) chain_register((void*)tp_release, (void**)&g_release_orig);
     }
     if (ki >= 0 && *(void***)*out == g_tvt) {
         Kind* k = &g_kinds[ki];
@@ -177,12 +264,6 @@ static HRESULT __stdcall tp_create(IDirect3DDevice8* dev, UINT w, UINT h, UINT l
     return hr;
 }
 
-static void Put(void** vt, int i, void* fn) {
-    DWORD old;
-    if (!VirtualProtect(&vt[i], sizeof(void*), PAGE_EXECUTE_READWRITE, &old)) return;
-    vt[i] = fn;
-    VirtualProtect(&vt[i], sizeof(void*), old, &old);
-}
 // on 1 / off 0, for the game's device (its IDirect3DDevice8). Off lets go of every texture kept; the hooks come out
 // of the vtables when still on top (else they stay, passing straight through). Returns 1, or 0 without a device.
 EXPORT int xiperf_texpool(void* dev, int on) {
@@ -191,10 +272,15 @@ EXPORT int xiperf_texpool(void* dev, int on) {
         if (!dev) return 0;
         HMODULE self;
         GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)&xiperf_texpool, &self);
+        if (!g_from_hi) {   // the game's code: FFXiMain.dll's image
+            const uint8_t* g = (const uint8_t*)GetModuleHandleA("FFXiMain.dll");
+            if (g) { g_from_lo = (uintptr_t)g; g_from_hi = g_from_lo + ((const IMAGE_NT_HEADERS*)(g + ((const IMAGE_DOS_HEADER*)g)->e_lfanew))->OptionalHeader.SizeOfImage; }
+        }
         if (!g_dvt) {
             g_dvt = *(void***)dev;
             g_create_orig = (CreateTex_t)g_dvt[20];
-            Put(g_dvt, 20, (void*)tp_create);
+            void* fn = (void*)tp_create;
+            xi_write(&g_dvt[20], &fn, sizeof fn);
             chain_register((void*)tp_create, (void**)&g_create_orig);
         }
         g_dev = (IDirect3DDevice8*)dev;
@@ -215,10 +301,19 @@ EXPORT int xiperf_texpool(void* dev, int on) {
     return 1;
 }
 double texpool_reused(void) { return g_reused; }   // (profile.c: was a CreateTexture handed one back?)
-// out[0] on, [1] textures made, [2] handed back from the pool, [3] kept for later, [4] let go of (pool full or not
-// matching), [5] in the pool now, [6] its MB (pass at least 7 doubles)
+// The code whose CreateTexture calls are the game's, served from the pool: [lo, lo + size). FFXiMain.dll's image
+// unless set (the tests set their own program's).
+EXPORT void xiperf_texpool_from(void* lo, unsigned size) { g_from_lo = (uintptr_t)lo; g_from_hi = g_from_lo + size; }
+// How many textures have been handed back out of the pool so far: when it moves, a texture address seen before may
+// now be another texture (for an addon's cache of textures by address).
+EXPORT unsigned xiperf_texpool_generation(void) { return (unsigned)g_generation; }
+// out[0] on, [1] textures made, [2] handed back from the pool, [3] kept for later, [4] let go of (pool full, not
+// matching, or the address space low), [5] in the pool now, [6] its MB, [7] calls of a kind kept that were not the
+// game's (passed straight through), [8] the pool's budget in MB, [9] 1 while nothing is kept because the address
+// space is low (pass at least 10 doubles)
 EXPORT void xiperf_texpool_stats(double* out) {
     int n = 0;
     for (int i = 0; i < g_nkinds; i++) n += g_kinds[i].n;
     out[0] = g_on; out[1] = g_made; out[2] = g_reused; out[3] = g_kept; out[4] = g_let_go; out[5] = n; out[6] = g_bytes / 1048576.0;
+    out[7] = g_others; out[8] = Budget() / 1048576.0; out[9] = SpaceLow();
 }

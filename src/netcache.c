@@ -26,11 +26,11 @@ static GetIfTable_t g_real;             // entry + 2: the function past the hotp
 static int g_on;
 static CRITICAL_SECTION g_cs; static int g_cs_init;
 static uint8_t* g_copy; static ULONG g_copy_size; static BOOL g_copy_order; static DWORD g_copy_ret = ~0u;
-static volatile LONG g_run; static HANDLE g_thread;
+static volatile LONG g_gen; static HANDLE g_thread;   // the refresher runs while g_gen is still the one it was given
 static double g_served, g_direct, g_refreshed;
 static uint8_t g_saved[7];             // the 5 spare bytes and the 2 at the entry, as they were
 
-static void refresh(void) {
+static void refresh(LONG gen) {
     ULONG size = g_copy_size ? g_copy_size : 4096;
     for (int tries = 0; tries < 3; tries++) {
         uint8_t* buf = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, size);
@@ -43,6 +43,7 @@ static void refresh(void) {
             if (need <= size) got = need;
         }
         EnterCriticalSection(&g_cs);
+        if (g_gen != gen) { LeaveCriticalSection(&g_cs); HeapFree(GetProcessHeap(), 0, buf); return; }   // (turned off meanwhile)
         uint8_t* old = g_copy;
         g_copy = r == NO_ERROR ? buf : NULL; g_copy_size = r == NO_ERROR ? got : 0; g_copy_ret = r;
         LeaveCriticalSection(&g_cs);
@@ -52,9 +53,9 @@ static void refresh(void) {
         return;
     }
 }
-static DWORD WINAPI refresher(void* unused) {
-    (void)unused;
-    while (g_run) { refresh(); for (int i = 0; i < NC_EVERY / 50 && g_run; i++) Sleep(50); }
+static DWORD WINAPI refresher(void* p) {
+    const LONG gen = (LONG)(intptr_t)p;
+    while (g_gen == gen) { refresh(gen); for (int i = 0; i < NC_EVERY / 50 && g_gen == gen; i++) Sleep(50); }
     return 0;
 }
 
@@ -75,14 +76,8 @@ static DWORD WINAPI nc_GetIfTable(PMIB_IFTABLE table, PULONG size, BOOL order) {
     return g_real(table, size, order);
 }
 
-static int Write(uint8_t* at, const uint8_t* b, int n) {
-    DWORD old;
-    if (!VirtualProtect(at, n, PAGE_EXECUTE_READWRITE, &old)) return 0;
-    memcpy(at, b, n);
-    VirtualProtect(at, n, old, &old);
-    FlushInstructionCache(GetCurrentProcess(), at, n);
-    return 1;
-}
+int xi_write(void* at, const void* b, int n);   // util.c
+#define Write xi_write
 
 // on 1 / off 0. Returns 1 done, 0 when GetIfTable is not there or not hotpatchable (nothing changed).
 EXPORT int xiperf_net(int on) {
@@ -94,8 +89,15 @@ EXPORT int xiperf_net(int on) {
             Write(g_entry, g_saved + 5, 2);
             Write(g_entry - 5, g_saved, 5);
         }
-        g_run = 0;
+        // the thread stopped: one still inside Windows' call after 2 s ends by itself, changing nothing (its
+        // generation is gone), so a new one can start at once; then the copy let go of
+        InterlockedIncrement(&g_gen);
         if (g_thread) { WaitForSingleObject(g_thread, 2000); CloseHandle(g_thread); g_thread = NULL; }
+        EnterCriticalSection(&g_cs);
+        uint8_t* old = g_copy;
+        g_copy = NULL; g_copy_size = 0; g_copy_ret = ~0u;
+        LeaveCriticalSection(&g_cs);
+        if (old) HeapFree(GetProcessHeap(), 0, old);
         return 1;
     }
     if (g_on) return 1;
@@ -112,13 +114,17 @@ EXPORT int xiperf_net(int on) {
     g_real = (GetIfTable_t)(void*)(e + 2);
     memcpy(g_saved, e - 5, 7);
     g_copy_order = FALSE;
-    g_run = 1;
-    g_thread = CreateThread(NULL, 0, refresher, NULL, 0, NULL);
+    g_thread = CreateThread(NULL, 0, refresher, (void*)(intptr_t)InterlockedIncrement(&g_gen), 0, NULL);
     uint8_t j[5] = { 0xE9 };
     int32_t rel = (int32_t)((uint8_t*)nc_GetIfTable - e);   // (from the spare bytes' end, which is the entry)
     memcpy(j + 1, &rel, 4);
     uint8_t s[2] = { 0xEB, 0xF9 };                            // jmp short -7: to the spare bytes
-    if (!Write(e - 5, j, 5) || !Write(e, s, 2)) { Write(e - 5, g_saved, 5); g_run = 0; return 0; }
+    if (!Write(e - 5, j, 5) || !Write(e, s, 2)) {
+        Write(e - 5, g_saved, 5);
+        InterlockedIncrement(&g_gen);
+        if (g_thread) { CloseHandle(g_thread); g_thread = NULL; }
+        return 0;
+    }
     g_on = 1;
     return 1;
 }

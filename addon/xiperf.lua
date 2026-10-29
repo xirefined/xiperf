@@ -12,6 +12,7 @@
 *   /xiperf                the settings window (xiperf_ui.lua): each fix on or off, a live readout, a profile
 *   /xiperf status         status in the chat log: blocks encoded, address space, what each fix has done
 *   /xiperf off | on       remove / put back the faster encoder
+*   A switch with no on or off after it says whether it is on.
 *   /xiperf compression off | on   (remembered in xiperf.cfg; off by default)
 *                           off: no texture compression for textures created from now on (sharper, shorter
 *                           loading freezes, 4x the memory per texture; FFXI is 32-bit: watch the address
@@ -24,20 +25,22 @@
 *                           2000s CPU detection only picks on Intel CPUs (not remembered)
 *   /xiperf net off | on   the network adapters' table (the Network window's numbers) asked of Windows each time /
 *                           from a copy refreshed twice a second off the game's thread (the default; not remembered)
-*   /xiperf sample <ms> | off
-*                           log frames longer than <ms> (default 50) to stalls.log, or stop
+*   /xiperf sample [ms] | off
+*                           log frames longer than ms (50 at load; without a number, the last one set) to
+*                           stalls.log (moved to stalls.old.log past 1 MB), or stop
 *   /xiperf profile [s]    where the game's time goes and how even the frames are, over s seconds (default 30), to profile_<time>.txt
 *   /xiperf addons [s] [names]   what each addon costs the game's thread: for each addon in turn, three pairs of s
 *                           seconds with it and s without it (default 5; settling 2 s after unloading, 3 s after
-*                           loading back); the median CPU time per frame saved without it, and the pairs' spread. The addons: those your
-*                           startup script loads (scripts\xi.txt), or the names given; xiperf itself is never unloaded.
+*                           loading back); the median CPU time per frame saved without it, and the pairs' spread. The addons: those
+*                           loaded now (else those your startup script loads: scripts\xi.txt, or script=<file> in
+*                           xiperf.cfg), or the names given; xiperf itself is never unloaded. Unloading xiperf stops it.
 *                           Stand still somewhere busy while it runs. /xiperf addons stop: stop (the one out loaded back).
 *   /xiperf mark <label>   a timestamped label (and the draw distances) in marks.log, for setting sweeps
 --]]
 
 addon.name      = 'xiperf';
 addon.author    = 'petreman';
-addon.version   = '2.22';
+addon.version   = '2.23';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU, textures reused, a stall sampler and a profiler.';
 addon.link      = 'https://github.com/petreman/xiperf';
 
@@ -79,7 +82,9 @@ local log = dir .. '\\stalls.log';
 local cfg = dir .. '\\xiperf.cfg';
 
 -- The remembered choices (xiperf.cfg, one key=value a line): texture compression (off unless turned on; before 2.3
--- the file said uncompressed=0 for compression on) and texture reuse (on unless turned off).
+-- the file said uncompressed=0 for compression on), texture reuse (on unless turned off), and the startup script the
+-- addon test reads when Ashita cannot list the addons loaded (script=<file in scripts\>, xi.txt then default.txt
+-- unless set; written by hand).
 local function read_cfg()
     local f = io.open(cfg, 'r');
     local t = '';
@@ -87,12 +92,14 @@ local function read_cfg()
     return {
         compression = t:find('compression=on', 1, true) ~= nil or t:find('uncompressed=0', 1, true) ~= nil,
         reuse = t:find('reuse=off', 1, true) == nil,
+        script = t:match('script=([^\r\n]+)'),
     };
 end
 local function save_cfg(c)
     local f = io.open(cfg, 'w');
     if (f ~= nil) then
         f:write(('compression=%s\nreuse=%s\n'):fmt(c.compression and 'on' or 'off', c.reuse and 'on' or 'off'));
+        if (c.script ~= nil) then f:write(('script=%s\n'):fmt(c.script)); end
         f:close();
     end
 end
@@ -206,11 +213,24 @@ end
 local at = { running = false };
 local AT_PAIRS = 3;
 local function cm(c) AshitaCore:GetChatManager():QueueCommand(-1, c); end
--- the addons the startup script loads (its /addon load lines), xiperf left out
+-- the addons to test, xiperf left out: those Ashita has loaded now (its addon manager), else those the startup script
+-- loads (its /addon load lines: script= in xiperf.cfg, else xi.txt, else default.txt). Returns them and where from.
+local function loaded_addons()
+    local out, seen = {}, {};
+    local ok = pcall(function ()
+        local am = AshitaCore:GetAddonManager();
+        for i = 0, am:Count() do   -- (0- or 1-based: both read, each name once)
+            local n = am:Get(i);
+            if (type(n) == 'string' and n ~= '' and n:lower() ~= 'xiperf' and not seen[n:lower()]) then out[#out + 1] = n; seen[n:lower()] = true; end
+        end
+    end);
+    return ok and out or {};
+end
 local function script_addons()
     local base = AshitaCore:GetInstallPath():gsub('[\\/]+$', '');
-    local out, seen = {}, {};
-    for _, s in ipairs({ 'xi.txt', 'default.txt' }) do
+    local c = read_cfg();
+    for _, s in ipairs(c.script ~= nil and { c.script } or { 'xi.txt', 'default.txt' }) do
+        local out, seen = {}, {};
         local f = io.open(base .. '\\scripts\\' .. s, 'r');
         if (f ~= nil) then
             for line in f:lines() do
@@ -218,19 +238,25 @@ local function script_addons()
                 if (n ~= nil and n:lower() ~= 'xiperf' and not seen[n:lower()]) then out[#out + 1] = n; seen[n:lower()] = true; end
             end
             f:close();
-            if (#out > 0) then break; end
+            if (#out > 0) then return out, 'scripts\\' .. s; end
         end
     end
-    return out;
+    return {}, 'scripts\\' .. (c.script or 'xi.txt');
 end
 at.list = nil;
-function at.names() if (at.list == nil) then at.list = script_addons(); end return at.list; end
+function at.names()
+    if (at.list == nil) then
+        at.list = loaded_addons(); at.source = 'loaded now';
+        if (#at.list == 0) then at.list, at.source = script_addons(); end
+    end
+    return at.list;
+end
 function at.estimate(secs) return #at.names() * AT_PAIRS * (2 * secs + 6); end
 function act.addons(secs, names)
     if (at.running) then return 'The addon test is already running (/xiperf addons stop).'; end
     secs = math.max(3, math.min(60, math.floor(tonumber(secs) or 5)));
     local list = names or at.names();
-    if (#list == 0) then return 'No addons to test: none in scripts\\xi.txt, and none named.'; end
+    if (#list == 0) then return ('No addons to test: none in %s, and none named.'):fmt(at.source or 'the startup script'); end
     at.phases = {};
     for _, n in ipairs(list) do
         for c = 1, AT_PAIRS do
@@ -254,13 +280,12 @@ function at.tick(t, dt)
     local ph = at.phases[at.idx];
     if (ph == nil) then return; end
     if (at.step == 'settle') then
-        if (t >= at.t_end) then at.step = 'measure'; at.t_end = t + at.secs; at.n = 0; at.sum = 0; at.c0 = lib.xiperf_thread_ms(); at.dts = {}; end
+        if (t >= at.t_end) then at.step = 'measure'; at.t_end = t + at.secs; at.n = 0; at.sum = 0; at.c0 = lib.xiperf_thread_ms(); end
     elseif (at.step == 'measure') then
-        at.n = at.n + 1; at.sum = at.sum + dt; at.dts[#at.dts + 1] = dt;
+        at.n = at.n + 1; at.sum = at.sum + dt;
         if (t >= at.t_end) then
             ph.cpu = (lib.xiperf_thread_ms() - at.c0) / math.max(1, at.n);
             ph.frame = at.sum / math.max(1, at.n);
-            table.sort(at.dts); ph.p99 = at.dts[math.max(1, math.floor(#at.dts * 0.99))] or 0;
             if (ph.kind == 'without') then cm('/addon load ' .. ph.name); at.step = 'back'; at.t_end = t + 3;
             else at.next_phase(); end
         end
@@ -325,39 +350,39 @@ function at.status()
     return ('%s (%d of %d), about %d s left'):fmt(ph and ph.label or '', at.idx, #at.phases, math.max(0, math.ceil(at.ends_all - now())));
 end
 
--- The live readout: frame times measured at each Present (the last 5 s kept), and the fixes' counts.
-local ft = {};
+-- The live readout: frame times measured at each Present (a ring of the last FT_N: 5 s at up to 240 fps), and the
+-- fixes' counts. Nothing is allocated per frame: the ring and the stats' buffers are made once.
+local FT_N = 1200;
+local ft_t, ft_ms, ft_i, ft_n = {}, {}, 0, 0;
 local last_t = nil;
+local lv = { s = ffi.new('double[10]'), g = ffi.new('double[6]'), tp = ffi.new('double[10]'), v = ffi.new('double[5]') };
 local function live()
     local t = now();
     local n, worst = 0, 0;
-    for i = #ft, 1, -1 do
-        local e = ft[i];
-        if (t - e[1] > 5) then break; end
-        if (e[2] > worst) then worst = e[2]; end
-        if (t - e[1] <= 1) then n = n + 1; end
+    for k = 0, ft_n - 1 do
+        local i = (ft_i - k - 1) % FT_N + 1;
+        if (t - ft_t[i] > 5) then break; end
+        if (ft_ms[i] > worst) then worst = ft_ms[i]; end
+        if (t - ft_t[i] <= 1) then n = n + 1; end
     end
-    local s = ffi.new('double[10]'); lib.xiperf_stats(s);
-    local g = ffi.new('double[6]'); lib.xiperf_glare_stats(g);
-    local tp = ffi.new('double[7]'); lib.xiperf_texpool_stats(tp);
-    local v = ffi.new('double[5]'); lib.xiperf_vb_stats(v);
-    return { fps = n, worst = worst, lights = g[1], reused = tp[2], made = tp[1], vb_fast = v[2], vb_asked = v[1],
-             as_used = s[5], as_total = s[6] };
+    lib.xiperf_stats(lv.s); lib.xiperf_glare_stats(lv.g); lib.xiperf_texpool_stats(lv.tp); lib.xiperf_vb_stats(lv.v);
+    return { fps = n, worst = worst, lights = lv.g[1], reused = lv.tp[2], made = lv.tp[1], vb_fast = lv.v[2], vb_asked = lv.v[1],
+             as_used = lv.s[5], as_total = lv.s[6] };
 end
 
 local function status()
     local s = ffi.new('double[10]');
     lib.xiperf_stats(s);
-    say(('encoder %s, compression %s; blocks DXT1 %d, DXT3 %d, DXT5 %d in %.1f ms; bump maps %d texels in %.1f ms; address space %.0f of %.0f MB; long frames logged %d')
+    say(('encoder %s, compression %s; blocks DXT1 %d, DXT3 %d, DXT5 %d in %.1f ms; bump maps %d texels in %.1f ms; address space %.0f of %.0f MB; long frames %d')
         :fmt(s[4] == 1 and 'ON' or 'off', s[7] == 1 and 'off' or 'ON', s[0], s[1], s[2], s[3], s[8], s[9], s[5], s[6], lib.xiperf_long_frames()));
     local g = ffi.new('double[6]');
     lib.xiperf_glare_stats(g);
     say(('light glare without waiting %s: %d read last frame, %d in all, %d new lights%s'):fmt(g[0] == 1 and 'ON' or 'off', g[1], g[2], g[5],
         g[3] ~= 0 and (' (last passed on: reason %d, formats %d)'):fmt(g[3], g[4]) or ''));
-    local t = ffi.new('double[7]');
+    local t = ffi.new('double[10]');
     lib.xiperf_texpool_stats(t);
-    say(('texture reuse %s: %d made, %d handed back, %d kept, %d let go of; %d kept now (%.1f MB)'):fmt(t[0] == 1 and 'ON' or 'off',
-        t[1], t[2], t[3], t[4], t[5], t[6]));
+    say(('texture reuse %s: %d made, %d handed back, %d kept, %d let go of; %d kept now (%.1f of %.0f MB%s); %d not the game\'s (passed through)')
+        :fmt(t[0] == 1 and 'ON' or 'off', t[1], t[2], t[3], t[4], t[5], t[6], t[8], t[9] == 1 and ', none while the address space is low' or '', t[7]));
     local v = ffi.new('double[5]');
     lib.xiperf_vb_stats(v);
     say(('model buffers without waiting %s: %d locks, %d without waiting'):fmt(v[0] == 1 and 'ON' or 'off', v[1], v[2]));
@@ -385,15 +410,15 @@ local function mark(label)
     say(('marked "%s" (world draw distance %s, entity %s)'):fmt(label, tostring(w), tostring(e)));
 end
 
--- Older builds' DLLs (xiperf.dll, xiperf-<x.y>.dll): one the game still has loaded fails to delete, harmlessly.
+-- Older builds' DLLs (xiperf.dll, xiperf-<x.y>.dll), found by listing the folder: one the game still has loaded
+-- fails to delete, harmlessly.
 local function remove_old_dlls()
-    os.remove(dir .. '\\xiperf.dll');
-    local major = tonumber(addon.version:match('^(%d+)')) or 1;
-    for a = 1, major do
-        for b = 0, 99 do
-            local v = ('%d.%d'):fmt(a, b);
-            if (v ~= addon.version) then os.remove(('%s\\xiperf-%s.dll'):fmt(dir, v)); end
-        end
+    local mine = ('xiperf-%s.dll'):fmt(addon.version):lower();
+    local ok, files = pcall(function () return ashita.fs.get_dir(dir, 'xiperf.*\\.dll', false); end);
+    if (not ok or type(files) ~= 'table') then return; end
+    for _, f in ipairs(files) do
+        local name = (tostring(f):match('[^\\/]+$') or ''):lower();
+        if (name ~= mine and (name == 'xiperf.dll' or name:match('^xiperf%-[%d%.]+%.dll$'))) then os.remove(dir .. '\\' .. name); end
     end
 end
 
@@ -405,12 +430,15 @@ ashita.events.register('load', 'load_cb', function ()
     lib = l;
     local c = read_cfg();
     local said = {};
-    local function try(key, on, short)
+    local function try(key, on, short)   -- (what did not take is said, on or off)
         local msg = act[key](on);
-        if (st[key] == on) then said[#said + 1] = short; elseif (on) then say(msg); end
+        if (st[key] == on) then said[#said + 1] = short; else say(short .. ': ' .. msg); end
     end
     try('encoder', true, 'faster encoder');
-    if (not c.compression) then try('compression', false, 'compression off'); else st.compression = true; end
+    if (not c.compression) then
+        try('compression', false, 'compression off');
+        if (st.compression == nil) then st.compression = true; end   -- (not turned off: the game compresses as ever)
+    else st.compression = true; end
     try('glare', true, 'light glare');
     try('buffers', true, 'model buffers');
     try('net', true, 'network table');
@@ -421,6 +449,7 @@ ashita.events.register('load', 'load_cb', function ()
 end);
 
 ashita.events.register('unload', 'unload_cb', function ()
+    if (at.running) then at.stop(); end   -- (the addon out is loaded back)
     if (lib ~= nil) then
         lib.xiperf_sampler_stop();
         lib.xiperf_uncompressed(nil, 0);
@@ -439,9 +468,9 @@ ashita.events.register('d3d_present', 'present_cb', function ()
     lib.xiperf_frame();                            -- frame boundaries for the stall sampler and the profile
     local t = now();
     if (last_t ~= nil) then
-        ft[#ft + 1] = { t, (t - last_t) * 1000 };
+        ft_i = ft_i % FT_N + 1; ft_t[ft_i] = t; ft_ms[ft_i] = (t - last_t) * 1000;
+        if (ft_n < FT_N) then ft_n = ft_n + 1; end
         if (at.running) then at.tick(t, (t - last_t) * 1000); end
-        if (#ft > 1200) then local k = {}; for i = 601, #ft do k[#k + 1] = ft[i]; end ft = k; end
     end
     last_t = t;
     if (prof.running and prof.left() <= 0 and lib.xiperf_profile_busy() == 0) then
@@ -452,6 +481,8 @@ ashita.events.register('d3d_present', 'present_cb', function ()
     ui.render(imgui, ui_env);
 end);
 
+local SWITCHES = { compression = 'Texture compression', reuse = 'Texture reuse', glare = 'Light glare without waiting',
+    buffers = 'Model buffers without waiting', net = 'The network table from a copy', sse = 'SSE skinning' };
 ashita.events.register('command', 'command_cb', function (e)
     local args = e.command:args();
     if (#args == 0) then return; end
@@ -464,14 +495,12 @@ ashita.events.register('command', 'command_cb', function (e)
     if (a2 == '') then ui.open[1] = not ui.open[1];
     elseif (a2 == 'status') then status();
     elseif (a2 == 'off' or a2 == 'on') then say(act.encoder(a2 == 'on'));
-    elseif (a2 == 'compression') then say(act.compression(a3 == 'on'));
-    elseif (a2 == 'reuse') then say(act.reuse(a3 ~= 'off'));
-    elseif (a2 == 'glare') then say(act.glare(a3 ~= 'off'));
-    elseif (a2 == 'buffers') then say(act.buffers(a3 ~= 'off'));
-    elseif (a2 == 'net') then say(act.net(a3 ~= 'off'));
-    elseif (a2 == 'sse') then say(act.sse(a3 ~= 'off'));
+    elseif (SWITCHES[a2] ~= nil) then
+        -- every switch alike: on or off after it, else what it is now
+        if (a3 == 'on' or a3 == 'off') then say(act[a2](a3 == 'on'));
+        else say(('%s is %s (/xp %s on or off).'):fmt(SWITCHES[a2], st[a2] and 'on' or 'off', a2)); end
     elseif (a2 == 'profile') then say(act.profile(args[3]));
-    elseif (a2 == 'sample') then say(a3 == 'off' and act.sampler(false) or act.sampler(true, tonumber(args[3]) or 50));
+    elseif (a2 == 'sample') then say(a3 == 'off' and act.sampler(false) or act.sampler(true, tonumber(args[3])));
     elseif (a2 == 'addons') then
         if (a3 == 'stop') then say(at.stop());
         else

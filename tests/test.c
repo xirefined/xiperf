@@ -138,6 +138,20 @@ static HRESULT VbLockAs(const VbArgs* a) {
                       "call *24(%1)\n\tpop %%esi" : "=a"(h) : "b"(a) : "ecx", "edx", "memory");
     return h;
 }
+// a stand-in DLL from build\fake (beside this program, or two folders up for the copies in build\dxvk and
+// build\wrappers\<name>)
+static HMODULE LoadFake(const char* name) {
+    static const char* const up[3] = { "fake\\", "..\\fake\\", "..\\..\\fake\\" };
+    for (int i = 0; i < 3; i++) {
+        char p[MAX_PATH];
+        GetModuleFileNameA(0, p, MAX_PATH);
+        strcpy(strrchr(p, '\\') + 1, up[i]);
+        strcat(p, name);
+        HMODULE h = LoadLibraryA(p);
+        if (h) return h;
+    }
+    return NULL;
+}
 static int GlareTest(unsigned char* base, HMODULE m) {
     int fails = 0;
 #define GCHECK(ok, ...) do { printf("%s ", (ok) ? "ok  " : "FAIL"); printf(__VA_ARGS__); printf("\n"); if (!(ok)) fails++; } while (0)
@@ -173,6 +187,12 @@ static int GlareTest(unsigned char* base, HMODULE m) {
                GetModuleHandleA("d3d11.dll") ? " d3d11" : "", GetModuleHandleA("d3d12.dll") ? " d3d12" : "",
                GetModuleHandleA("vulkan-1.dll") ? " vulkan" : "", GetModuleHandleA("d3d9on12.dll") ? " d3d9on12" : "");
     }
+    // texture reuse serves only the game's code (FFXiMain.dll's): here this program stands for it
+    typedef void (*FromFn)(void*, unsigned);
+    FromFn from = (FromFn)GetProcAddress(m, "xiperf_texpool_from");
+    uint8_t* exe = (uint8_t*)GetModuleHandleA(NULL);
+    unsigned exesize = ((IMAGE_NT_HEADERS*)(exe + ((IMAGE_DOS_HEADER*)exe)->e_lfanew))->OptionalHeader.SizeOfImage;
+    if (from) from(exe, exesize);
     static uint8_t notgame[0x70000];
     GCHECK(glare(notgame, 1) == 0, "glare: refused on code that is not FFXiMain's");
     uint8_t* site = base + 0x6c8f9, *lsite = base + 0x6c918, *usite = base + 0x6c966;
@@ -264,6 +284,7 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         int spliced = cnext(top, &nx2) && nx2 == ct0 && dvt[20] == top;
         for (int k = 0; k < 30; k++) { Sleep(16); frame(); }
         Sleep(600);
+        frame();                                  // (the profile's hooks come out at a frame, on this thread)
         GCHECK(ok2 && under && off && spliced, "chain: reuse turned off under a profile's hook is spliced out (the hook above calls the original)");
         GCHECK(dvt[20] == ct0, "chain: after the profile, CreateTexture as it was");
         IDirect3DTexture8* t = NULL;
@@ -326,7 +347,9 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         PStatsFn pst = (PStatsFn)GetProcAddress(m, "xiperf_texpool_stats");
         ProfFn prof = (ProfFn)GetProcAddress(m, "xiperf_profile");
         void** dvt = *(void***)dev; void* ct0 = dvt[20];
-        double ps[7] = { 0 };
+        double ps[10] = { 0 };
+        typedef unsigned (*GenFn)(void);
+        GenFn gen = (GenFn)GetProcAddress(m, "xiperf_texpool_generation");
         GCHECK(pool && pst && pool(dev, 1) == 1 && dvt[20] != ct0, "reuse: on, CreateTexture hooked");
         #define MK(w, h, out) IDirect3DDevice8_CreateTexture(dev, w, h, 6, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, out)
         #define FILL(t, c) do { D3DLOCKED_RECT l_; if (SUCCEEDED(IDirect3DTexture8_LockRect(t, 0, &l_, NULL, 0))) { \
@@ -343,11 +366,38 @@ static int GlareTest(unsigned char* base, HMODULE m) {
             ULONG r = IDirect3DTexture8_Release(a);
             pst(ps);
             GCHECK(r == 0 && ps[3] == 1 && ps[5] == 1, "reuse: let go of, it is kept (release said %lu, kept %g, in the pool %g)", r, ps[3], ps[5]);
-            HRESULT hb = MK(128, 128, &b);
+            // another caller's (the image set as the game's code, so this program is not): never handed the kept one,
+            // nor kept when it lets go of its own
+            IDirect3DTexture8* o = NULL;
+            if (from) from(base, 0x500000);
+            HRESULT ho = MK(128, 128, &o);
+            pst(ps);
+            int notserved = SUCCEEDED(ho) && o && o != a && ps[5] == 1 && ps[7] == 1;
+            ULONG ro = o ? IDirect3DTexture8_Release(o) : 99;
+            pst(ps);
+            if (from) from(exe, exesize);
+            GCHECK(from && notserved && ro == 0 && ps[3] == 1 && ps[5] == 1 && gen && gen() == 0,
+                   "reuse: another caller's texture made anew, and let go of as before (%g not the game's)", ps[7]);
+            // Ashita's own texture (made from its code through the real device): not handed the kept one, not kept
+            typedef HRESULT(__stdcall * OwnFn)(IDirect3DDevice8*, IDirect3DTexture8**);
+            typedef HRESULT(__stdcall * ProxyFn)(IDirect3DDevice8*, UINT, UINT, UINT, DWORD, D3DFORMAT, D3DPOOL, IDirect3DTexture8**);
+            HMODULE ash = LoadFake("Ashita.dll");
+            OwnFn own = ash ? (OwnFn)GetProcAddress(ash, "own_create") : NULL;
+            ProxyFn proxy = ash ? (ProxyFn)GetProcAddress(ash, "proxy_create") : NULL;
+            IDirect3DTexture8* o2 = NULL;
+            HRESULT ho2 = own ? own(dev, &o2) : E_FAIL;
+            ULONG ro2 = o2 ? IDirect3DTexture8_Release(o2) : 99;
+            pst(ps);
+            GCHECK(proxy && SUCCEEDED(ho2) && o2 && o2 != a && ro2 == 0 && ps[3] == 1 && ps[5] == 1 && ps[7] == 2,
+                   "reuse: a texture of Ashita's own (a stand-in Ashita.dll) made anew and not kept (%g not the game's)", ps[7]);
+            // the game's call through Ashita's device (the stand-in passing it on, under a large frame): handed the kept one
+            HRESULT hb = proxy ? proxy(dev, 128, 128, 6, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &b) : E_FAIL;
             ULONG rc = b ? IDirect3DTexture8_AddRef(b) : 0;
             if (b) IDirect3DTexture8_Release(b);
             pst(ps);
-            GCHECK(SUCCEEDED(hb) && b == a && rc == 2 && ps[2] == 1 && ps[5] == 0, "reuse: the next of its kind is the same texture, one reference (%p %p, %lu)", (void*)a, (void*)b, rc);
+            GCHECK(SUCCEEDED(hb) && b == a && rc == 2 && ps[2] == 1 && ps[5] == 0, "reuse: the next of its kind, asked for through Ashita's device, is the same texture, one reference (%p %p, %lu)", (void*)a, (void*)b, rc);
+            GCHECK(gen && gen() == 1, "reuse: the generation counts it handed back (%u)", gen ? gen() : 0);
+            if (!b) MK(128, 128, &b);                // (no stand-in Ashita.dll: the rest goes on with one made here)
             uint32_t got = 0;
             if (b) { FILL(b, 0xff0000ff); READ(b, got); }
             D3DSURFACE_DESC dd = { 0 };
@@ -382,7 +432,8 @@ static int GlareTest(unsigned char* base, HMODULE m) {
             int handed = e == d2;
             for (int k = 0; k < 40; k++) { Sleep(16); frame(); }
             Sleep(700);
-            GCHECK(pr && SUCCEEDED(he) && handed && dvt[20] == pooled_ct, "reuse: under a profile too, and the profile's hook off again after");
+            frame();
+            GCHECK(pr && SUCCEEDED(he) && handed && dvt[20] == pooled_ct, "reuse: under a profile too (the game's call found past the profile's hook), and that hook off again after");
             if (e) IDirect3DTexture8_Release(e);
             pst(ps);
             double inpool = ps[5];
@@ -432,6 +483,8 @@ static int GlareTest(unsigned char* base, HMODULE m) {
             frame();
         }
         Sleep(1200);
+        GCHECK(dvt[20] != ct0, "profile: its hooks still in until a frame (they come out on the game thread)");
+        frame();
         char txt[16384] = { 0 };
         FILE* pf = fopen(pp, "rb");
         if (pf) { fread(txt, 1, sizeof(txt) - 1, pf); fclose(pf); }
@@ -451,6 +504,7 @@ static int GlareTest(unsigned char* base, HMODULE m) {
 }
 
 int main(int argc, char** argv) {
+    setvbuf(stdout, NULL, _IONBF, 0);   // (all of it shown, even if it crashes)
     if (argc < 3) { printf("usage: test image.bin xiperf.dll [load address]\n"); return 2; }
     unsigned long want = argc > 3 ? strtoul(argv[3], NULL, 16) : 0x10000000;
     FILE* f = fopen(argv[1], "rb");
@@ -613,6 +667,15 @@ int main(int argc, char** argv) {
         CHECK(ret == 0, "DXT2 wrapper runs through the patched DXT3 entry");
     }
     CHECK(uninstall() == 1 && memcmp(before, text, textLen) == 0, "uninstall: code identical to before");
+    {   // a jump another tool wrote over a site after xiperf's is left as it is; xiperf's own are undone
+        uint8_t* s0 = base + 0x2f379c;
+        static const uint8_t foreign[5] = { 0xE9, 0x10, 0x20, 0x00, 0x00 };
+        int ok = install(base) == 1;
+        memcpy(s0, foreign, 5);
+        ok = ok && uninstall() == 1 && !memcmp(s0, foreign, 5) && !memcmp(base + 0x2f37b4, before + (0x2f37b4 - 0x1000), 5);
+        memcpy(s0, before + (0x2f379c - 0x1000), 5);
+        CHECK(ok && memcmp(before, text, textLen) == 0, "uninstall: another tool's jump at a site left alone, xiperf's own undone");
+    }
     // the no-compression switch: the compressed path's 'DXT3' / 'DXT1' format constants become A8R8G8B8 / A1R5G5B5
     {
         uint32_t* f3 = (uint32_t*)(base + 0x39c6c);
@@ -622,6 +685,12 @@ int main(int argc, char** argv) {
         int off = uncomp(base, 0) == 1 && *f3 == 0x33545844 && *f1 == 0x31545844;
         CHECK(on && again && off, "no-compression: 'DXT3'/'DXT1' -> A8R8G8B8/A1R5G5B5, idempotent, and back");
         CHECK(memcmp(before, text, textLen) == 0, "no-compression off: code identical to before");
+        uint8_t* ctx = base + 0x39c68 + 12;   // (the instruction after the first site)
+        uint8_t was = *ctx;
+        *ctx ^= 0xff;
+        int refused = uncomp(base, 1) == 0;
+        *ctx = was;
+        CHECK(refused && memcmp(before, text, textLen) == 0, "no-compression: refused when the code around a site differs");
     }
     // SSE skinning: the game's CPU table (a stand-in, through its own pointer) gets byte 9 set, and back when off
     {
@@ -672,6 +741,10 @@ int main(int argc, char** argv) {
             static uint8_t t4[65536]; ULONG s4 = want; DWORD r4 = git(t4, &s4, FALSE);
             CHECK(r4 == NO_ERROR && *(DWORD*)t4 == *(DWORD*)t1, "net: a buffer of exactly that size gets the table");
             CHECK(net(0) == 1 && !memcmp(before, e - 5, 7), "net off: GetIfTable's bytes back exactly");
+            int again = net(1) == 1;
+            Sleep(100);
+            ULONG s5 = sizeof t2; DWORD r5 = git(t2, &s5, FALSE);
+            CHECK(again && r5 == NO_ERROR && net(0) == 1 && !memcmp(before, e - 5, 7), "net: on and off again (a new refresher each time)");
         }
     }
     // stall sampler: a 150 ms "frame" spent in one function must be reported, with this exe as the caller
