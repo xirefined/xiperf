@@ -1,9 +1,14 @@
 #!/bin/bash
 # Builds build/xiperf-<version>.dll (32-bit, for FFXI; the version is addon/xiperf.lua's) and the test, then
 # runs the test against an unpacked FFXiMain.dll image at both load addresses the game uses.
-#   bash build.sh [unpacked image]     (default: $XIPERF_IMAGE, else the installed game's, unpacked; without one, only
-#                                       the Lua tests run). The full tests are written for FFXiMain.dll 2026-10-05.
+#   bash build.sh [--force] [unpacked image]   (default: $XIPERF_IMAGE, else the installed game's, unpacked; without
+#                                              one, only the Lua tests run). The full tests are written for
+#                                              FFXiMain.dll 2026-10-05.
 #   bash build.sh --no-test
+# Only what changed is built again (an output older than one of its sources), and the tests run only when something
+# they use changed since they last all passed (build/.passed-<version>); --force builds and tests everything. The test
+# runs are independent and run at once, each with its own folder and log. A build started while another is running
+# waits for it (build/.lock).
 # Settings for this machine can go in local.env (not committed), e.g.:
 #   XIPERF_IMAGE=/path/to/FFXiMain.unpacked.bin     the game's code, unpacked (never committed)
 #   XIPERF_GAME=/path/to/FINAL FANTASY XI           the game: its FFXiMain.dll checked (below), and its DXVK
@@ -14,60 +19,93 @@ here="$(cd "$(dirname "$0")" && pwd)"
 if [ -f "$here/local.env" ]; then   # KEY=value lines, read as written (values may hold spaces)
     while IFS='=' read -r k v; do v="${v%$'\r'}"; case "$k" in XIPERF_*) [ -z "${!k}" ] && export "$k=$v";; esac; done < "$here/local.env"
 fi
+force=0; notest=0
+while [ $# -gt 0 ]; do case "$1" in --force) force=1;; --no-test) notest=1;; *) break;; esac; shift; done
 ver="$(sed -n "s/^addon.version *= *'\([^']*\)'.*/\1/p" "$here/addon/xiperf.lua")"
 [ -n "$ver" ] || { echo "no addon.version in addon/xiperf.lua"; exit 1; }
 out="$here/build"
 mkdir -p "$out/fake"
+exec 9>"$out/.lock"
+if command -v flock >/dev/null; then flock 9; fi
+# to make again: missing, older than one of its sources, or --force
+stale() { local o="$1"; shift; [ $force = 1 ] || [ ! -e "$o" ] && return 0; for s in "$@"; do [ -e "$s" ] && [ "$s" -nt "$o" ] && return 0; done; return 1; }
 cc=i686-w64-mingw32-gcc
-$cc -O2 -msse2 -mfpmath=sse -Wall -shared -static-libgcc -s -o "$out/xiperf-$ver.dll" "$here"/src/*.c -lwinmm -Wl,--kill-at
-$cc -O2 -msse2 -mfpmath=sse -o "$out/test.exe" "$here/tests/test.c" -lm -lwinmm
-$cc -O1 -shared -o "$out/fake/d3d9.dll" "$here/tests/fake_d3d9.c"
-$cc -O1 -shared -o "$out/fake/Ashita.dll" "$here/tests/fake_ashita.c" -Wl,--kill-at
+dll="$out/xiperf-$ver.dll"
+stale "$dll" "$here"/src/*.c "$here"/src/*.h && $cc -O2 -msse2 -mfpmath=sse -Wall -shared -static-libgcc -s -o "$dll" "$here"/src/*.c -lwinmm -Wl,--kill-at
+stale "$out/test.exe" "$here/tests/test.c" && $cc -O2 -msse2 -mfpmath=sse -o "$out/test.exe" "$here/tests/test.c" -lm -lwinmm
+stale "$out/fake/d3d9.dll" "$here/tests/fake_d3d9.c" && $cc -O1 -shared -o "$out/fake/d3d9.dll" "$here/tests/fake_d3d9.c"
+stale "$out/fake/Ashita.dll" "$here/tests/fake_ashita.c" && $cc -O1 -shared -o "$out/fake/Ashita.dll" "$here/tests/fake_ashita.c" -Wl,--kill-at
 echo "built build/xiperf-$ver.dll"
-[ "$1" = "--no-test" ] && exit 0
+[ $notest = 1 ] && exit 0
 win() { if command -v wslpath >/dev/null; then wslpath -w "$1"; else echo "$1"; fi; }   # test.exe is a Windows program
-# the installed game: its FFXiMain.dll unpacked (tools/unpack.py; again when the DLL is newer), and whether every fix
-# finds its code in it, going in and out cleanly. This works on any build: after a game update, it says what still works.
+game="$XIPERF_GAME"
+# the installed game: its FFXiMain.dll unpacked (tools/unpack.py; again when the DLL is newer)
 gimg=""
-if [ -n "$XIPERF_GAME" ] && [ -f "$XIPERF_GAME/FFXiMain.dll" ] && command -v python3 >/dev/null; then
+if [ -n "$game" ] && [ -f "$game/FFXiMain.dll" ] && command -v python3 >/dev/null; then
     gimg="$out/game/FFXiMain.unpacked.bin"
-    if [ ! -f "$gimg" ] || [ "$XIPERF_GAME/FFXiMain.dll" -nt "$gimg" ]; then
-        mkdir -p "$out/game"
-        python3 -I "$here/tools/unpack.py" "$XIPERF_GAME/FFXiMain.dll" "$gimg"
-    fi
-    "$out/test.exe" "$(win "$gimg")" "$(win "$out/xiperf-$ver.dll")" 10000000 check > "$out/test_check.log" || true
-    sed 's/^/installed game: /' "$out/test_check.log"
-    grep -q "^5 of 5 fixes find their code in this build" "$out/test_check.log"
+    if stale "$gimg" "$game/FFXiMain.dll"; then mkdir -p "$out/game"; python3 -I "$here/tools/unpack.py" "$game/FFXiMain.dll" "$gimg"; fi
 fi
 img="${1:-${XIPERF_IMAGE:-$gimg}}"
-if [ -n "$img" ] && [ -f "$img" ]; then
-    for at in "" 0e8e0000; do
-        "$out/test.exe" "$(win "$img")" "$(win "$out/xiperf-$ver.dll")" $at > "$out/test$at.log" || true
-        grep -E "FAIL|failed|faster|cannot" "$out/test$at.log" || true
-        grep -q "^0 failed" "$out/test$at.log"
-    done
-    # the glare read-back on a real Direct3D 8 device (its own run)
-    "$out/test.exe" "$(win "$img")" "$(win "$out/xiperf-$ver.dll")" 10000000 glare > "$out/test_glare.log" || true
-    grep -E "FAIL" "$out/test_glare.log" || true
-    grep -q "^0 failed" "$out/test_glare.log"
-    # the same on the game's own DXVK (its d3d8.dll/d3d9.dll next to the test program win the DLL search), when given
-    game="$XIPERF_GAME"
-    if [ -n "$game" ] && [ -f "$game/d3d8.dll" ] && [ -f "$game/d3d9.dll" ]; then
-        mkdir -p "$out/dxvk"
-        cp "$game/d3d8.dll" "$game/d3d9.dll" "$out/test.exe" "$out/xiperf-$ver.dll" "$out/dxvk/"
-        DXVK_LOG_LEVEL=none WSLENV=DXVK_LOG_LEVEL "$out/dxvk/test.exe" "$(win "$img")" "$(win "$out/dxvk/xiperf-$ver.dll")" 10000000 glare > "$out/test_glare_dxvk.log" || true
+[ -n "$img" ] && [ ! -f "$img" ] && img=""
+dxvk=0; [ -n "$img" ] && [ -n "$game" ] && [ -f "$game/d3d8.dll" ] && [ -f "$game/d3d9.dll" ] && dxvk=1
+wrap=0; [ -n "$img" ] && [ -d "$out/wrappers/dl" ] && wrap=1
+# nothing the tests use changed since they last all passed: not run again
+stamp="$out/.passed-$ver"
+if ! stale "$stamp" "$dll" "$out/test.exe" "$out"/fake/*.dll "$here"/addon/*.lua "$here"/tests/*.lua "$here/build.sh" \
+        "$here/tools/wrappers.sh" "$img" "$gimg" "$game/d3d8.dll" "$game/d3d9.dll" "$out"/wrappers/dl/*; then
+    echo "the tests all passed on this build before, and nothing they use has changed (--force to run them again)"
+    exit 0
+fi
+rm -f "$stamp"
+
+# The test runs, all at once (each with its own log, folder and temporary files):
+#   the installed game's build: whether every fix finds its code in it, going in and out cleanly (any build: after a
+#   game update, it says what still works); the full test at both load addresses; the glare read-back on a real
+#   Direct3D 8 device; the same on the game's DXVK (its d3d8.dll/d3d9.dll beside a copy of the program win the DLL
+#   search); on the other Direct3D 8s players use (tools/wrappers.sh, when their files are in build/wrappers/dl); the
+#   Lua tests (the settings window with a stand-in imgui, the addon test, the benchmark)
+pids=()
+[ -n "$gimg" ] && { "$out/test.exe" "$(win "$gimg")" "$(win "$dll")" 10000000 check > "$out/test_check.log" 2>&1 & pids+=($!); }
+if [ -n "$img" ]; then
+    # (the two full runs one after the other: their speed checks time the encoders, and two at once slow each other)
+    { for at in "" 0e8e0000; do "$out/test.exe" "$(win "$img")" "$(win "$dll")" $at > "$out/test$at.log" 2>&1; done; } & pids+=($!)
+    "$out/test.exe" "$(win "$img")" "$(win "$dll")" 10000000 glare > "$out/test_glare.log" 2>&1 & pids+=($!)
+fi
+if [ $dxvk = 1 ]; then
+    mkdir -p "$out/dxvk"
+    cp "$game/d3d8.dll" "$game/d3d9.dll" "$out/test.exe" "$dll" "$out/dxvk/"
+    DXVK_LOG_LEVEL=none WSLENV=DXVK_LOG_LEVEL "$out/dxvk/test.exe" "$(win "$img")" "$(win "$out/dxvk/xiperf-$ver.dll")" 10000000 glare > "$out/test_glare_dxvk.log" 2>&1 & pids+=($!)
+fi
+[ $wrap = 1 ] && { bash "$here/tools/wrappers.sh" "$img" > "$out/wrappers.log" 2>&1 & pids+=($!); }
+if command -v luajit >/dev/null; then (cd "$here" && luajit tests/test_ui.lua && luajit tests/test_addons.lua) > "$out/lua.log" 2>&1 & pids+=($!); fi
+for p in "${pids[@]}"; do wait "$p" || true; done
+
+# the results, in a fixed order
+bad=0
+passed() { grep -q "^0 failed" "$1"; }
+if [ -n "$gimg" ]; then
+    sed 's/^/installed game: /' "$out/test_check.log"
+    grep -q "^5 of 5 fixes find their code in this build" "$out/test_check.log" || bad=1
+fi
+if [ -n "$img" ]; then
+    for at in "" 0e8e0000; do grep -E "FAIL|failed|faster|cannot" "$out/test$at.log" || true; passed "$out/test$at.log" || bad=1; done
+    grep -E "FAIL" "$out/test_glare.log" || true; passed "$out/test_glare.log" || bad=1
+    if [ $dxvk = 1 ]; then
         grep -E "FAIL" "$out/test_glare_dxvk.log" | sed 's/^/DXVK: /' || true
-        grep -q "^0 failed" "$out/test_glare_dxvk.log"
-        echo "DXVK: all passed"
+        if passed "$out/test_glare_dxvk.log"; then echo "DXVK: all passed"; else bad=1; fi
     else
         echo "no DXVK d3d8.dll/d3d9.dll (XIPERF_GAME): the DXVK run skipped"
     fi
 else
     echo "no unpacked FFXiMain image (XIPERF_IMAGE): the tests on the game's code skipped"
 fi
-# the same device test on the other Direct3D 8s players use (d3d8to9, dgVoodoo2 on Direct3D 11 and 12), when their
-# files have been downloaded into build/wrappers/dl (see tools/wrappers.sh)
-if [ -n "$img" ] && [ -f "$img" ] && [ -d "$out/wrappers/dl" ]; then bash "$here/tools/wrappers.sh" "$img"; fi
-# the settings window, with a stand-in imgui
-if command -v luajit >/dev/null; then (cd "$here" && luajit tests/test_ui.lua && luajit tests/test_addons.lua); else echo "no luajit: the Lua tests skipped"; fi
+if [ $wrap = 1 ]; then cat "$out/wrappers.log"; grep -q "^wrappers: all passed" "$out/wrappers.log" || bad=1; fi
+if command -v luajit >/dev/null; then
+    cat "$out/lua.log"
+    [ "$(grep -c ', 0 failed' "$out/lua.log")" = 2 ] || bad=1
+else
+    echo "no luajit: the Lua tests skipped"
+fi
+[ $bad = 0 ] || { echo "tests FAILED"; exit 1; }
+touch "$stamp"
 echo "all tests passed"

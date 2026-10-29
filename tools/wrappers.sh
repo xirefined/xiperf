@@ -18,16 +18,15 @@ img="${1:-$XIPERF_IMAGE}"
 ver="$(sed -n "s/^addon.version *= *'\([^']*\)'.*/\1/p" "$here/addon/xiperf.lua")"
 out="$here/build"; dl="$out/wrappers/dl"
 win() { if command -v wslpath >/dev/null; then wslpath -w "$1"; else echo "$1"; fi; }
-fails=0
-run() {   # name, then the files to put beside the program as name=source pairs
+fails=0; names=(); pids=()
+run() {   # name, then the files to put beside the program as name=source pairs; started, not waited for
     local name="$1"; shift
     local d="$out/wrappers/$name"
     rm -rf "$d"; mkdir -p "$d"
     for pair in "$@"; do cp "${pair#*=}" "$d/${pair%%=*}" || { echo "$name: missing ${pair#*=}: skipped"; return; }; done
     cp "$out/test.exe" "$out/xiperf-$ver.dll" "$d/"
-    "$d/test.exe" "$(win "$img")" "$(win "$d/xiperf-$ver.dll")" 10000000 glare > "$d/test.log" 2>&1 || true
-    if grep -q "^0 failed" "$d/test.log"; then echo "$name: all passed ($(grep -c '^ok' "$d/test.log") checks)"
-    else echo "$name: FAILED"; grep -E "FAIL|cannot|failed" "$d/test.log" | sed "s/^/  /" | head -20; fails=$((fails + 1)); fi
+    "$d/test.exe" "$(win "$img")" "$(win "$d/xiperf-$ver.dll")" 10000000 glare > "$d/test.log" 2>&1 &
+    names+=("$name"); pids+=($!)
 }
 conf() {  # dgVoodoo.conf with its output API set, windowed, no watermark
     sed -e "s/^OutputAPI *=.*/OutputAPI                            = $1/" -e "s/^FullScreenMode *=.*/FullScreenMode                       = false/" \
@@ -37,4 +36,10 @@ conf() {  # dgVoodoo.conf with its output API set, windowed, no watermark
 run d3d8to9 "d3d8.dll=$dl/d3d8to9.dll"
 [ -f "$dl/dgVoodoo.conf" ] && run dgv-d3d11 "D3D8.dll=$dl/dgv_D3D8.dll" "dgVoodoo.conf=$(conf d3d11_fl11_0)"
 [ -f "$dl/dgVoodoo.conf" ] && run dgv-d3d12 "D3D8.dll=$dl/dgv_D3D8.dll" "dgVoodoo.conf=$(conf d3d12_fl11_0)"
+for p in "${pids[@]}"; do wait "$p" || true; done   # (all at once, each in its own folder)
+for name in "${names[@]}"; do
+    d="$out/wrappers/$name"
+    if grep -q "^0 failed" "$d/test.log"; then echo "$name: all passed ($(grep -c '^ok' "$d/test.log") checks)"
+    else echo "$name: FAILED"; grep -E "FAIL|cannot|failed" "$d/test.log" | sed "s/^/  /" | head -20; fails=$((fails + 1)); fi
+done
 [ $fails -eq 0 ] && echo "wrappers: all passed" || { echo "wrappers: $fails failed"; exit 1; }

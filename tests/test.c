@@ -19,6 +19,22 @@ typedef int (*UninstallFn)(void);
 typedef int (*EncodeFn)(int, uint8_t*, const float*);
 typedef int (*UncompFn)(void*, int);
 
+// the start of this run's temporary files' names ("xiperf-test-<pid>-"): the build runs several tests at once
+static const char* TempTag(void) {
+    static char t[40];
+    if (!t[0]) sprintf(t, "xiperf-test-%lu-", (unsigned long)GetCurrentProcessId());
+    return t;
+}
+// (at exit: this run's temporary files removed)
+static void CleanTemp(void) {
+    static const char* names[] = { "splice.txt", "poolprofile.txt", "texprofile.txt", "stalls.log", "profile.txt" };
+    for (int i = 0; i < 5; i++) {
+        char p[MAX_PATH];
+        GetTempPathA(MAX_PATH, p); strcat(p, TempTag()); strcat(p, names[i]);
+        DeleteFileA(p);
+    }
+}
+
 static int Relocate(unsigned char* base) {
     IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
     DWORD delta = (DWORD)(base - (unsigned char*)nt->OptionalHeader.ImageBase);
@@ -273,7 +289,7 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         ProfFn prof = (ProfFn)GetProcAddress(m, "xiperf_profile");
         NextFn cnext = (NextFn)GetProcAddress(m, "xi_chain_next");
         void** dvt = *(void***)dev; void* ct0 = dvt[20];
-        char pp[MAX_PATH]; GetTempPathA(MAX_PATH, pp); strcat(pp, "xiperf-test-splice.txt");
+        char pp[MAX_PATH]; GetTempPathA(MAX_PATH, pp); strcat(pp, TempTag()); strcat(pp, "splice.txt");
         int ok1 = pool && prof && cnext && pool(dev, 1) == 1;
         void* pooled = dvt[20];
         int ok2 = ok1 && prof(pp, 400, dev) == 0;
@@ -423,7 +439,7 @@ static int GlareTest(unsigned char* base, HMODULE m) {
             dd.Width = 0; if (d2) IDirect3DTexture8_GetLevelDesc(d2, 0, &dd);
             GCHECK(SUCCEEDED(hd) && d2 && dd.Width == 128 && dd.Height == 128 && IDirect3DTexture8_GetLevelCount(d2) == 6, "reuse: after that, the next of its kind is fine");
             // with a profile running too: its CreateTexture timing goes on top of reuse's and comes off again
-            char pp[MAX_PATH]; GetTempPathA(MAX_PATH, pp); strcat(pp, "xiperf-test-poolprofile.txt");
+            char pp[MAX_PATH]; GetTempPathA(MAX_PATH, pp); strcat(pp, TempTag()); strcat(pp, "poolprofile.txt");
             void* pooled_ct = dvt[20];
             int pr = prof && prof(pp, 500, dev) == 0;
             if (d2) IDirect3DTexture8_Release(d2);   // kept
@@ -456,7 +472,7 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         typedef int (*ProfFn)(const char*, int, void*);
         ProfFn prof = (ProfFn)GetProcAddress(m, "xiperf_profile");
         void** dvt = *(void***)dev; void* ct0 = dvt[20];
-        char pp[MAX_PATH]; GetTempPathA(MAX_PATH, pp); strcat(pp, "xiperf-test-texprofile.txt"); DeleteFileA(pp);
+        char pp[MAX_PATH]; GetTempPathA(MAX_PATH, pp); strcat(pp, TempTag()); strcat(pp, "texprofile.txt"); DeleteFileA(pp);
         void* cvb0 = dvt[23]; void* cib0 = dvt[24];
         int ok = prof && prof(pp, 800, dev) == 0;
         {   // a vertex and an index buffer made and locked during the run
@@ -520,6 +536,7 @@ static int DiffsOnlyAt(const uint8_t* a, const uint8_t* b, size_t len, const uin
 
 int main(int argc, char** argv) {
     setvbuf(stdout, NULL, _IONBF, 0);   // (all of it shown, even if it crashes)
+    atexit(CleanTemp);
     if (argc < 3) { printf("usage: test image.bin xiperf.dll [load address]\n"); return 2; }
     unsigned long want = argc > 3 ? strtoul(argv[3], NULL, 16) : 0x10000000;
     FILE* f = fopen(argv[1], "rb");
@@ -853,7 +870,7 @@ int main(int argc, char** argv) {
         IntFn slong = (IntFn)GetProcAddress(m, "xiperf_long_frames");
         char logp[MAX_PATH];
         GetTempPathA(MAX_PATH, logp);
-        strcat(logp, "xiperf-test-stalls.log");
+        strcat(logp, TempTag()); strcat(logp, "stalls.log");
         DeleteFileA(logp);
         // a named worker like DXVK's, busy in the game's DXT1 encoder while the "game" frame runs long
         g_workBase = base; g_workBlocks = blocks; g_workRun = 1;
@@ -914,7 +931,7 @@ int main(int argc, char** argv) {
         typedef void (*VoidFn)(void);
         ProfFn prof = (ProfFn)GetProcAddress(m, "xiperf_profile");
         VoidFn pframe = (VoidFn)GetProcAddress(m, "xiperf_frame");
-        char pp[MAX_PATH]; GetTempPathA(MAX_PATH, pp); strcat(pp, "xiperf-test-profile.txt"); DeleteFileA(pp);
+        char pp[MAX_PATH]; GetTempPathA(MAX_PATH, pp); strcat(pp, TempTag()); strcat(pp, "profile.txt"); DeleteFileA(pp);
         int ok = prof && pframe && prof(pp, 1500, NULL) == 0;
         timeBeginPeriod(1);
         for (int k = 0; k < 60; k++) { Sleep(k == 30 ? 60 : 16); pframe(); }

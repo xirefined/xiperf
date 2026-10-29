@@ -344,6 +344,13 @@ Windows, from WSL: `sudo apt install gcc-mingw-w64-i686`), `python3`, and `luaji
 the game's code run against an unpacked FFXiMain.dll image at both load addresses the game uses (0x10000000 and
 0x0E8E0000); without one, they are skipped and only the Lua tests run. Images of the game's code are never committed.
 
+Only what changed is built again, and the tests run only when something they use (the DLL, the test program, the
+Lua, the images, the wrappers' files) changed since they last all passed (`build/.passed-<version>`); `--force` builds
+and tests everything. The test runs are independent and run at once, each with its own folder, log and temporary
+files: the installed game's check, the full test (its two load addresses one after the other, since its speed checks
+time the encoders), the glare test, DXVK, the three wrappers and the Lua tests. A build started while another runs
+waits for it (`build/.lock`). On this PC: about 21 s for everything, 0.2 s when nothing changed.
+
 The image is made from the game's own file: `python3 tools/unpack.py <FFXiMain.dll> <image.bin>`. The file's code is
 LZSS-packed in its POL1 section (the game's start-up stub unpacks it); the tool lays out the sections as Windows loads
 them and unpacks the code into `.text`, giving what the game has in memory at 0x10000000, byte for byte (checked
