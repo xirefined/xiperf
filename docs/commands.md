@@ -14,13 +14,14 @@ on. Back to the [README](../README.md).
 
 ## The fixes
 
-Each is on by default. Only texture compression and texture reuse are remembered; the others come back on when xiperf
-loads.
+Each is on by default except texture compression. Only texture compression, texture reuse and the state-block guard are
+remembered; the others come back on when xiperf loads.
 
 | Command | What it does |
 |---|---|
 | `/xp compression on` or `off` | Texture compression: on gives fewer small hitches and softer textures; off (the default) gives sharper textures and shorter loading freezes, and uses more memory. Changes the textures loaded from then on |
 | `/xp reuse on` or `off` | Reuse textures the game has finished with, instead of making new ones (fewer hitches walking) |
+| `/xp blocks on` or `off` | The state-block guard: keeps the textures and buffers the game's saved graphics states point to until the game is done with them (with DXVK, the game could otherwise crash, rarely, on a zone change) |
 | `/xp glare on` or `off` | Street lamps' glare without waiting on the graphics card (towns full of lamps) |
 | `/xp buffers on` or `off` | Character and object models without waiting on the graphics card |
 | `/xp sse on` or `off` | The game's faster code for moving characters, on AMD processors too |

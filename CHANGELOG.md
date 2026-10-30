@@ -1,5 +1,16 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.28 (2026-10-30)
+
+- The state-block guard (`/xp blocks on|off`, on by default, remembered): a fix for a rare crash with DXVK, in its
+  SetIndices inside the game's ApplyStateBlock on a zone change (a test server, 2026-10-29). A state block saves the
+  textures, vertex buffers and index buffer bound when it is made, recaptured or recorded, and binds them again when
+  applied; DXVK's d3d8 keeps plain pointers to them (Windows' d3d8 keeps them alive), so a block applied after the
+  game let go of one bound freed memory. xiperf now holds a reference on each until the block is deleted or
+  recaptured. The game sees the same reference counts as before (AddRef and Release of those objects take xiperf's
+  off), and xiperf never asks the device what is bound except right after a block it did not see made is applied.
+  Texture reuse never keeps or hands back a texture a block holds. `/xp status` and `/xp report` show what it holds.
+
 ## 2.27 (2026-10-30)
 
 - A line in the chat when a newer xiperf release is on GitHub (`xiupdate.lua`, the same in every addon of the suite):

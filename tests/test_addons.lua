@@ -23,10 +23,12 @@ local fakeC = setmetatable({
     QueryPerformanceCounter = function (p) p[0] = clock_us; return 1; end,
 }, { __index = function () return function () return 0; end; end });
 local sample_ms, uncomp_calls = nil, 0;
+local sbguard_on = nil;   -- (the state-block guard, as the addon last set it)
 local glare_on = false;   -- (the benchmark's test: the game is 1 ms slower a frame with the glare fix off)
 local libfake = setmetatable({ xiperf_thread_ms = function () return cpu_ms; end, xiperf_install = function () return 1; end,
     xiperf_uncompressed = function () uncomp_calls = uncomp_calls + 1; return 1; end, xiperf_glare = function (_, on) glare_on = on == 1; return 1; end, xiperf_vb = function () return 1; end,
-    xiperf_net = function () return 1; end, xiperf_texpool = function () return 1; end, xiperf_sampler_start = function (_, ms) sample_ms = ms; return 1; end,
+    xiperf_net = function () return 1; end, xiperf_texpool = function () return 1; end,
+    xiperf_sbguard = function (_, on) sbguard_on = on == 1; return 1; end, xiperf_sampler_start = function (_, ms) sample_ms = ms; return 1; end,
     xiperf_profile_busy = function () return 0; end }, { __index = function () return function () return 0; end; end });
 package.loaded.ffi = setmetatable({ cdef = function () end, load = function () return libfake; end, C = fakeC, cast = function (_, v) return v; end },
     { __index = realffi });
@@ -62,6 +64,7 @@ dofile('addon/xiperf.lua');
 cb['load']();
 check(not exists('xiperf.dll') and not exists('xiperf-2.1.dll') and exists('xiperf-test.dll') and exists('other.dll'),
       'older builds\' DLLs removed (listed from the folder), this one and others kept');
+check(sbguard_on == true, 'the state-block guard on at load');
 
 -- a frame: 8.33 ms of wall time, the CPU time the loaded addons cost plus 4 ms of the game's own
 local function frame()
@@ -97,12 +100,19 @@ cmd('/xiperf addons 5 beta');
 for _ = 1, 120 * 8 do frame(); end
 cb['unload']();
 check(queued[1] == '/addon unload beta' and queued[#queued] == '/addon load beta' and loaded.beta, 'unloading xiperf mid-test loads the addon out back: ' .. table.concat(queued, '; '));
+check(sbguard_on == false, 'unloading xiperf turns the state-block guard off (everything held let go of)');
 -- a switch with no on or off says what it is, and changes nothing
 local n0 = uncomp_calls;
 cmd('/xp compression');
 check(uncomp_calls == n0 and said[#said]:find('Texture compression is off', 1, true) ~= nil, 'no argument: the switch\'s state said, nothing changed: ' .. said[#said]);
 cmd('/xp compression on');
 check(uncomp_calls == n0 + 1, 'compression on');
+-- the state-block guard: off remembered in xiperf.cfg, on again
+cmd('/xp blocks off');
+local cf = io.open(tmp .. '/xiperf.cfg', 'r'); local ct = cf and cf:read('*a') or ''; if (cf) then cf:close(); end
+check(sbguard_on == false and ct:find('blocks=off', 1, true) ~= nil, '/xp blocks off: the guard off, remembered: ' .. ct);
+cmd('/xp blocks on');
+check(sbguard_on == true, '/xp blocks on');
 -- /xp sample with no number keeps the threshold last set
 cmd('/xp sample 80'); cmd('/xp sample off'); cmd('/xp sample');
 check(sample_ms == 80, '/xp sample without a number keeps the last threshold: ' .. tostring(sample_ms));

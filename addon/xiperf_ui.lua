@@ -60,7 +60,7 @@ local function switch(imgui, env, key, label, t)
 end
 
 local function draw_settings(imgui, env)
-    note(imgui, 'Each fix on or off. Compression and texture reuse are remembered.');
+    note(imgui, 'Each fix on or off. Compression, texture reuse and the state-block guard are remembered.');
     head(imgui, 'Textures');
     switch(imgui, env, 'compression', 'Texture compression',
         'Off: sharper textures and shorter loading freezes, 4x the memory. On: fewer small hitches. For textures made from now on.');
@@ -68,6 +68,9 @@ local function draw_settings(imgui, env)
         'Textures the game lets go of are kept and handed back, instead of made anew. Fewer hitches walking.');
     switch(imgui, env, 'encoder', 'Faster texture encoder',
         'xiperf\'s encoder for compressed textures, 3-4x faster than the game\'s.');
+    head(imgui, 'Crash guard');
+    switch(imgui, env, 'blocks', 'State-block guard',
+        'Textures and buffers the game\'s state blocks saved kept until the block is deleted. With DXVK, a block applied after the game let go of what it saved could crash the game.');
     head(imgui, 'No waiting on the GPU');
     switch(imgui, env, 'glare', 'Light glare',
         'Each light\'s brightness from a few frames before, not waited for. Towns full of lamps.');

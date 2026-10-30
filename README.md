@@ -10,6 +10,7 @@ hitches, steadier frame rates in busy towns. Nothing on disk is changed, and eve
 - Sharper textures (with texture compression off, the default)
 - Steadier frame rates in towns full of street lamps
 - Smoother crowds on AMD processors
+- A fix for a rare crash with DXVK on zone changes (the game's saved graphics states pointing at freed memory)
 - A benchmark (`/xp bench`) that shows what xiperf does on your PC: a minute of the same scene, with the fixes on and
   off in turn
 - A settings window (`/xp`): every fix on or off, with a short explanation, and a live frame-rate readout

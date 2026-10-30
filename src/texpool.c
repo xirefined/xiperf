@@ -27,7 +27,8 @@
 // Up to 2.25 a bound one was not kept, found by asking the device what each stage holds (GetTexture) inside this
 // Release: but DXVK's state blocks hold plain pointers, so a block applied after its texture was freed leaves the
 // stage holding freed memory, and GetTexture's reference on it crashed the game (2026-10-29). Nothing here calls into
-// the device from a Release.
+// the device from a Release. A texture a state block holds (sbguard.c, 2.28) is neither kept nor handed back: the
+// block may bind it again, and it must still be what the block saved.
 //
 // Only the game's own textures (2.23). The hooked CreateTexture serves every caller in the process: Ashita's fonts
 // and primitives and other addons (xihdui, ximap) make textures through the same device, and may not write every level
@@ -58,6 +59,7 @@ int xi_leave(void** vtbl, int slot, void* hook, void* next);
 int xi_write(void* at, const void* b, int n);                         // util.c
 int xi_looks_like_return(uint32_t v);
 int uncompressed_on(void);                                            // xiperf.c
+int sb_holds(void* o);                                                // sbguard.c
 #define TP_KINDS 32
 #define TP_PER_KIND 48
 #define TP_BYTES (48u << 20)
@@ -194,7 +196,7 @@ static ULONG __stdcall tp_release(IDirect3DTexture8* t) {
         g_release_orig(t);
         if (c == 2) {
             Kind* k = &g_kinds[n->kind];
-            if (Matches(t, k) && k->n < TP_PER_KIND && g_bytes + k->bytes <= Budget() && !SpaceLow()) {
+            if (!sb_holds(t) && Matches(t, k) && k->n < TP_PER_KIND && g_bytes + k->bytes <= Budget() && !SpaceLow()) {
                 k->t[k->n++] = t;                   // kept: still alive, the reference the game let go of ours now
                 g_bytes += k->bytes;
                 g_kept++;
@@ -227,7 +229,7 @@ static HRESULT __stdcall tp_create(IDirect3DDevice8* dev, UINT w, UINT h, UINT l
         while (k->n > 0) {
             IDirect3DTexture8* t = k->t[--k->n];
             g_bytes -= k->bytes;
-            if (!Matches(t, k)) { Forget(t); g_release_orig(t); continue; }
+            if (sb_holds(t) || !Matches(t, k)) { Forget(t); g_release_orig(t); continue; }
             IDirect3DTexture8_SetLOD(t, 0);
             IDirect3DTexture8_SetPriority(t, 0);
             Noted* n = FindNoted(t, 1);             // (noted again: the table may have been cleared since)

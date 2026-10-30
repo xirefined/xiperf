@@ -21,6 +21,9 @@
 *                           space); on: the game compresses them (xiperf's faster encoder; fewer small hitches)
 *   /xiperf reuse off | on  (remembered; on by default) textures the game lets go of kept and handed back when it
 *                           makes one of the same kind, instead of made anew
+*   /xiperf blocks off | on   (remembered; on by default) the state-block guard: what the game's state blocks save
+*                           (textures, vertex and index buffers) held until the block is deleted, so a block applied
+*                           later never binds freed memory (DXVK's d3d8 keeps plain pointers: a crash, 2026-10-29)
 *   /xiperf glare off | on the light glare read back the game's way (waiting for the GPU) / without waiting
 *   /xiperf buffers off | on   the model vertex buffer locked the game's way (waiting for the GPU) / without waiting
 *   /xiperf sse off | on   characters skinned with the game's x87 code / its own SSE code (the default), which its
@@ -47,7 +50,7 @@
 
 addon.name      = 'xiperf';
 addon.author    = 'petreman';
-addon.version   = '2.27';
+addon.version   = '2.28';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU, textures reused, a stall sampler and a profiler.';
 addon.link      = 'https://github.com/petreman/xiperf';
 
@@ -73,6 +76,8 @@ ffi.cdef[[
     int xiperf_profile_busy(void);
     int xiperf_texpool(void* dev, int on);
     void xiperf_texpool_stats(double* out);
+    int xiperf_sbguard(void* dev, int on);
+    void xiperf_sbguard_stats(double* out);
     int xiperf_vb(void* base, int on);
     void xiperf_vb_stats(double* out);
     int xiperf_sse(void* base, int on);
@@ -91,7 +96,8 @@ local log = dir .. '\\stalls.log';
 local cfg = dir .. '\\xiperf.cfg';
 
 -- The remembered choices (xiperf.cfg, one key=value a line): texture compression (off unless turned on; before 2.3
--- the file said uncompressed=0 for compression on), texture reuse (on unless turned off), and the startup script the
+-- the file said uncompressed=0 for compression on), texture reuse and the state-block guard (on unless turned off),
+-- and the startup script the
 -- addon test reads when Ashita cannot list the addons loaded (script=<file in scripts\>, xi.txt then default.txt
 -- unless set; written by hand).
 local function read_cfg()
@@ -101,13 +107,15 @@ local function read_cfg()
     return {
         compression = t:find('compression=on', 1, true) ~= nil or t:find('uncompressed=0', 1, true) ~= nil,
         reuse = t:find('reuse=off', 1, true) == nil,
+        blocks = t:find('blocks=off', 1, true) == nil,
         script = t:match('script=([^\r\n]+)'),
     };
 end
 local function save_cfg(c)
     local f = io.open(cfg, 'w');
     if (f ~= nil) then
-        f:write(('compression=%s\nreuse=%s\n'):fmt(c.compression and 'on' or 'off', c.reuse and 'on' or 'off'));
+        f:write(('compression=%s\nreuse=%s\nblocks=%s\n'):fmt(c.compression and 'on' or 'off', c.reuse and 'on' or 'off',
+            c.blocks and 'on' or 'off'));
         if (c.script ~= nil) then f:write(('script=%s\n'):fmt(c.script)); end
         f:close();
     end
@@ -146,6 +154,12 @@ function act.reuse(on)
     local c = read_cfg(); c.reuse = on; save_cfg(c);
     return on and 'Textures reused instead of made anew (remembered).' or 'Textures made anew each time, as the game does (remembered).';
 end
+function act.blocks(on)
+    if (lib.xiperf_sbguard(device(), on and 1 or 0) ~= 1) then return 'no Direct3D device yet; nothing changed.'; end
+    st.blocks = on;
+    local c = read_cfg(); c.blocks = on; save_cfg(c);
+    return on and 'State blocks hold what they saved (remembered).' or 'State blocks keep only what the graphics driver keeps, as without xiperf (remembered).';
+end
 function act.glare(on)
     if (lib.xiperf_glare(nil, on and 1 or 0) ~= 1) then return nope('glare', NOT_KNOWN); end
     st.glare = on;
@@ -170,7 +184,7 @@ function act.net(on)
 end
 -- `/xiperf report`: what a bug report needs, saved to report.txt and put on the clipboard: xiperf's version, the game's
 -- build, Windows' (or Wine's) version, the CPU, which Direct3D 8 (xiperf_env: no paths or names), each fix's state.
-local FIXES = { 'encoder', 'compression', 'reuse', 'glare', 'buffers', 'sse', 'net' };
+local FIXES = { 'encoder', 'compression', 'reuse', 'blocks', 'glare', 'buffers', 'sse', 'net' };
 function act.report()
     local buf = ffi.new('char[1024]');
     lib.xiperf_env(buf, 1024);
@@ -188,6 +202,10 @@ function act.report()
     lib.xiperf_texpool_stats(t);
     lines[#lines + 1] = ('reuse counts: %d made, %d handed back, %d kept, %d let go of, %d kept now (%.1f of %.0f MB%s), %d not the game\'s')
         :fmt(t[1], t[2], t[3], t[4], t[5], t[6], t[8], t[9] == 1 and ', none while the address space is low' or '', t[7]);
+    local b = ffi.new('double[6]');
+    lib.xiperf_sbguard_stats(b);
+    lines[#lines + 1] = ('blocks counts: %d blocks, %d objects held now, %d references taken, %d applied not known (read back), %d slots not known')
+        :fmt(b[1], b[2], b[3], b[4], b[5]);
     local g = ffi.new('double[6]');
     lib.xiperf_glare_stats(g);
     lines[#lines + 1] = ('glare counts: %d lights read in all, %d new lights'):fmt(g[2], g[5]);
@@ -521,6 +539,9 @@ local function status()
     lib.xiperf_texpool_stats(t);
     say(('texture reuse %s: %d made, %d handed back, %d kept, %d let go of; %d kept now (%.1f of %.0f MB%s); %d not the game\'s (passed through)')
         :fmt(t[0] == 1 and 'ON' or 'off', t[1], t[2], t[3], t[4], t[5], t[6], t[8], t[9] == 1 and ', none while the address space is low' or '', t[7]));
+    local b = ffi.new('double[6]');
+    lib.xiperf_sbguard_stats(b);
+    say(('state-block guard %s: %d blocks, %d objects held now, %d references taken in all'):fmt(b[0] == 1 and 'ON' or 'off', b[1], b[2], b[3]));
     local v = ffi.new('double[5]');
     lib.xiperf_vb_stats(v);
     say(('model buffers without waiting %s: %d locks, %d without waiting'):fmt(v[0] == 1 and 'ON' or 'off', v[1], v[2]));
@@ -582,6 +603,7 @@ ashita.events.register('load', 'load_cb', function ()
         local msg = act[key](on);
         if (st[key] == on) then said[#said + 1] = short; else say(short .. ': ' .. msg); end
     end
+    if (c.blocks) then try('blocks', true, 'state-block guard'); else st.blocks = false; end   -- (first: before the game makes blocks)
     try('encoder', true, 'faster encoder');
     if (not c.compression) then
         try('compression', false, 'compression off');
@@ -604,6 +626,7 @@ ashita.events.register('unload', 'unload_cb', function ()
         lib.xiperf_uncompressed(nil, 0);
         lib.xiperf_glare(nil, 0);
         lib.xiperf_texpool(nil, 0);
+        lib.xiperf_sbguard(nil, 0);   -- (every reference held let go of)
         lib.xiperf_vb(nil, 0);
         lib.xiperf_net(0);
         lib.xiperf_sse(nil, 0);
@@ -632,7 +655,7 @@ ashita.events.register('d3d_present', 'present_cb', function ()
     ui.render(imgui, ui_env);
 end);
 
-local SWITCHES = { compression = 'Texture compression', reuse = 'Texture reuse', glare = 'Light glare without waiting',
+local SWITCHES = { compression = 'Texture compression', reuse = 'Texture reuse', blocks = 'The state-block guard', glare = 'Light glare without waiting',
     buffers = 'Model buffers without waiting', net = 'The network table from a copy', sse = 'SSE skinning' };
 ashita.events.register('command', 'command_cb', function (e)
     local args = e.command:args();
@@ -664,5 +687,5 @@ ashita.events.register('command', 'command_cb', function (e)
     elseif (a2 == 'report') then say(act.report());
     elseif (a2 == 'bench') then say(a3 == 'stop' and bench.stop() or act.bench(args[3]));
     elseif (a2 == 'mark') then mark(e.command:match('^%S+%s+%S+%s+(.+)$') or 'unnamed');
-    else say('/xiperf (or /xp) opens the settings; /xp status, report, bench, compression, reuse, glare, buffers, net, sse, sample, profile, addons, mark, update.'); end
+    else say('/xiperf (or /xp) opens the settings; /xp status, report, bench, compression, reuse, blocks, glare, buffers, net, sse, sample, profile, addons, mark, update.'); end
 end);

@@ -27,6 +27,7 @@ pattern is not there, or is there more than once, the fix changes nothing. Addre
 | SSE skinning | on | Sets the game's own "CPU has SSE" flag, which its 2000s detection only sets on Intel CPUs, so characters are skinned with its SSE code instead of x87 |
 | Network numbers from a copy | on | Windows' GetIfTable, which PlayOnline's core calls from the game's thread for the Network window, answered from a copy refreshed every 500 ms off it |
 | Texture reuse | on (remembered) | A texture the game lets go of, of the kinds it makes (managed, 32x32 and up), is kept and handed back the next time it makes one of that kind, instead of DXVK making one anew |
+| State-block guard | on (remembered) | What the game's state blocks save (textures, vertex and index buffers) is held until the block is deleted, so a block applied later never binds freed memory on DXVK (see [State-block guard](#state-block-guard)) |
 | Light glare without waiting | on | The game's per-light 16x16 brightness read-back is given the sample from a few frames before instead of waiting for the GPU |
 | Stall sampler | on, 50 ms | Frames over the threshold are written to `stalls.log` (at most one every 2 s; past 1 MB it becomes `stalls.old.log`): where the game thread was, and what DXVK's threads and any other thread inside Direct3D were doing |
 
@@ -130,6 +131,41 @@ from 32x32 is kept, so past the first minutes nearly none is made anew.
 Tested on a real device with Windows' Direct3D 8 and with the game's DXVK (`build.sh` runs both when it finds the
 game's `d3d8.dll`/`d3d9.dll`): kept and handed back, one reference, the right size and levels, small ones let go of,
 bound ones kept with no call into the device, a profile's hooks on top and off again, off putting everything back.
+
+### State-block guard
+
+`src/sbguard.c`, 2.28. A Direct3D 8 state block saves the textures, vertex buffers and index buffer bound when it is
+made (`CreateStateBlock` with `D3DSBT_ALL`), recaptured (`CaptureStateBlock`) or recorded (`BeginStateBlock` ..
+`EndStateBlock`), and binds them again when applied. DXVK's d3d8 keeps plain pointers to them, so a block applied after
+the game let go of one binds freed memory. The game crashed that way on a test server (2026-10-29): in DXVK's d3d8
+`SetIndices`, called from its state-block apply with the block's index buffer, whose memory held text by then.
+
+xiperf holds a reference on each texture, vertex buffer and index buffer a block saves, swaps them when the block is
+recaptured, and lets go of them when it is deleted (all of them when the guard is turned off or xiperf unloads).
+
+- **What a block saves**, without asking the device: the setters (`SetTexture`, `SetStreamSource`, `SetIndices`) are
+  hooked and what each binds is mirrored: textures 0-7, streams 0-15, the index buffer. `DrawPrimitiveUP` leaves
+  stream 0 unbound, and `DrawIndexedPrimitiveUP` the index buffer too, so they clear those slots of the mirror; a
+  `Reset` makes the mirror unknown. While recording, the setters' calls go to the block being recorded, not the mirror.
+- **Only what is known is held.** What is bound is alive (the device keeps its own reference), so the AddRef is
+  safe. A slot not known is not held, and counted (`/xp report`: slots not known).
+- **Blocks not seen made:** blocks made before the guard was on, or recorded where xiperf's setters did not see the
+  calls (Windows' d3d8 puts recorders in the setter slots while recording; xiperf notices the slots changed). After
+  one is applied, the mirror is read back from the device (`GetTexture`, `GetStreamSource`, `GetIndices`), right
+  after the apply, as xihdui does after each. When the guard is turned on, the mirror is read once too. A recapture of
+  such a block holds every slot. Windows' d3d8 also puts its own setters back over the slots at `EndStateBlock`:
+  xiperf's are put back after it.
+- **The counts the game sees** are unchanged: `AddRef` and `Release` of each kind of object held (its vtable, hooked
+  the first time one is held: 2D textures, vertex buffers, index buffers, at most six kinds) return the count less
+  xiperf's holds. So the game's last `Release` still says 0, and the object lives on until its block lets go of it.
+- **Texture reuse** never keeps or hands back a texture a block holds.
+
+The device test runs each sequence with the guard off first, for the counts that Direct3D 8 gives, then with it on.
+It covers a texture and an index buffer saved by a `D3DSBT_ALL` block and a texture saved by a recorded one. In each
+case the game's `Release` (and `AddRef`) count is the same as without the guard. A texture the game let go of stays
+alive while its block lives. Applying the block binds it again where that Direct3D 8 does without the guard (not on
+dgVoodoo2). Off lets go of everything and puts the setters back. It runs on Windows' d3d8, the game's DXVK,
+d3d8to9 and dgVoodoo2 (D3D11 and D3D12).
 
 ### SSE skinning
 
@@ -305,6 +341,7 @@ Every command also answers to `/xp`, the short form: `/xp` opens the window, `/x
 | `/xiperf sse off`, `/xiperf sse on` | Characters skinned with the game's x87 code, or its SSE code (the default); not remembered |
 | `/xiperf net off`, `/xiperf net on` | The network adapters' table asked of Windows each time, or from xiperf's copy (the default); not remembered |
 | `/xiperf reuse off`, `/xiperf reuse on` | Texture reuse off or on (the default); remembered in `xiperf.cfg` |
+| `/xiperf blocks off`, `/xiperf blocks on` | The state-block guard off or on (the default); remembered in `xiperf.cfg` |
 | `/xiperf addons [s] [names]`, `/xiperf addons stop` | The addon test: three pairs with and without each addon, s seconds each (default 5); what it costs per frame |
 | `/xiperf profile [s]` | Where the game's time goes over `s` seconds (default 5), to `profile_<time>.txt` |
 | `/xiperf mark <label>` | A timestamped label (with the draw distances) in `marks.log`, for settings sweeps |
