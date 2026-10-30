@@ -1,0 +1,57 @@
+name: Something's wrong
+description: A bug, a crash, or something drawn wrong in xiperf
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. In game, type `/xp report`: it copies a report to the clipboard (and saves it to
+        `addons\xiperf\report.txt`). It holds the versions, your graphics setup and xiperf's state, and no paths or
+        names. Paste it below.
+  - type: textarea
+    id: report
+    attributes:
+      label: The report
+      description: Paste what `/xp report` copied. If xiperf won't load at all, say so and give your xiperf and Ashita versions instead.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw. Copy any message from the chat log.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen
+      description: Where you were and what you did, step by step. Say if it happens every time or now and then.
+      placeholder: |
+        1. Open the equipment menu
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: pictures
+    attributes:
+      label: Screenshots
+      description: Drag a screenshot in, if it shows the problem. For a stall or a slowdown, say where you were and what was on screen.
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before sending
+      options:
+        - label: I'm on the newest xiperf (`/xp update now` says if a newer one is out).
+          required: false
+        - label: Nothing I attached shows anything private (chat, names) I don't want public.
+          required: true

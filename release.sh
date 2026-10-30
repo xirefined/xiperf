@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds and tests xiperf (build.sh), then packs build/release/xiperf-<version>.zip for a GitHub release:
-#   addons/xiperf/xiperf.lua, xiperf_ui.lua, xiupdate.lua, xiperf-<version>.dll, LICENSE, README.md, TECHNICAL.md, CHANGELOG.md,
+#   addons/xiperf/xiperf.lua, xiperf_ui.lua, xiupdate.lua, xireport.lua, xiperf-<version>.dll, LICENSE, README.md, TECHNICAL.md, CHANGELOG.md,
 #   docs/*.md
 # Extracted into an Ashita v4 folder, it lands in addons\xiperf. Every file the README links is packed (checked: the
 # packing stops on a link to a file not in the zip), so its links work in the addon folder too.
@@ -15,7 +15,7 @@ python3 - "$here" "$ver" "$zip" <<'EOF'
 import glob, os, re, sys, zipfile
 here, ver, out = sys.argv[1:]
 files = [('addon/xiperf.lua', 'xiperf.lua'), ('addon/xiperf_ui.lua', 'xiperf_ui.lua'), ('addon/xiupdate.lua', 'xiupdate.lua'),
-         (f'build/xiperf-{ver}.dll', f'xiperf-{ver}.dll'), ('LICENSE', 'LICENSE'), ('README.md', 'README.md'),
+         ('addon/xireport.lua', 'xireport.lua'), (f'build/xiperf-{ver}.dll', f'xiperf-{ver}.dll'), ('LICENSE', 'LICENSE'), ('README.md', 'README.md'),
          ('TECHNICAL.md', 'TECHNICAL.md'), ('CHANGELOG.md', 'CHANGELOG.md')]
 files += [(os.path.relpath(p, here).replace(os.sep, '/'),) * 2 for p in sorted(glob.glob(f'{here}/docs/*.md'))]
 names = {n for _, n in files}

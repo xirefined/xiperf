@@ -316,14 +316,17 @@ standing in a busy town is best. `/xiperf bench stop` stops it, the fixes on aga
 ## The report
 
 `/xiperf report` (or Copy report in the Settings tab) writes `report.txt` in the addon's folder and puts it on the
-clipboard, for a GitHub issue: xiperf's version; the game's build (FFXiMain.dll's link time and image size, the same
+clipboard, for a GitHub issue. Its first part is the suite's, the same in every addon (`addon/xireport.lua`, with
+`tests/test_xireport.lua`; copied unchanged from xihdui, edit it there): Ashita's version, the suite's DLLs and the
+addons loaded, xiperf's last fixes that did not take, Ashita's last logged errors, and the PC's part as below, read in
+Lua; it takes paths, the Windows user name and your character's name out of every line. Then xiperf's own. In all: xiperf's version; the game's build (FFXiMain.dll's link time and image size, the same
 for everyone on one build); Windows' version (`RtlGetVersion`), and Wine's when it is Wine (`wine_get_version`); the
 CPU's brand string; which Direct3D 8 the game runs on (Windows' own or a replacement, and which of d3d9, d3d11, d3d12,
 Vulkan and DXGI it has loaded); each fix's state (on, off, or did not take and why); the address space; the long
 frames logged; what the fixes have done so far (2.26: texture reuse's made, handed back, kept and let go of, and what
 it holds now; the lights the glare fix read; the model buffer locks without waiting; the encoder's blocks and bump
-map texels), so a test, or a report, shows a fix that is on is also doing something. It has no paths and no names (`xiperf_env` in `src/report.c`; the tests check it has no backslash and
-not the user's name).
+map texels), so a test, or a report, shows a fix that is on is also doing something. It has no paths and no names. `xiperf_env` in `src/report.c` still gives the PC's part for the
+benchmark's file (the tests check it has no backslash and not the user's name).
 
 ## Commands
 

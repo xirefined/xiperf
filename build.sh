@@ -77,7 +77,7 @@ if [ $dxvk = 1 ]; then
     DXVK_LOG_LEVEL=none WSLENV=DXVK_LOG_LEVEL "$out/dxvk/test.exe" "$(win "$img")" "$(win "$out/dxvk/xiperf-$ver.dll")" 10000000 glare > "$out/test_glare_dxvk.log" 2>&1 & pids+=($!)
 fi
 [ $wrap = 1 ] && { bash "$here/tools/wrappers.sh" "$img" > "$out/wrappers.log" 2>&1 & pids+=($!); }
-if command -v luajit >/dev/null; then (cd "$here" && luajit tests/test_ui.lua && luajit tests/test_addons.lua) > "$out/lua.log" 2>&1 & pids+=($!); fi
+if command -v luajit >/dev/null; then (cd "$here" && luajit tests/test_ui.lua && luajit tests/test_addons.lua && (cd tests && luajit test_xireport.lua)) > "$out/lua.log" 2>&1 & pids+=($!); fi
 for p in "${pids[@]}"; do wait "$p" || true; done
 
 # the results, in a fixed order

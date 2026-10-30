@@ -57,8 +57,9 @@ version number; nothing is downloaded). `/xp update off` turns the check off.
 - **A fix says it did not take, after a game update:** that fix stays off and the game runs as it would without it,
   until a new xiperf release. Please report it (below).
 - **Running out of memory in crowded areas:** turn texture compression on (`/xp compression on`).
-- **A problem to report:** open an [issue](https://github.com/petreman/xiperf/issues) with your xiperf and Ashita
-  versions, your graphics setup (DXVK, dgVoodoo2, or the game's own) and the output of `/xp report`.
+- **A problem to report:** type `/xp report`, open a [new issue](https://github.com/petreman/xiperf/issues/new/choose)
+  and paste it (it's on the clipboard, and in `addons\xiperf\report.txt`). It holds the versions, your graphics setup
+  and each fix's state, and no paths or names.
 
 ## Uninstall
 

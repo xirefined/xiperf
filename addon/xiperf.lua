@@ -63,6 +63,7 @@ local ffi   = require 'ffi';
 local imgui = require 'imgui';
 local ui    = require 'xiperf_ui';
 local update = require 'xiupdate';   -- (the suite's update notice: a newer release on GitHub said once in game)
+local report = require 'xireport';   -- (the suite's bug report: /xp report)
 
 ffi.cdef[[
     int xiperf_install(void* base);
@@ -133,7 +134,7 @@ local st = { sample_ms = 50 };
 local known = {};
 local why = {};   -- (what each fix that did not take said: for the report)
 local NOT_KNOWN = 'its code was not found in this FFXiMain.dll (a game update changed it); nothing changed.';
-local function nope(key, msg) known[key] = false; why[key] = msg; return msg; end
+local function nope(key, msg) known[key] = false; why[key] = msg; report.note(key .. ': ' .. msg); return msg; end
 -- A number a command was given, as a whole number within lo..hi: the default when none was given; nil and what to say
 -- when it is not a number; else the value and a note when it was brought within range ('' if not).
 local function number_arg(a, def, lo, hi, unit)
@@ -201,16 +202,14 @@ function act.net(on)
     st.net = on;
     return on and 'Network numbers from a copy refreshed twice a second.' or 'Network numbers asked of Windows each time, as the game does.';
 end
--- `/xiperf report`: what a bug report needs, saved to report.txt and put on the clipboard: xiperf's version, the game's
--- build, Windows' (or Wine's) version, the CPU, which Direct3D 8 (xiperf_env: no paths or names), each fix's state.
+-- `/xiperf report`: what a bug report needs, saved to report.txt and put on the clipboard: the PC's part (the
+-- versions, the game's build, Windows or Wine, the CPU, which Direct3D 8) from the suite's xireport.lua, which takes
+-- paths and names out; xiperf's own: each fix's state and what each has done.
 local FIXES = { 'encoder', 'compression', 'reuse', 'blocks', 'glare', 'buffers', 'sse', 'net' };
 function act.report()
-    local buf = ffi.new('char[1024]');
-    lib.xiperf_env(buf, 1024);
     local s = ffi.new('double[10]');
     lib.xiperf_stats(s);
-    local lines = { ('xiperf %s'):fmt(addon.version) };
-    for l in ffi.string(buf):gmatch('[^\n]+') do lines[#lines + 1] = l; end
+    local lines = {};
     for _, k in ipairs(FIXES) do
         local state = known[k] == false and ('did not take: ' .. (why[k] or '?')) or (st[k] and 'on' or 'off');
         lines[#lines + 1] = ('%s: %s'):fmt(k, state);
@@ -236,12 +235,7 @@ function act.report()
     lib.xiperf_vb_stats(v);
     lines[#lines + 1] = ('buffers counts: %d locks, %d without waiting'):fmt(v[1], v[2]);
     lines[#lines + 1] = ('encoder counts: blocks DXT1 %d, DXT3 %d, DXT5 %d; bump maps %d texels'):fmt(s[0], s[1], s[2], s[8]);
-    local text = table.concat(lines, '\n') .. '\n';
-    local f = io.open(dir .. '\\report.txt', 'w');
-    if (f ~= nil) then f:write(text); f:close(); end
-    local copied = imgui.SetClipboardText ~= nil and pcall(imgui.SetClipboardText, text);
-    return ('Report %s report.txt in the addon folder. Paste it into an issue at github.com/petreman/xiperf/issues.')
-        :fmt(copied and 'copied to the clipboard and saved to' or 'saved to');
+    return report.run({ name = 'xiperf', version = addon.version, dir = dir, lines = lines });
 end
 function act.sampler(on, ms)
     lib.xiperf_sampler_stop();

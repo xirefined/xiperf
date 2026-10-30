@@ -2,6 +2,11 @@
 
 ## 2.32 (2026-10-30)
 
+- `/xp report`'s first part is now the suite's (xireport.lua, the same in every addon): besides the game's build,
+  Windows or Wine, the CPU and Direct3D 8, it says Ashita's version, the replacement Direct3D 8's name and version,
+  the suite's DLLs and the addons loaded, the fixes that did not take, and Ashita's last logged errors. Paths and names
+  are taken out of every line. GitHub issues open on a form asking for the report.
+
 - `/xp addons <names>` checks the names against the startup script's addons when Ashita cannot list the loaded ones
   (in game it could not, so 2.31 still started a test of a name that was no addon).
 
