@@ -9,6 +9,7 @@ on. Back to the [README](../README.md).
 |---|---|
 | `/xp` | Opens the settings window |
 | `/xp status` | Says which fixes are on, and what each has done, in the chat log |
+| `/xp update` | Says whether the daily check for a newer release is on, and the latest release. `/xp update on` or `off` switches the check; `/xp update now` checks again at once |
 | `/xp report` | Copies a bug report to the clipboard and saves it as `report.txt` in the addon folder: your versions, graphics setup, each fix's state and what each has done (no paths or names) |
 
 ## The fixes

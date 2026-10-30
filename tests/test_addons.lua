@@ -55,6 +55,9 @@ local real_open, real_remove = io.open, os.remove;
 io.open = function (p, m) return real_open((p:gsub('\\', '/')), m); end
 os.remove = function (p) return real_remove((p:gsub('\\', '/'))); end
 local function exists(n) local f = real_open(tmp .. '/' .. n, 'r'); if (f) then f:close(); end return f ~= nil; end
+-- the update check (xiupdate.lua) off here: the test never reaches the network
+os.execute('mkdir -p ' .. tmp .. '/config/addons/xiperf');
+local uf = real_open(tmp .. '/config/addons/xiperf/update.txt', 'w'); uf:write('on=0\nlast=0\nlatest=v9.0\n'); uf:close();
 dofile('addon/xiperf.lua');
 cb['load']();
 check(not exists('xiperf.dll') and not exists('xiperf-2.1.dll') and exists('xiperf-test.dll') and exists('other.dll'),
@@ -122,6 +125,9 @@ for _ = 1, 120 * 7 do frame(); end
 local wasoff = not glare_on;
 cmd('/xp bench stop');
 check(wasoff and glare_on and said[#said]:find('stopped', 1, true) ~= nil, 'stopped while off: the fixes on again');
+-- /xp update: the check's state, from config\addons\xiperf\update.txt
+cmd('/xp update');
+check(said[#said]:find('Update check off; latest release: v9.0, newer', 1, true) ~= nil, '/xp update says the check\'s state: ' .. said[#said]);
 -- the report has each fix's counts: texture reuse's made, handed back, kept and let go of
 libfake.xiperf_texpool_stats = function (t) t[0] = 1; t[1] = 40; t[2] = 25; t[3] = 30; t[4] = 2; t[5] = 3; t[6] = 0.5; t[8] = 24; end
 cmd('/xp report');

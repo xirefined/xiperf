@@ -1,5 +1,12 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.27 (2026-10-30)
+
+- A line in the chat when a newer xiperf release is on GitHub (`xiupdate.lua`, the same in every addon of the suite):
+  checked at most once a day, at the title screen or behind a zone's loading screen, with GitHub's certificate checked
+  against Windows' trusted roots. Only the version number is read; nothing is downloaded. `/xp update [on|off|now]`;
+  kept in `config\addons\xiperf\update.txt`.
+
 ## 2.26 (2026-10-29)
 
 - Fixed a crash with texture reuse on DXVK (on a test server, 2026-10-29). To keep no texture still bound to a texture

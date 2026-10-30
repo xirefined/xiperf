@@ -32,6 +32,9 @@ hitches, steadier frame rates in busy towns. Nothing on disk is changed, and eve
 Extract the new zip over your `addons\xiperf` folder, then `/addon reload xiperf`. Your settings are kept (in
 `addons\xiperf\xiperf.cfg`).
 
+xiperf checks GitHub for a newer release once a day and says so in the chat when there is one (it only reads the
+version number; nothing is downloaded). `/xp update off` turns the check off.
+
 ## Use
 
 | Command | What it does |

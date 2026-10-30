@@ -41,11 +41,13 @@
 *                           frame rate, 1% low, worst, hitches and the game thread's time a frame of each, to
 *                           bench_<time>.txt
 *   /xiperf mark <label>   a timestamped label (and the draw distances) in marks.log, for setting sweeps
+*   /xiperf update [on|off|now]   the check for a newer release on GitHub (xiupdate.lua, the suite's: once a day, a
+*                           line in the chat when there is one; nothing is downloaded)
 --]]
 
 addon.name      = 'xiperf';
 addon.author    = 'petreman';
-addon.version   = '2.26';
+addon.version   = '2.27';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU, textures reused, a stall sampler and a profiler.';
 addon.link      = 'https://github.com/petreman/xiperf';
 
@@ -54,6 +56,7 @@ local chat  = require 'chat';
 local ffi   = require 'ffi';
 local imgui = require 'imgui';
 local ui    = require 'xiperf_ui';
+local update = require 'xiupdate';   -- (the suite's update notice: a newer release on GitHub said once in game)
 
 ffi.cdef[[
     int xiperf_install(void* base);
@@ -558,6 +561,7 @@ local function remove_old_dlls()
 end
 
 ashita.events.register('load', 'load_cb', function ()
+    update.start('petreman/xiperf');
     local name = ('xiperf-%s.dll'):fmt(addon.version);
     local ok, l = pcall(ffi.load, dir .. '\\' .. name);
     if (not ok) then   -- (what a player can do about it: the file missing, or there and refused by Windows)
@@ -609,6 +613,7 @@ end);
 
 local ui_env = { st = st, known = known, act = act, live = live, prof = prof, at = at, bench = bench, version = addon.version };   -- made once
 ashita.events.register('d3d_present', 'present_cb', function ()
+    update.step();
     if (lib == nil) then return; end
     lib.xiperf_frame();                            -- frame boundaries for the stall sampler and the profile
     local t = now();
@@ -635,9 +640,10 @@ ashita.events.register('command', 'command_cb', function (e)
     local cmd = args[1]:lower();
     if (cmd ~= '/xiperf' and cmd ~= '/xp') then return; end
     e.blocked = true;
-    if (lib == nil) then say('xiperf\'s DLL is not loaded.'); return; end
     local a2 = (args[2] or ''):lower();
     local a3 = (args[3] or ''):lower();
+    if (update.command({ a2, args[3] and a3 }, say)) then return; end   -- '/xp update [on|off|now]' (works without the DLL)
+    if (lib == nil) then say('xiperf\'s DLL is not loaded.'); return; end
     if (a2 == '') then ui.open[1] = not ui.open[1];
     elseif (a2 == 'status') then status();
     elseif (a2 == 'off' or a2 == 'on') then say(act.encoder(a2 == 'on'));
@@ -658,5 +664,5 @@ ashita.events.register('command', 'command_cb', function (e)
     elseif (a2 == 'report') then say(act.report());
     elseif (a2 == 'bench') then say(a3 == 'stop' and bench.stop() or act.bench(args[3]));
     elseif (a2 == 'mark') then mark(e.command:match('^%S+%s+%S+%s+(.+)$') or 'unnamed');
-    else say('/xiperf (or /xp) opens the settings; /xp status, report, bench, compression, reuse, glare, buffers, net, sse, sample, profile, addons, mark.'); end
+    else say('/xiperf (or /xp) opens the settings; /xp status, report, bench, compression, reuse, glare, buffers, net, sse, sample, profile, addons, mark, update.'); end
 end);
