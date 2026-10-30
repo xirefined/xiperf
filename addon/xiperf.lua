@@ -53,7 +53,7 @@
 
 addon.name      = 'xiperf';
 addon.author    = 'petreman';
-addon.version   = '2.31';
+addon.version   = '2.32';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU, textures reused, a stall sampler and a profiler.';
 addon.link      = 'https://github.com/petreman/xiperf';
 
@@ -348,9 +348,9 @@ function act.addons(secs, names)
     secs, note = number_arg(secs, 5, 3, 60, 's');
     if (secs == nil) then return note; end
     local list = names or at.names();
-    if (names ~= nil) then   -- (named: each must be one Ashita has loaded, when it can say)
+    if (names ~= nil) then   -- (named: each must be one loaded, or in the startup script when Ashita cannot list them)
         local have, missing = {}, {};
-        for _, n in ipairs(loaded_addons()) do have[n:lower()] = true; end
+        for _, n in ipairs(at.names()) do have[n:lower()] = true; end
         if (next(have) ~= nil) then
             for _, n in ipairs(names) do if (not have[n:lower()]) then missing[#missing + 1] = n; end end
         end

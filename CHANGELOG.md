@@ -1,5 +1,10 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.32 (2026-10-30)
+
+- `/xp addons <names>` checks the names against the startup script's addons when Ashita cannot list the loaded ones
+  (in game it could not, so 2.31 still started a test of a name that was no addon).
+
 ## 2.31 (2026-10-30)
 
 From testing every command on the test server:

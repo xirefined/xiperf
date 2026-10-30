@@ -88,6 +88,10 @@ local res = nil; for _, l in ipairs(said) do if (l:find('^gamma')) then res = l;
 local order = {}; for _, l in ipairs(said) do local n = l:match('^(%a+)%s+[%+%-]'); if (n) then order[#order + 1] = n; end end
 check(table.concat(order, ',') == 'gamma,alpha,beta', 'ranked by what they cost: ' .. table.concat(order, ','));
 check(res ~= nil and res:find('-1.20 ms', 1, true) ~= nil, 'gamma saves its 1.2 ms a frame: ' .. tostring(res));
+-- a name not among them (Ashita cannot list its addons here: the startup script's are the ones) refused, nothing queued
+queued = {};
+cmd('/xiperf addons 5 zzz');
+check(#queued == 0 and said[#said]:find('No loaded addon called zzz', 1, true) ~= nil, '/xp addons 5 zzz refused (from the script\'s list): ' .. said[#said]);
 -- stop: the one out is loaded back
 queued = {};
 cmd('/xiperf addons 5 alpha beta');
