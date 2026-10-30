@@ -13,8 +13,11 @@
 *   /xiperf status         status in the chat log: blocks encoded, address space, what each fix has done
 *   /xiperf report         what a bug report needs (versions, which Direct3D 8, each fix's state; no paths or
 *                           names) to report.txt and the clipboard
-*   /xiperf off | on       remove / put back the faster encoder
-*   A switch with no on or off after it says whether it is on.
+*   /xiperf off | on       all of xiperf off (every fix and the stall log: the game as without it; what is
+*                           remembered is not changed) / back as it was (2.31; before, only the encoder)
+*   /xiperf encoder off | on   the game's own texture encoder / xiperf's faster one (and bump maps)
+*   A switch with no on or off after it says whether it is on; anything else after it is refused. A number a
+*                           command takes that is out of its range is brought in, and the answer says so.
 *   /xiperf compression off | on   (remembered in xiperf.cfg; off by default)
 *                           off: no texture compression for textures created from now on (sharper, shorter
 *                           loading freezes, 4x the memory per texture; FFXI is 32-bit: watch the address
@@ -50,7 +53,7 @@
 
 addon.name      = 'xiperf';
 addon.author    = 'petreman';
-addon.version   = '2.30';
+addon.version   = '2.31';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU, textures reused, a stall sampler and a profiler.';
 addon.link      = 'https://github.com/petreman/xiperf';
 
@@ -131,6 +134,18 @@ local known = {};
 local why = {};   -- (what each fix that did not take said: for the report)
 local NOT_KNOWN = 'its code was not found in this FFXiMain.dll (a game update changed it); nothing changed.';
 local function nope(key, msg) known[key] = false; why[key] = msg; return msg; end
+-- A number a command was given, as a whole number within lo..hi: the default when none was given; nil and what to say
+-- when it is not a number; else the value and a note when it was brought within range ('' if not).
+local function number_arg(a, def, lo, hi, unit)
+    if (a == nil or a == '') then return def, ''; end
+    local v = tonumber(a);
+    if (v == nil) then return nil, ('"%s" is not a number.'):fmt(a); end
+    v = math.floor(v);
+    if (v < lo) then return lo, (' (%d %s is the least)'):fmt(lo, unit); end
+    if (v > hi) then return hi, (' (%d %s is the most)'):fmt(hi, unit); end
+    return v, '';
+end
+local function plural(n, word) return ('%d %s%s'):fmt(n, word, n == 1 and '' or 's'); end
 
 -- The actions, shared by the commands and the window: each turns a fix on or off and returns what it says.
 local act = {};
@@ -141,23 +156,26 @@ function act.encoder(on)
     st.encoder = on;
     return on and 'Faster texture encoder on.' or 'Faster texture encoder off (the game\'s own).';
 end
-function act.compression(on)
+function act.compression(on, nosave)   -- (nosave: /xp off, which does not change what is remembered)
     local r = lib.xiperf_uncompressed(nil, on and 0 or 1);
     if (r == 0) then return nope('compression', NOT_KNOWN); end
     if (r ~= 1) then return 'could not patch right now; try again.'; end
     st.compression = on;
+    if (nosave) then return ''; end
     local c = read_cfg(); c.compression = on; save_cfg(c);
     return ('Texture compression %s for textures made from now on (remembered).'):fmt(on and 'on' or 'off');
 end
-function act.reuse(on)
+function act.reuse(on, nosave)
     if (lib.xiperf_texpool(device(), on and 1 or 0) ~= 1) then return 'no Direct3D device yet; nothing changed.'; end
     st.reuse = on;
+    if (nosave) then return ''; end
     local c = read_cfg(); c.reuse = on; save_cfg(c);
     return on and 'Textures reused instead of made anew (remembered).' or 'Textures made anew each time, as the game does (remembered).';
 end
-function act.blocks(on)
+function act.blocks(on, nosave)
     if (lib.xiperf_sbguard(device(), on and 1 or 0) ~= 1) then return 'no Direct3D device yet; nothing changed.'; end
     st.blocks = on;
+    if (nosave) then return ''; end
     local c = read_cfg(); c.blocks = on; save_cfg(c);
     return on and 'State blocks hold what they saved (remembered).' or 'State blocks keep only what the graphics driver keeps, as without xiperf (remembered).';
 end
@@ -229,10 +247,12 @@ function act.sampler(on, ms)
     lib.xiperf_sampler_stop();
     st.sampler = false;
     if (not on) then return 'Stall log off.'; end
-    ms = math.max(5, math.floor(tonumber(ms) or st.sample_ms or 50));
+    local note;
+    ms, note = number_arg(ms ~= nil and tostring(ms) or nil, st.sample_ms or 50, 5, 10000, 'ms');
+    if (ms == nil) then return note; end
     if (lib.xiperf_sampler_start(log, ms) ~= 1) then return 'could not start the stall log.'; end
     st.sampler = true; st.sample_ms = ms;
-    return ('Logging frames over %d ms to stalls.log.'):fmt(ms);
+    return ('Logging frames over %d ms to stalls.log%s.'):fmt(ms, note);
 end
 
 -- The profile: started here, its summary read from its file once the DLL says it is done.
@@ -265,12 +285,14 @@ local function summarize(path)
     return out;
 end
 function act.profile(secs)
-    secs = math.max(1, math.min(60, math.floor(tonumber(secs) or 30)));
+    local note;
+    secs, note = number_arg(secs, 30, 1, 60, 's');
+    if (secs == nil) then return note .. ' (/xp profile [seconds])'; end
     if (prof.running) then return 'A profile is already running.'; end
     local p = ('%s\\profile_%s.txt'):fmt(dir, os.date('%Y%m%d_%H%M%S'));
     if (lib.xiperf_profile(p, secs * 1000, device()) ~= 0) then return 'A profile is already running.'; end
     prof.running = true; prof.path = p; prof.ends = now() + secs;
-    return ('Profiling the game for %d s, to %s.'):fmt(secs, p);
+    return ('Profiling the game for %d s%s, to %s.'):fmt(secs, note, p);
 end
 
 -- The addon test: what each addon costs the game's thread. For each addon, AT_PAIRS pairs of a short measure with it
@@ -319,11 +341,23 @@ function at.names()
     end
     return at.list;
 end
-function at.estimate(secs) return #at.names() * AT_PAIRS * (2 * secs + 6); end
+function at.estimate(secs, n) return (n or #at.names()) * AT_PAIRS * (2 * secs + 6); end
 function act.addons(secs, names)
     if (at.running) then return 'The addon test is already running (/xiperf addons stop).'; end
-    secs = math.max(3, math.min(60, math.floor(tonumber(secs) or 5)));
+    local note;
+    secs, note = number_arg(secs, 5, 3, 60, 's');
+    if (secs == nil) then return note; end
     local list = names or at.names();
+    if (names ~= nil) then   -- (named: each must be one Ashita has loaded, when it can say)
+        local have, missing = {}, {};
+        for _, n in ipairs(loaded_addons()) do have[n:lower()] = true; end
+        if (next(have) ~= nil) then
+            for _, n in ipairs(names) do if (not have[n:lower()]) then missing[#missing + 1] = n; end end
+        end
+        if (#missing > 0) then
+            return ('No loaded addon called %s (/addon list shows them).'):fmt(table.concat(missing, ', '));
+        end
+    end
     if (#list == 0) then return ('No addons to test: none in %s, and none named.'):fmt(at.source or 'the startup script'); end
     at.phases = {};
     for _, n in ipairs(list) do
@@ -333,9 +367,9 @@ function act.addons(secs, names)
         end
     end
     at.secs = secs; at.idx = 0; at.running = true; at.results = nil; at.out = nil;
-    at.ends_all = now() + at.estimate(secs);
+    at.ends_all = now() + at.estimate(secs, #list);
     at.next_phase();
-    return ('Testing %d addons, %d s each: about %d s. Stand still somewhere busy.'):fmt(#list, secs, at.estimate(secs));
+    return ('Testing %s, %d s each%s: about %d s. Stand still somewhere busy.'):fmt(plural(#list, 'addon'), secs, note, at.estimate(secs, #list));
 end
 function at.next_phase()
     at.idx = at.idx + 1;
@@ -427,13 +461,15 @@ local BENCH_PHASE, BENCH_SETTLE = 5, 1;
 local BENCH_FIXES = { 'encoder', 'reuse', 'glare', 'buffers', 'sse', 'net' };
 local bench = { running = false };
 function bench.set(on)
-    for _, k in ipairs(bench.keep) do act[k](on); end
+    for _, k in ipairs(bench.keep) do act[k](on, true); end   -- (not remembered: only for the benchmark)
     bench.on = on; bench.t0 = now(); bench.c0 = nil;
 end
 function act.bench(secs)
     if (bench.running) then return 'The benchmark is already running (/xiperf bench stop).'; end
     if (at.running or prof.running) then return 'Wait for the profile or the addon test to finish first.'; end
-    secs = math.max(20, math.min(600, math.floor(tonumber(secs) or 60)));
+    local note;
+    secs, note = number_arg(secs, 60, 20, 600, 's');
+    if (secs == nil) then return note .. ' (/xp bench [seconds] or /xp bench stop)'; end
     secs = math.floor(secs / (2 * BENCH_PHASE) + 0.5) * 2 * BENCH_PHASE;
     local keep = {};
     for _, k in ipairs(BENCH_FIXES) do if (st[k] and known[k] ~= false) then keep[#keep + 1] = k; end end
@@ -442,8 +478,8 @@ function act.bench(secs)
     bench.half = { [true] = { ms = {}, cpu = 0, n = 0 }, [false] = { ms = {}, cpu = 0, n = 0 } };
     bench.running = true;
     bench.set(true);
-    return ('Benchmark for %d s: %s on and off every %d s. Keep doing the same thing (standing in a busy town is best).')
-        :fmt(secs, table.concat(keep, ', '), BENCH_PHASE);
+    return ('Benchmark for %d s%s: %s on and off every %d s. Keep doing the same thing (standing in a busy town is best).')
+        :fmt(secs, note, table.concat(keep, ', '), BENCH_PHASE);
 end
 function bench.left() return math.max(0, (bench.ends or 0) - now()); end
 function bench.tick(t, dt)
@@ -660,7 +696,38 @@ ashita.events.register('d3d_present', 'present_cb', function ()
     ui.render(imgui, ui_env);
 end);
 
-local SWITCHES = { compression = 'Texture compression', reuse = 'Texture reuse', blocks = 'The state-block guard', glare = 'Light glare without waiting',
+-- `/xp off`: every fix off (the game as without xiperf: its own encoder, compression, its waits), the stall log too;
+-- what is remembered is not changed. `/xp on` puts back what was on before (or every fix, after a reload).
+local all_was = nil;
+local ALL_GAME_WAY = { encoder = false, compression = true, reuse = false, blocks = false, glare = false, buffers = false, sse = false, net = false };
+function act.all(on)
+    if (bench.running or at.running) then return 'Stop the benchmark or the addon test first.'; end
+    if (not on) then
+        if (all_was ~= nil) then return 'xiperf is off already (/xp on).'; end
+        all_was = { sampler = st.sampler };
+        for k, v in pairs(ALL_GAME_WAY) do
+            all_was[k] = st[k];
+            if (known[k] ~= false and st[k] ~= v) then act[k](v, true); end
+        end
+        if (st.sampler) then act.sampler(false); end
+        return 'xiperf off: every fix off and the stall log stopped, the game as without it (/xp on puts them back).';
+    end
+    local was = all_was or {};
+    all_was = nil;
+    local c = read_cfg();
+    for k, v in pairs(ALL_GAME_WAY) do
+        local want = was[k];
+        if (want == nil) then   -- (no /xp off before: what loading turns on)
+            if (k == 'compression') then want = c.compression; elseif (k == 'reuse') then want = c.reuse;
+            elseif (k == 'blocks') then want = c.blocks; else want = not v; end
+        end
+        if (known[k] ~= false and st[k] ~= want) then act[k](want, true); end
+    end
+    if (was.sampler ~= false and not st.sampler) then act.sampler(true); end
+    return 'xiperf on: the fixes back as they were.';
+end
+
+local SWITCHES = { encoder = 'The faster texture encoder', compression = 'Texture compression', reuse = 'Texture reuse', blocks = 'The state-block guard', glare = 'Light glare without waiting',
     buffers = 'Model buffers without waiting', net = 'The network table from a copy', sse = 'SSE skinning' };
 ashita.events.register('command', 'command_cb', function (e)
     local args = e.command:args();
@@ -674,13 +741,14 @@ ashita.events.register('command', 'command_cb', function (e)
     if (lib == nil) then say('xiperf\'s DLL is not loaded.'); return; end
     if (a2 == '') then ui.open[1] = not ui.open[1];
     elseif (a2 == 'status') then status();
-    elseif (a2 == 'off' or a2 == 'on') then say(act.encoder(a2 == 'on'));
+    elseif (a2 == 'off' or a2 == 'on') then say(act.all(a2 == 'on'));
     elseif (SWITCHES[a2] ~= nil) then
-        -- every switch alike: on or off after it, else what it is now
+        -- every switch alike: on or off after it, nothing for what it is now, anything else refused
         if (a3 == 'on' or a3 == 'off') then say(act[a2](a3 == 'on'));
-        else say(('%s is %s (/xp %s on or off).'):fmt(SWITCHES[a2], st[a2] and 'on' or 'off', a2)); end
+        elseif (a3 == '') then say(('%s is %s (/xp %s on or off).'):fmt(SWITCHES[a2], st[a2] and 'on' or 'off', a2));
+        else say(('/xp %s takes on or off, not "%s".'):fmt(a2, args[3])); end
     elseif (a2 == 'profile') then say(act.profile(args[3]));
-    elseif (a2 == 'sample') then say(a3 == 'off' and act.sampler(false) or act.sampler(true, tonumber(args[3])));
+    elseif (a2 == 'sample') then say(a3 == 'off' and act.sampler(false) or act.sampler(true, args[3]));
     elseif (a2 == 'addons') then
         if (a3 == 'stop') then say(at.stop());
         else
@@ -692,5 +760,5 @@ ashita.events.register('command', 'command_cb', function (e)
     elseif (a2 == 'report') then say(act.report());
     elseif (a2 == 'bench') then say(a3 == 'stop' and bench.stop() or act.bench(args[3]));
     elseif (a2 == 'mark') then mark(e.command:match('^%S+%s+%S+%s+(.+)$') or 'unnamed');
-    else say('/xiperf (or /xp) opens the settings; /xp status, report, bench, compression, reuse, blocks, glare, buffers, net, sse, sample, profile, addons, mark, update.'); end
+    else say('/xiperf (or /xp) opens the settings; /xp on, off, status, report, bench, encoder, compression, reuse, blocks, glare, buffers, net, sse, sample, profile, addons, mark, update.'); end
 end);

@@ -1,5 +1,19 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.31 (2026-10-30)
+
+From testing every command on the test server:
+
+- `/xp off` and `/xp on` switch all of xiperf: every fix and the stall log off (the game as without xiperf, your
+  remembered settings untouched), then back as they were. They used to switch only the faster encoder, which is now
+  `/xp encoder off|on`.
+- Mistyped commands are refused instead of starting something: `/xp <switch> maybe` says it takes on or off;
+  `/xp profile x`, `/xp bench x` and `/xp sample x` say it isn't a number. A number out of range is brought in and
+  the answer says so (`/xp sample 2`: "over 5 ms (5 ms is the least)").
+- `/xp addons <names>` refuses a name that isn't a loaded addon, and says "1 addon" with the right time (it said
+  "1 addons" and timed every loaded addon).
+- The benchmark no longer rewrites `xiperf.cfg` each time it switches texture reuse.
+
 ## 2.30 (2026-10-30)
 
 - The state-block guard no longer asks the device what is bound after every block it did not see made. The game makes

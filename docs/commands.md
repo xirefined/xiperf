@@ -1,13 +1,16 @@
 # xiperf commands
 
 `/xp` is short for `/xiperf`; either works. A fix's command with no `on` or `off` after it says whether that fix is
-on. Back to the [README](../README.md).
+on. A number out of a command's range is brought into it, and the answer says so; anything that isn't a number, or
+isn't `on` or `off`, is refused. Back to the [README](../README.md).
 
 ## Everyday
 
 | Command | What it does |
 |---|---|
 | `/xp` | Opens the settings window |
+| `/xp off` | Turns all of xiperf off for now: every fix and the stall log, so the game runs as without it. Your remembered settings stay as they are |
+| `/xp on` | Puts back what `/xp off` turned off |
 | `/xp status` | Says which fixes are on, and what each has done, in the chat log |
 | `/xp update` | Says whether the daily check for a newer release is on, and the latest release. `/xp update on` or `off` switches the check; `/xp update now` checks again at once |
 | `/xp report` | Copies a bug report to the clipboard and saves it as `report.txt` in the addon folder: your versions, graphics setup, each fix's state and what each has done (no paths or names) |
@@ -26,7 +29,7 @@ remembered; the others come back on when xiperf loads.
 | `/xp buffers on` or `off` | Character and object models without waiting on the graphics card |
 | `/xp sse on` or `off` | The game's faster code for moving characters, on AMD processors too |
 | `/xp net on` or `off` | The Network window's numbers without waiting on Windows |
-| `/xp on` or `off` | The faster texture encoder (used with texture compression on) |
+| `/xp encoder on` or `off` | The faster texture encoder (used with texture compression on) |
 
 ## Measuring
 

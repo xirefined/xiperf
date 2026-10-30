@@ -335,7 +335,8 @@ Every command also answers to `/xp`, the short form: `/xp` opens the window, `/x
 | `/xiperf status` | Status: blocks encoded per format, time spent, bump-map texels, address space, long frames logged |
 | `/xiperf report` | What a bug report needs, to `report.txt` and the clipboard (see [The report](#the-report)) |
 | `/xiperf bench [s]`, `/xiperf bench stop` | The fixes on against off in the same scene, every 5 s for s seconds (default 60; see [The benchmark](#the-benchmark)) |
-| `/xiperf off`, `/xiperf on` | Remove or restore the faster encoder and bump maps |
+| `/xiperf off`, `/xiperf on` | All of xiperf off (every fix the game's way, the stall log stopped; `xiperf.cfg` untouched), or back as it was before (2.31; before, the encoder only) |
+| `/xiperf encoder off`, `/xiperf encoder on` | Remove or restore the faster encoder and bump maps |
 | `/xiperf <switch>` | Any of the switches below with no `on` or `off`: says whether it is on |
 | `/xiperf compression off`, `/xiperf compression on` | Texture compression off (the default) or on, for textures created from now on; remembered in `xiperf.cfg` |
 | `/xiperf sample [ms]`, `/xiperf sample off` | Log frames longer than `ms` (50 at load; without a number, the last one set), or stop logging |

@@ -116,6 +116,26 @@ check(sbguard_on == true, '/xp blocks on');
 -- /xp sample with no number keeps the threshold last set
 cmd('/xp sample 80'); cmd('/xp sample off'); cmd('/xp sample');
 check(sample_ms == 80, '/xp sample without a number keeps the last threshold: ' .. tostring(sample_ms));
+-- what is not a number, or not on or off, is refused; a number out of range is brought in and said so (2.31)
+cmd('/xp sample 2');
+check(sample_ms == 5 and said[#said]:find('(5 ms is the least)', 1, true) ~= nil, '/xp sample 2: 5 ms, said: ' .. said[#said]);
+cmd('/xp sample x');
+check(sample_ms == 5 and said[#said]:find('not a number', 1, true) ~= nil, '/xp sample x refused: ' .. said[#said]);
+cmd('/xp sample 80');
+cmd('/xp glare on');
+cmd('/xp glare maybe');
+check(glare_on and said[#said]:find('takes on or off', 1, true) ~= nil, '/xp glare maybe refused, nothing changed: ' .. said[#said]);
+cmd('/xp profile x');
+check(said[#said]:find('not a number', 1, true) ~= nil, '/xp profile x refused: ' .. said[#said]);
+cmd('/xp bench x');
+check(said[#said]:find('not a number', 1, true) ~= nil and glare_on, '/xp bench x refused, no benchmark: ' .. said[#said]);
+-- /xp off: every fix off, the game as without xiperf, what is remembered kept; /xp on: back as it was
+cmd('/xp off');
+local cf0 = io.open(tmp .. '/xiperf.cfg', 'r'); local ct0 = cf0 and cf0:read('*a') or ''; if (cf0) then cf0:close(); end
+check(not glare_on and sbguard_on == false and said[#said]:find('xiperf off', 1, true) ~= nil and ct0:find('blocks=off', 1, true) == nil,
+      '/xp off: the fixes off, nothing remembered changed: ' .. said[#said] .. ' / ' .. ct0);
+cmd('/xp on');
+check(glare_on and sbguard_on == true and said[#said]:find('xiperf on', 1, true) ~= nil, '/xp on: back as they were: ' .. said[#said]);
 -- the benchmark: the fixes off every other 5 s, the glare fix saving 1 ms a frame of wall and CPU time
 cmd('/xp glare on');
 said = {};
@@ -152,6 +172,12 @@ dofile('addon/xiperf.lua');
 cb['load']();
 cmd('/xiperf addons 5');
 check(said[#said]:find('Testing 2 addons', 1, true) ~= nil, 'the addons loaded now, xiperf left out: ' .. said[#said]);
+cmd('/xiperf addons stop');
+-- an addon named that is not loaded: refused; one that is: "1 addon", and the time for one
+cmd('/xiperf addons 5 x');
+check(said[#said]:find('No loaded addon called x', 1, true) ~= nil, '/xp addons 5 x refused: ' .. said[#said]);
+cmd('/xiperf addons 5 gamma');
+check(said[#said]:find('Testing 1 addon, 5 s each: about 48 s', 1, true) ~= nil, '/xp addons 5 gamma: one addon, its time: ' .. said[#said]);
 cmd('/xiperf addons stop');
 -- the DLL not loaded: there but refused (an antivirus), or missing (not extracted), each said so a player can act
 local realload = package.loaded.ffi.load;
