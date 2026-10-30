@@ -1,5 +1,15 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.30 (2026-10-30)
+
+- The state-block guard no longer asks the device what is bound after every block it did not see made. The game makes
+  some blocks before addons load and applies them tens of thousands of times a second (a test server: about 52,000 a
+  second, tokens 2, 4, 5, 7, 8, 11, 12 and 14), so 2.28 read 25 slots back from the device each time. Now such an
+  apply only marks what is bound as not known, and a slot is read back only when a block saves it (a few hundred
+  blocks a second).
+- `/xp report` breaks the guard's work down: blocks made with all state, of other kinds, recorded and deleted; how
+  often blocks never seen made were applied, and their tokens. (2.29 was this report, on the test server only.)
+
 ## 2.28 (2026-10-30)
 
 - The state-block guard (`/xp blocks on|off`, on by default, remembered): a fix for a rare crash with DXVK, in its

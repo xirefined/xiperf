@@ -150,10 +150,13 @@ recaptured, and lets go of them when it is deleted (all of them when the guard i
 - **Only what is known is held.** What is bound is alive (the device keeps its own reference), so the AddRef is
   safe. A slot not known is not held, and counted (`/xp report`: slots not known).
 - **Blocks not seen made:** blocks made before the guard was on, or recorded where xiperf's setters did not see the
-  calls (Windows' d3d8 puts recorders in the setter slots while recording; xiperf notices the slots changed). After
-  one is applied, the mirror is read back from the device (`GetTexture`, `GetStreamSource`, `GetIndices`), right
-  after the apply, as xihdui does after each. When the guard is turned on, the mirror is read once too. A recapture of
-  such a block holds every slot. Windows' d3d8 also puts its own setters back over the slots at `EndStateBlock`:
+  calls (Windows' d3d8 puts recorders in the setter slots while recording; xiperf notices the slots changed). The game
+  makes some blocks before addons load and applies them very often: on the test server, about 52,000 applies a second
+  of blocks never seen made (tokens 2, 4, 5, 7, 8, 11, 12 and 14), against about 330 all-state blocks made and
+  deleted a second. So after such an apply the whole mirror is only marked not known (2.30; 2.28 read it all back each
+  time). A slot not known is read back from the device (`GetTexture`, `GetStreamSource`, `GetIndices`) when a block
+  saves it, then held like any other. The mirror starts not known when the guard is turned on. A recapture of a block
+  not seen made holds every slot. The blocks made before xiperf loaded stay unguarded: what they saved is not known. Windows' d3d8 also puts its own setters back over the slots at `EndStateBlock`:
   xiperf's are put back after it.
 - **The counts the game sees** are unchanged: `AddRef` and `Release` of each kind of object held (its vtable, hooked
   the first time one is held: 2D textures, vertex buffers, index buffers, at most six kinds) return the count less

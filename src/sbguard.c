@@ -12,19 +12,21 @@
 // the count less xiperf's holds, so the game's last Release says 0 as before (the object stays alive until the block
 // lets go of it).
 //
-// What a block saves is known without asking the device: the device's setters (SetTexture, SetStreamSource,
+// What a block saves is known mostly without asking the device: the device's setters (SetTexture, SetStreamSource,
 // SetIndices) are hooked, and what each binds is mirrored (the draws with user pointers unbind stream 0, and the
-// index buffer too, so they set the mirror to nothing; a Reset makes it unknown). Only what the mirror knows is held:
-// what is bound is alive (the device keeps its own reference), so the AddRef is safe; a slot not known is not held.
-// A block applied binds what it saved: the mirror takes that. A block whose content is not known (made before the
-// guard was on, or recorded where xiperf's setters did not see the calls: Windows' d3d8 puts recorders in the setter
-// slots while recording) has the mirror read back from the device after it is applied (GetTexture, GetStreamSource,
-// GetIndices: right after the apply, as xihdui already does after each). Windows' d3d8 also puts its own setters back
-// over the slots at EndStateBlock: xiperf's are put back after it.
+// index buffer too, so they set the mirror to nothing; a Reset makes it unknown). What is bound is alive (the device
+// keeps its own reference), so the AddRef is safe. A block applied binds what it saved: the mirror takes that. After
+// a block whose content is not known is applied, the whole mirror is not known: blocks made before the guard was on
+// (the game makes some before addons load, and applies them tens of thousands of times a second: 2.29's report), or
+// recorded where xiperf's setters did not see the calls (Windows' d3d8 puts recorders in the setter slots while
+// recording). A slot not known is read back from the device (GetTexture, GetStreamSource, GetIndices) only when a
+// block saves it: a few hundred blocks a second, not every apply. Windows' d3d8 also puts its own setters back over
+// the slots at EndStateBlock: xiperf's are put back after it.
 #include <windows.h>
 #include <d3d8.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #define EXPORT __declspec(dllexport)
@@ -50,7 +52,16 @@ static Block g_rec;                       // a block being recorded
 static int g_recording, g_rec_blind;
 static IUnknown* g_bound[SB_SLOTS];       // the mirror: what each slot binds (UNKNOWN if not known)
 static int g_on;
-static double g_taken, g_queried, g_unknown_slots;
+static double g_taken, g_queried, g_unknown_slots, g_made_all, g_made_other, g_recorded, g_deleted, g_unseen, g_inexact;
+#define SB_UNSEEN 8                       // the tokens applied that were never seen made (for the report)
+static struct { DWORD tok; double n; } g_unseen_tok[SB_UNSEEN];
+static void Unseen(DWORD tok) {
+    g_unseen++;
+    for (int i = 0; i < SB_UNSEEN; i++) {
+        if (g_unseen_tok[i].n && g_unseen_tok[i].tok == tok) { g_unseen_tok[i].n++; return; }
+        if (!g_unseen_tok[i].n) { g_unseen_tok[i].tok = tok; g_unseen_tok[i].n = 1; return; }
+    }
+}
 
 // --- holds, and the counts the game sees ---
 typedef ULONG(__stdcall* Ref_t)(IUnknown*);
@@ -167,11 +178,29 @@ static Block* NewBlock(DWORD tok) {
     b->tok = tok;
     return b;
 }
-// the slots in mask saved from the mirror (what was held before let go of)
-static void Save(Block* b, uint32_t mask) {
+// a slot of the mirror not known read back from the device (what it binds there; stays not known if it fails)
+static void QuerySlot(IDirect3DDevice8* d, int s) {
+    g_queried++;
+    if (s < SB_TEX) {
+        IDirect3DBaseTexture8* t = NULL;
+        g_bound[s] = SUCCEEDED(IDirect3DDevice8_GetTexture(d, s, &t)) ? (IUnknown*)t : UNKNOWN;
+        if (t) IDirect3DBaseTexture8_Release(t);
+    } else if (s < SB_IB) {
+        IDirect3DVertexBuffer8* vb = NULL; UINT stride = 0;
+        g_bound[s] = SUCCEEDED(IDirect3DDevice8_GetStreamSource(d, s - SB_TEX, &vb, &stride)) ? (IUnknown*)vb : UNKNOWN;
+        if (vb) IDirect3DVertexBuffer8_Release(vb);
+    } else {
+        IDirect3DIndexBuffer8* ib = NULL; UINT base = 0;
+        g_bound[s] = SUCCEEDED(IDirect3DDevice8_GetIndices(d, &ib, &base)) ? (IUnknown*)ib : UNKNOWN;
+        if (ib) IDirect3DIndexBuffer8_Release(ib);
+    }
+}
+// the slots in mask saved from the mirror (what was held before let go of); a slot not known is read back first
+static void Save(IDirect3DDevice8* d, Block* b, uint32_t mask) {
     for (int s = 0; s < SB_SLOTS; s++) {
         if (!(mask & 1u << s)) continue;
         IUnknown* old = b->held[s];
+        if (g_bound[s] == UNKNOWN) QuerySlot(d, s);
         IUnknown* now = g_bound[s];
         b->held[s] = now == UNKNOWN ? NULL : Hold(now);
         if (now == UNKNOWN) { b->unk |= 1u << s; g_unknown_slots++; } else b->unk &= ~(1u << s);
@@ -239,22 +268,11 @@ static HRESULT __stdcall sb_dipup(IDirect3DDevice8* d, D3DPRIMITIVETYPE pt, UINT
     if (g_on && !g_recording) { g_bound[SB_TEX] = NULL; g_bound[SB_IB] = NULL; }
     return hr;
 }
-// the mirror read back from the device (after a block whose content is not known was applied)
-static void Query(IDirect3DDevice8* d) {
-    g_queried++;
-    for (DWORD s = 0; s < SB_TEX; s++) {
-        IDirect3DBaseTexture8* t = NULL;
-        g_bound[s] = SUCCEEDED(IDirect3DDevice8_GetTexture(d, s, &t)) ? (IUnknown*)t : UNKNOWN;
-        if (t) IDirect3DBaseTexture8_Release(t);
-    }
-    for (UINT n = 0; n < SB_STREAMS; n++) {
-        IDirect3DVertexBuffer8* vb = NULL; UINT stride = 0;
-        g_bound[SB_TEX + n] = SUCCEEDED(IDirect3DDevice8_GetStreamSource(d, n, &vb, &stride)) ? (IUnknown*)vb : UNKNOWN;
-        if (vb) IDirect3DVertexBuffer8_Release(vb);
-    }
-    IDirect3DIndexBuffer8* ib = NULL; UINT base = 0;
-    g_bound[SB_IB] = SUCCEEDED(IDirect3DDevice8_GetIndices(d, &ib, &base)) ? (IUnknown*)ib : UNKNOWN;
-    if (ib) IDirect3DIndexBuffer8_Release(ib);
+// the whole mirror not known (after a block whose content is not known was applied: the game applies its own blocks,
+// made before xiperf loaded, tens of thousands of times a second, so nothing is asked of the device here; a slot is
+// read back only when a block saves it)
+static void Forget(void) {
+    for (int s = 0; s < SB_SLOTS; s++) g_bound[s] = UNKNOWN;
 }
 static void* g_snap[H_N];   // xiperf's slots as they were before a recording
 static int g_snapped;
@@ -283,6 +301,7 @@ static HRESULT __stdcall sb_end(IDirect3DDevice8* d, DWORD* tok) {
     if (b) {
         memcpy(b->held, g_rec.held, sizeof b->held);
         b->mask = g_rec.mask; b->unk = 0; b->exact = !g_rec_blind;
+        g_recorded++;
         memset(&g_rec, 0, sizeof g_rec);
     } else Drop(&g_rec);
     return hr;
@@ -293,33 +312,37 @@ static HRESULT __stdcall sb_apply(IDirect3DDevice8* d, DWORD tok) {
     Block* b = FindBlock(tok);
     if (b && b->exact) {
         for (int s = 0; s < SB_SLOTS; s++) if (b->mask & 1u << s) g_bound[s] = (b->unk & 1u << s) ? UNKNOWN : b->held[s];
-    } else Query(d);
+    } else {
+        if (b) g_inexact++; else Unseen(tok);
+        Forget();
+    }
     return hr;
 }
 static HRESULT __stdcall sb_capture(IDirect3DDevice8* d, DWORD tok) {
     HRESULT hr = NEXT(Tok_t, H_CAPTURE)(d, tok);
     if (!g_on || FAILED(hr)) return hr;
     Block* b = FindBlock(tok);
-    if (!b && (b = NewBlock(tok)) != NULL) { Save(b, SB_ALL); b->exact = 0; }   // (made before: its slots not known, all held)
-    else if (b) Save(b, b->mask);
+    if (!b && (b = NewBlock(tok)) != NULL) { Save(d, b, SB_ALL); b->exact = 0; }   // (made before: its slots not known, all held)
+    else if (b) Save(d, b, b->mask);
     return hr;
 }
 static HRESULT __stdcall sb_delete(IDirect3DDevice8* d, DWORD tok) {
     HRESULT hr = NEXT(Tok_t, H_DELETE)(d, tok);
     Block* b = FindBlock(tok);
-    if (b && SUCCEEDED(hr)) Remove(b);
+    if (b && SUCCEEDED(hr)) { Remove(b); g_deleted++; }
     return hr;
 }
 static HRESULT __stdcall sb_create(IDirect3DDevice8* d, D3DSTATEBLOCKTYPE type, DWORD* tok) {
     HRESULT hr = NEXT(Create_t, H_CREATE)(d, type, tok);
     if (!g_on || FAILED(hr) || !tok) return hr;
     Block* b = NewBlock(*tok);
-    if (b) { b->exact = 1; if (type == D3DSBT_ALL) Save(b, SB_ALL); }   // (the other kinds save no resources)
+    if (b) { b->exact = 1; if (type == D3DSBT_ALL) Save(d, b, SB_ALL); }   // (the other kinds save no resources)
+    if (type == D3DSBT_ALL) g_made_all++; else g_made_other++;
     return hr;
 }
 static HRESULT __stdcall sb_reset(IDirect3DDevice8* d, D3DPRESENT_PARAMETERS* pp) {
     HRESULT hr = NEXT(Reset_t, H_RESET)(d, pp);
-    if (g_on) for (int s = 0; s < SB_SLOTS; s++) g_bound[s] = UNKNOWN;
+    if (g_on) Forget();
     return hr;
 }
 
@@ -355,7 +378,7 @@ EXPORT int xiperf_sbguard(void* dev, int on) {
         GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)&xiperf_sbguard, &self);
         if (!g_hooked) { g_dvt = *(void***)dev; Hook(); }
         g_on = 1;
-        Query((IDirect3DDevice8*)dev);    // (what is bound now: the mirror's start)
+        Forget();                         // (what is bound now not known: read back when a block saves it)
         return 1;
     }
     if (!g_on) return 1;
@@ -374,8 +397,20 @@ EXPORT int xiperf_sbguard(void* dev, int on) {
     }
     return 1;
 }
-// out[0] on, [1] blocks known, [2] objects held now, [3] references taken in all, [4] blocks applied whose content was
-// not known (the mirror read back), [5] slots saved while not known (not held) (pass at least 6 doubles)
+// out[0] on, [1] blocks known, [2] objects held now, [3] references taken in all, [4] slots read back from the device,
+// [5] slots saved while not known even so (not held), [6] blocks made with D3DSBT_ALL,
+// [7] made of another kind, [8] recorded, [9] deleted, [10] applies of a block never seen made, [11] applies of one
+// seen but whose content is not known (pass at least 12 doubles)
 EXPORT void xiperf_sbguard_stats(double* out) {
     out[0] = g_on; out[1] = g_nblocks; out[2] = g_nheld; out[3] = g_taken; out[4] = g_queried; out[5] = g_unknown_slots;
+    out[6] = g_made_all; out[7] = g_made_other; out[8] = g_recorded; out[9] = g_deleted; out[10] = g_unseen; out[11] = g_inexact;
+}
+// the tokens applied that were never seen made, and how often each (up to 8: "2x5 4x5"), for the report
+EXPORT int xiperf_sbguard_unseen(char* out, int n) {
+    int at = 0;
+    if (n > 0) out[0] = 0;
+    for (int i = 0; i < SB_UNSEEN && g_unseen_tok[i].n && at < n - 1; i++)
+        at += snprintf(out + at, n - at, "%s%lux%.0f", at ? " " : "", (unsigned long)g_unseen_tok[i].tok, g_unseen_tok[i].n);
+    if (at >= n) at = n - 1;
+    return at;
 }

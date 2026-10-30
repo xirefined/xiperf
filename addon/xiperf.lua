@@ -50,7 +50,7 @@
 
 addon.name      = 'xiperf';
 addon.author    = 'petreman';
-addon.version   = '2.28';
+addon.version   = '2.30';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU, textures reused, a stall sampler and a profiler.';
 addon.link      = 'https://github.com/petreman/xiperf';
 
@@ -78,6 +78,7 @@ ffi.cdef[[
     void xiperf_texpool_stats(double* out);
     int xiperf_sbguard(void* dev, int on);
     void xiperf_sbguard_stats(double* out);
+    int xiperf_sbguard_unseen(char* out, int n);
     int xiperf_vb(void* base, int on);
     void xiperf_vb_stats(double* out);
     int xiperf_sse(void* base, int on);
@@ -202,10 +203,14 @@ function act.report()
     lib.xiperf_texpool_stats(t);
     lines[#lines + 1] = ('reuse counts: %d made, %d handed back, %d kept, %d let go of, %d kept now (%.1f of %.0f MB%s), %d not the game\'s')
         :fmt(t[1], t[2], t[3], t[4], t[5], t[6], t[8], t[9] == 1 and ', none while the address space is low' or '', t[7]);
-    local b = ffi.new('double[6]');
+    local b = ffi.new('double[12]');
     lib.xiperf_sbguard_stats(b);
-    lines[#lines + 1] = ('blocks counts: %d blocks, %d objects held now, %d references taken, %d applied not known (read back), %d slots not known')
+    lines[#lines + 1] = ('blocks counts: %d blocks, %d objects held now, %d references taken, %d slots read back from the device, %d slots not known')
         :fmt(b[1], b[2], b[3], b[4], b[5]);
+    local ub = ffi.new('char[160]');
+    lib.xiperf_sbguard_unseen(ub, 160);
+    lines[#lines + 1] = ('blocks made: %d with all state, %d other kinds, %d recorded, %d deleted; applied: %d never seen made (tokens %s), %d seen but not known')
+        :fmt(b[6], b[7], b[8], b[9], b[10], ffi.string(ub) ~= '' and ffi.string(ub) or 'none', b[11]);
     local g = ffi.new('double[6]');
     lib.xiperf_glare_stats(g);
     lines[#lines + 1] = ('glare counts: %d lights read in all, %d new lights'):fmt(g[2], g[5]);
@@ -539,7 +544,7 @@ local function status()
     lib.xiperf_texpool_stats(t);
     say(('texture reuse %s: %d made, %d handed back, %d kept, %d let go of; %d kept now (%.1f of %.0f MB%s); %d not the game\'s (passed through)')
         :fmt(t[0] == 1 and 'ON' or 'off', t[1], t[2], t[3], t[4], t[5], t[6], t[8], t[9] == 1 and ', none while the address space is low' or '', t[7]));
-    local b = ffi.new('double[6]');
+    local b = ffi.new('double[12]');
     lib.xiperf_sbguard_stats(b);
     say(('state-block guard %s: %d blocks, %d objects held now, %d references taken in all'):fmt(b[0] == 1 and 'ON' or 'off', b[1], b[2], b[3]));
     local v = ffi.new('double[5]');

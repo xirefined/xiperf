@@ -493,7 +493,7 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         void** dvt = *(void***)dev;
         int st_slot = (int)(offsetof(IDirect3DDevice8Vtbl, SetTexture) / sizeof(void*));
         void* settex0 = dvt[st_slot];
-        double ss[6] = { 0 };
+        double ss[12] = { 0 };
         // a texture saved by a D3DSBT_ALL block, unbound, let go of by the game: Release's count, AddRef's before it
         #define SB_TEX_SEQ(apply, rel, add) do { IDirect3DTexture8* t_ = NULL; DWORD k_ = 0; rel = add = 99; \
             if (SUCCEEDED(IDirect3DDevice8_CreateTexture(dev, 64, 64, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t_)) && t_) { \
@@ -550,8 +550,41 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         SB_REC_SEQ(1, gc);
         GCHECK(gc == bc, "state blocks: a texture a recorded block saved, the game's Release count as without the guard (%lu, without %lu)", gc, bc);
         sbs(ss);
-        printf("      state blocks: %g references taken, %g blocks whose content was read back\n", ss[3], ss[4]);
+        printf("      state blocks: %g references taken, %g slots read back from the device\n", ss[3], ss[4]);
         GCHECK(ss[0] == 1 && ss[1] == 0 && ss[2] == 0 && ss[3] >= 2, "state blocks: each block deleted, nothing held after (%g blocks, %g held, %g taken)", ss[1], ss[2], ss[3]);
+        // a block made before the guard was on (as the game makes some before addons load), applied with it on: what it
+        // binds is not known, read back when an all-state block saves it, and held
+        {
+            IDirect3DTexture8 *ut = NULL, *u2 = NULL; DWORD uk = 0, ak = 0;
+            IDirect3DDevice8_CreateTexture(dev, 64, 64, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &ut);
+            IDirect3DDevice8_CreateTexture(dev, 64, 64, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &u2);
+            if (ut && u2) {
+                sbg(dev, 0);
+                IDirect3DDevice8_SetTexture(dev, 0, (IDirect3DBaseTexture8*)ut);
+                IDirect3DDevice8_CreateStateBlock(dev, D3DSBT_ALL, &uk);
+                sbg(dev, 1);
+                IDirect3DDevice8_SetTexture(dev, 0, (IDirect3DBaseTexture8*)u2);
+                IDirect3DDevice8_ApplyStateBlock(dev, uk);   // (binds ut where this Direct3D 8 does: not seen)
+                IDirect3DBaseTexture8* now = NULL;
+                IDirect3DDevice8_GetTexture(dev, 0, &now);
+                if (now) IDirect3DBaseTexture8_Release(now);
+                double before[12] = { 0 };
+                sbs(before);
+                IDirect3DDevice8_CreateStateBlock(dev, D3DSBT_ALL, &ak);
+                sbs(ss);
+                IDirect3DDevice8_SetTexture(dev, 0, NULL);
+                ULONG ur = IDirect3DTexture8_Release(now == (IDirect3DBaseTexture8*)ut ? ut : u2);
+                D3DSURFACE_DESC ud = { 0 };
+                HRESULT uh = IDirect3DTexture8_GetLevelDesc(now == (IDirect3DBaseTexture8*)ut ? ut : u2, 0, &ud);
+                GCHECK(ss[4] > before[4] && ss[2] >= 1 && ur == 0 && SUCCEEDED(uh) && ud.Width == 64,
+                       "state blocks: after a block not seen made is applied, what is bound read back when a block saves it, and held (%g slots read back, %g held)", ss[4] - before[4], ss[2]);
+                IDirect3DDevice8_DeleteStateBlock(dev, ak);
+                IDirect3DTexture8_Release(now == (IDirect3DBaseTexture8*)ut ? u2 : ut);
+                IDirect3DDevice8_DeleteStateBlock(dev, uk);   // (never applied again: it may point at a freed texture)
+                sbs(ss);
+                GCHECK(ss[2] == 0 && ss[10] >= 1, "state blocks: the block not seen made counted (%g applies), nothing held after (%g)", ss[10], ss[2]);
+            }
+        }
         // held while the block lives: the texture alive after the game let go of it, the block applied safely
         IDirect3DTexture8* ht = NULL; DWORD hk = 0;
         IDirect3DDevice8_CreateTexture(dev, 64, 64, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &ht);
