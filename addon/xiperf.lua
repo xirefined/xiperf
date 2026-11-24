@@ -53,7 +53,7 @@
 
 addon.name      = 'xiperf';
 addon.author    = 'petreman';
-addon.version   = '2.32';
+addon.version   = '2.33';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU, textures reused, a stall sampler and a profiler.';
 addon.link      = 'https://github.com/petreman/xiperf';
 
@@ -302,7 +302,7 @@ local function cm(c) AshitaCore:GetChatManager():QueueCommand(-1, c); end
 local function loaded_addons()
     local out, seen = {}, {};
     local ok = pcall(function ()
-        local am = AshitaCore:GetAddonManager();
+        local am = AddonManager;               -- (a global of Ashita's own, not one of AshitaCore's)
         for i = 0, am:Count() do   -- (0- or 1-based: both read, each name once)
             local n = am:Get(i);
             if (type(n) == 'string' and n ~= '' and n:lower() ~= 'xiperf' and not seen[n:lower()]) then out[#out + 1] = n; seen[n:lower()] = true; end

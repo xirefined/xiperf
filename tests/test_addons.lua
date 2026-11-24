@@ -172,8 +172,8 @@ check(rt:find('reuse: on', 1, true) ~= nil and rt:find('reuse counts: 40 made, 2
 check(rt:find('^xiperf %d') ~= nil and rt:find('\nashita: ', 1, true) ~= nil and rt:find('\nd3d8: ', 1, true) ~= nil
       and said[#said]:find('issues', 1, true) ~= nil, 'the report: the suite\'s part (xireport) first, and where to paste it said');
 -- the addons Ashita has loaded, when it can list them (a fresh load of the addon)
-AshitaCore.GetAddonManager = function () local names = { 'alpha', 'xiperf', 'gamma' };
-    return { Count = function () return #names; end, Get = function (_, i) return names[i]; end }; end;
+do local names = { 'alpha', 'xiperf', 'gamma' };
+    AddonManager = { Count = function () return #names; end, Get = function (_, i) return names[i]; end }; end
 dofile('addon/xiperf.lua');
 cb['load']();
 cmd('/xiperf addons 5');

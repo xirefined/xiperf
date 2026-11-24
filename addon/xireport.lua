@@ -69,12 +69,31 @@ end
 
 -- Takes out of a line what would say who or where you are: any path, the Windows user name, the character's name.
 function M.scrub(s, who)
-    s = tostring(s):gsub('%a:[\\/][^%s\'",;()]*', '<path>'):gsub('\\\\[%w._-]+\\[^%s\'",;()]*', '<path>');
+    s = tostring(s);
+    -- (the names first: a Windows name with a space would be cut in two by its path's end, and its tail left)
     for _, k in ipairs({ 'you', 'user' }) do
         local w = who and who[k];
         if (type(w) == 'string' and #w >= 2) then
             local pat = w:gsub('%p', '%%%0'):gsub('%a', function (c) return ('[%s%s]'):format(c:lower(), c:upper()); end);
             s = s:gsub(pat, '<' .. k .. '>');
+        end
+    end
+    -- (a folder's name may have spaces: one is taken when a \ or / comes after the words, before anything a path cannot
+    -- hold; the brackets of "Program Files (x86)" with it)
+    for _, head in ipairs({ '%a:[\\/]', '\\\\[%w._-]+\\' }) do
+        local at = 1;
+        while true do
+            local i, j = s:find(head, at);
+            if (i == nil) then break; end
+            local e = j;
+            while true do
+                local _, n = s:find('^[^\\/:*?"|\'\n;,]*[\\/]', e + 1);
+                if (n == nil) then break; end
+                e = n;
+            end
+            local _, n = s:find('^[^%s\'",;()]*', e + 1);
+            s = s:sub(1, i - 1) .. '<path>' .. s:sub((n or e) + 1);
+            at = i + 6;
         end
     end
     return s;
@@ -180,10 +199,11 @@ end
 
 -- The addons Ashita has loaded, by name (its addon manager counts from 0 or 1: both read, each name once).
 local function addons()
-    local am = AshitaCore:GetAddonManager();
+    local am = AddonManager;                    -- (a global of Ashita's own, not one of AshitaCore's)
     local out, seen = {}, {};
     for i = 0, am:Count() do
-        local n = am:Get(i);
+        local ok, n = pcall(am.Get, am, i);
+        if (not ok) then n = nil; end
         if (type(n) == 'string' and n ~= '' and not seen[n:lower()]) then out[#out + 1] = n; seen[n:lower()] = true; end
     end
     table.sort(out, function (a, b) return a:lower() < b:lower(); end);

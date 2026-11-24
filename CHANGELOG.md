@@ -1,5 +1,10 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.33 (2026-11-24)
+
+- `/xp addons` tests the addons loaded now (it always took the startup script's list: Ashita's addon list was asked for
+  the wrong way), and `/xp report` lists them. A name or folder with a space is taken out of the report whole.
+
 ## 2.32 (2026-10-30)
 
 - `/xp report`'s first part is now the suite's (xireport.lua, the same in every addon): besides the game's build,
