@@ -74,6 +74,10 @@ version number; nothing is downloaded). `/xp update off` turns the check off.
 - Like every addon that changes the game, it's outside Square Enix's terms of service. Use at your own risk.
 - Linux/Wine: untested; reports welcome.
 
+## Contributing
+
+Reports, ideas and fixes are welcome: see CONTRIBUTING.md in the [repository](https://github.com/petreman/xiperf/blob/main/CONTRIBUTING.md).
+
 ## Credits and licence
 
 MIT ([LICENSE](LICENSE)), by petreman. The code is written by Claude (Anthropic) and checked in game by the

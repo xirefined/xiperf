@@ -1,0 +1,17 @@
+name: Idea
+description: Something xiperf should do, or do differently
+labels: [idea]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: The idea
+    validations:
+      required: true
+  - type: textarea
+    id: where
+    attributes:
+      label: Where in the game
+      description: A screenshot helps.
+    validations:
+      required: false
