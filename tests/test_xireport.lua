@@ -1,6 +1,6 @@
 -- Tests for xireport.lua (the suite's bug report): its text and what it takes out of it. The same file in every addon
 -- of the suite; run from tests\ with LuaJIT (the PC's part is given, so it runs anywhere).
-package.path = '../addon/?.lua;../addon/ximap/?.lua;../addon/xirange/?.lua;../addon/imguiscale/?.lua;' .. package.path
+package.path = '../addon/?.lua;../addon/ximap/?.lua;../addon/xirange/?.lua;../addon/imguiscale/?.lua;../addon/xikeys/?.lua;' .. package.path
 local report = require 'xireport'
 
 local fails = 0

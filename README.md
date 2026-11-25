@@ -68,9 +68,9 @@ version number; nothing is downloaded). `/xp update off` turns the check off.
 ## Good to know
 
 - Most game updates don't stop xiperf: each fix finds the game code it needs wherever an update moves it.
-- Works on its own, and with the rest of the suite: xihdui, ximap, xirange, xiperf, imguiscale. To load them all,
+- Works on its own, and with the rest of the suite: xihdui, ximap, xirange, xiperf, imguiscale, xikeys. To load them all,
   in this order:
-  `/addon load imguiscale`, `/addon load xiperf`, `/addon load xihdui`, `/addon load xirange`, `/addon load ximap`
+  `/addon load imguiscale`, `/addon load xiperf`, `/addon load xihdui`, `/addon load xirange`, `/addon load ximap`, `/addon load xikeys`
 - Like every addon that changes the game, it's outside Square Enix's terms of service. Use at your own risk.
 - Linux/Wine: untested; reports welcome.
 

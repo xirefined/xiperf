@@ -5,14 +5,14 @@ For any coding assistant (Claude, Codex, Copilot, ...) and the person using it. 
 ## What it is
 
 An [Ashita v4](https://www.ashitaxi.com/) addon: performance fixes for FINAL FANTASY XI: it patches the running game's code and Direct3D 8 use in memory, never a file, and every fix can be switched off. A Lua addon loads a 32-bit DLL. **No game file is ever changed.** How it works in detail:
-[TECHNICAL.md](TECHNICAL.md). One of a suite of five that work alone or together: xihdui, ximap, xirange, xiperf, imguiscale.
+[TECHNICAL.md](TECHNICAL.md). One of a suite of six that work alone or together: xihdui, ximap, xirange, xiperf, imguiscale, xikeys.
 
 | Folder | What |
 |---|---|
 | `addon/` | Lua (LuaJIT): `xiperf.lua` the addon and commands, `xiperf_ui.lua` the settings window |
 | `src/` | C: one file per fix or tool; `chain.c` leaving hook chains cleanly, `sbguard.c` the state-block guard |
 | `tests/`, `tools/` | the device and code tests, unpacking the game's code, the Direct3D 8 wrappers |
-| `xireport.lua`, `xiupdate.lua`, `tests/test_xireport.lua` | shared by the five, the same file in each: changed in xihdui first, then copied to all (`python tools/suite.py sync` there). Don't change them only here |
+| `xireport.lua`, `xiupdate.lua`, `tests/test_xireport.lua` | shared by the six, the same file in each: changed in xihdui first, then copied to all (`python tools/suite.py sync` there). Don't change them only here |
 
 ## Making a change
 
