@@ -229,7 +229,8 @@ static void* g_next[H_N];
 static int g_slot[H_N];
 static void* g_hook[H_N];
 static void** g_dvt;
-static int g_hooked;
+static int g_hooked;                      // any of them in
+static char g_in[H_N];                    // each of them
 #define NEXT(t, i) ((t)g_next[i])
 
 static void Bind(int s, IUnknown* o) {
@@ -360,9 +361,11 @@ static void Hook(void) {
     g_slot[H_CREATE] = SLOT(CreateStateBlock);    g_hook[H_CREATE] = (void*)sb_create;
     g_slot[H_RESET] = SLOT(Reset);                g_hook[H_RESET] = (void*)sb_reset;
     for (int i = 0; i < H_N; i++) {
+        if (g_in[i]) continue;            // (left in, under another's hook)
         g_next[i] = g_dvt[g_slot[i]];
         xi_write(&g_dvt[g_slot[i]], &g_hook[i], sizeof(void*));
         chain_register(g_hook[i], &g_next[i]);
+        g_in[i] = 1;
     }
     g_hooked = 1;
 }
@@ -376,7 +379,8 @@ EXPORT int xiperf_sbguard(void* dev, int on) {
         if (!dev) return 0;
         HMODULE self;
         GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)&xiperf_sbguard, &self);
-        if (!g_hooked) { g_dvt = *(void***)dev; Hook(); }
+        if (!g_hooked) g_dvt = *(void***)dev;
+        Hook();
         g_on = 1;
         Forget();                         // (what is bound now not known: read back when a block saves it)
         return 1;
@@ -386,11 +390,12 @@ EXPORT int xiperf_sbguard(void* dev, int on) {
     while (g_nblocks) Remove(&g_blocks[g_nblocks - 1]);
     Drop(&g_rec);
     g_recording = 0;
-    if (g_hooked) {
-        int out = 1;
-        for (int i = 0; i < H_N; i++) out &= xi_leave(g_dvt, g_slot[i], g_hook[i], g_next[i]);
-        if (out) g_hooked = 0;
+    int left = 0;
+    for (int i = 0; i < H_N; i++) {
+        if (g_in[i] && xi_leave(g_dvt, g_slot[i], g_hook[i], g_next[i])) g_in[i] = 0;
+        left += g_in[i];
     }
+    g_hooked = left != 0;
     for (int i = 0; i < g_nkinds; i++) {   // (the kinds stay known: a hook left in still calls through them)
         Kind* k = &g_kinds[i];
         if (k->vt && xi_leave(k->vt, 1, k->hadd, (void*)k->addref) & xi_leave(k->vt, 2, k->hrel, (void*)k->release)) k->vt = NULL;

@@ -349,7 +349,7 @@ static DWORD WINAPI prof_thread(void *unused) {
     }
     HANDLE t = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, g_prof_tid);
     FILE *f = fopen(g_prof_path, "w");
-    if (!t || !f) { if (t) CloseHandle(t); if (f) fclose(f); InterlockedExchange(&g_prof_busy, 0); return 0; }
+    if (!t || !f) { if (t) CloseHandle(t); if (f) fclose(f); g_tx_on = 0; InterlockedExchange(&g_unhook, 1); InterlockedExchange(&g_prof_busy, 0); return 0; }
     /* every thread's CPU over the run, too (is the main thread the one that is busy?) */
     DWORD tids[128]; HANDLE ths[128]; ULONGLONG t0[128]; int nt = 0;
     sn = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
@@ -711,6 +711,8 @@ EXPORT double xiperf_thread_ms(void) {
     return (double)(((ULONGLONG)k.dwHighDateTime << 32 | k.dwLowDateTime) + ((ULONGLONG)u.dwHighDateTime << 32 | u.dwLowDateTime)) / 1e4;
 }
 /* 1 while a profile runs (its report not yet written), else 0 */
+/* the profile's hooks out now (game thread: the addon unloading) */
+EXPORT void xiperf_profile_unhook(void) { tex_hooks_off(); }
 EXPORT int xiperf_profile_busy(void) { return g_prof_busy != 0; }
 EXPORT int xiperf_profile(const char *path, int ms, void *dev) {
     if (InterlockedExchange(&g_prof_busy, 1)) return -1;

@@ -1,6 +1,6 @@
 --[[
 * xiupdate - tells you once per game start when a newer release of this addon is on GitHub. The same file ships with
-* every addon of the suite (xihdui, xiperf, ximap, xirange, imguiscale); each addon has its own Lua state, so the copies
+* every addon of the suite (xihdui, xiperf, ximap, xirange, imguiscale, xikeys); each addon has its own Lua state, so the copies
 * never meet.
 *
 * It asks GitHub's API for the latest release at most once a day, a step per frame (never waiting on the network), and
@@ -113,11 +113,11 @@ end
 -- closes the connection.
 local function begin()
     local roots = write_roots();
-    if (roots == nil) then return nil; end
+    if (roots == nil) then error('Windows\' certificates could not be read', 0); end
     local socket = require('socket');
     local ssl    = require('socket.ssl');
     local ip = socket.dns.toip(HOST);
-    if (ip == nil) then return nil; end
+    if (ip == nil) then error(HOST .. ' could not be found (no connection?)', 0); end
     local tcp = socket.tcp();
     tcp:settimeout(0);
     tcp:connect(ip, 443);
@@ -187,6 +187,8 @@ local function advance(j)
             j.tag = body:match('"tag_name"%s*:%s*"([^"]+)"');
         elseif (status == 404) then
             j.tag = '';           -- no release published yet: nothing to say
+        else
+            error(status and ('HTTP ' .. status) or 'no answer', 0);
         end
     end
 end
@@ -217,7 +219,7 @@ function M.step()
                 st.last = os.time();
                 write_cfg();
             end
-            M.error = (not ok) and tostring(err) or nil;
+            M.error = (not ok and tostring(err)) or (job.stage ~= 'done' and 'timed out') or nil;
             close(job);
             job = nil;
         end
@@ -245,6 +247,7 @@ function M.command(args, say)
     if (a == 'on' or a == 'off') then
         st.on = (a == 'on');
         write_cfg();
+        if (st.on and job == nil and os.time() - st.last >= DAY) then job = 'wait'; end
     elseif (a == 'now') then   -- (asked for: started at once, even in game)
         st.on, st.last, told, zoning = true, 0, false, true;
         job = 'wait';

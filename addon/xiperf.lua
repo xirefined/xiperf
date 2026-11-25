@@ -53,7 +53,7 @@
 
 addon.name      = 'xiperf';
 addon.author    = 'petreman';
-addon.version   = '2.33';
+addon.version   = '2.34';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU, textures reused, a stall sampler and a profiler.';
 addon.link      = 'https://github.com/petreman/xiperf';
 
@@ -78,6 +78,7 @@ ffi.cdef[[
     void xiperf_glare_stats(double* out);
     int xiperf_profile(const char* path, int ms, void* dev);
     int xiperf_profile_busy(void);
+    void xiperf_profile_unhook(void);
     int xiperf_texpool(void* dev, int on);
     void xiperf_texpool_stats(double* out);
     int xiperf_sbguard(void* dev, int on);
@@ -150,6 +151,7 @@ local function plural(n, word) return ('%d %s%s'):fmt(n, word, n == 1 and '' or 
 
 -- The actions, shared by the commands and the window: each turns a fix on or off and returns what it says.
 local act = {};
+local at, bench = { running = false }, { running = false };   -- (the addon test, the benchmark)
 function act.encoder(on)
     local r = on and lib.xiperf_install(nil) or lib.xiperf_uninstall();
     if (on and r == 0) then return nope('encoder', NOT_KNOWN); end
@@ -283,6 +285,7 @@ function act.profile(secs)
     secs, note = number_arg(secs, 30, 1, 60, 's');
     if (secs == nil) then return note .. ' (/xp profile [seconds])'; end
     if (prof.running) then return 'A profile is already running.'; end
+    if (bench.running or at.running) then return 'Stop the benchmark or the addon test first.'; end
     local p = ('%s\\profile_%s.txt'):fmt(dir, os.date('%Y%m%d_%H%M%S'));
     if (lib.xiperf_profile(p, secs * 1000, device()) ~= 0) then return 'A profile is already running.'; end
     prof.running = true; prof.path = p; prof.ends = now() + secs;
@@ -294,7 +297,6 @@ end
 -- long pair an addon: in a busy spot the scene moved by more than most addons cost, from one 15 s to the next);
 -- in each, the game thread's CPU time per frame (what the frame rate cap hides: with headroom the frame time stays at
 -- the cap's), and the frame time. Driven from the Present callback, a phase at a time.
-local at = { running = false };
 local AT_PAIRS = 3;
 local function cm(c) AshitaCore:GetChatManager():QueueCommand(-1, c); end
 -- the addons to test, xiperf left out: those Ashita has loaded now (its addon manager), else those the startup script
@@ -338,6 +340,7 @@ end
 function at.estimate(secs, n) return (n or #at.names()) * AT_PAIRS * (2 * secs + 6); end
 function act.addons(secs, names)
     if (at.running) then return 'The addon test is already running (/xiperf addons stop).'; end
+    if (bench.running or prof.running) then return 'Wait for the profile or the benchmark to finish first.'; end
     local note;
     secs, note = number_arg(secs, 5, 3, 60, 's');
     if (secs == nil) then return note; end
@@ -453,7 +456,6 @@ end
 -- hides). Compression is left as it is (it changes only textures made from then on). To bench_<time>.txt.
 local BENCH_PHASE, BENCH_SETTLE = 5, 1;
 local BENCH_FIXES = { 'encoder', 'reuse', 'glare', 'buffers', 'sse', 'net' };
-local bench = { running = false };
 function bench.set(on)
     for _, k in ipairs(bench.keep) do act[k](on, true); end   -- (not remembered: only for the benchmark)
     bench.on = on; bench.t0 = now(); bench.c0 = nil;
@@ -658,6 +660,7 @@ ashita.events.register('unload', 'unload_cb', function ()
     if (bench.running) then bench.stop(); end
     if (lib ~= nil) then
         lib.xiperf_sampler_stop();
+        lib.xiperf_profile_unhook();  -- (a profile under way: its hooks out; its thread ends by itself)
         lib.xiperf_uncompressed(nil, 0);
         lib.xiperf_glare(nil, 0);
         lib.xiperf_texpool(nil, 0);
