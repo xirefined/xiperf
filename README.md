@@ -65,14 +65,14 @@ version number; nothing is downloaded). `/xp update off` turns the check off.
 
 `/addon unload xiperf`, delete `addons\xiperf`, and remove the line from your Ashita script.
 
-## Good to know
+## Notes
 
 - Most game updates don't stop xiperf: each fix finds the game code it needs wherever an update moves it.
 - Works on its own, and with the rest of the suite: xihdui, ximap, xirange, xiperf, imguiscale, xikeys. To load them all,
   in this order:
   `/addon load imguiscale`, `/addon load xiperf`, `/addon load xihdui`, `/addon load xirange`, `/addon load ximap`, `/addon load xikeys`
 - Like every addon that changes the game, it's outside Square Enix's terms of service. Use at your own risk.
-- Linux/Wine: untested; reports welcome.
+- Linux/Wine: untested.
 
 ## Contributing
 
@@ -80,6 +80,5 @@ Reports, ideas and fixes are welcome: see CONTRIBUTING.md in the [repository](ht
 
 ## Credits and licence
 
-MIT ([LICENSE](LICENSE)), by petreman. The code is written by Claude (Anthropic) and checked in game by the
-author. No third-party code. How it works and how to build it: [TECHNICAL.md](TECHNICAL.md). Changes:
+MIT ([LICENSE](LICENSE)). The code is written with AI (Claude, by Anthropic) and tested in game. No third-party code. How it works and how to build it: [TECHNICAL.md](TECHNICAL.md). Changes:
 [CHANGELOG.md](CHANGELOG.md).

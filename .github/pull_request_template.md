@@ -4,5 +4,5 @@
 
 **How it was checked** (in game, tests)
 
-- [ ] Written with AI? Say so, and that you ran it
+- [ ] If written with AI: stated here, and run
 - [ ] No game file, capture, built file or anything of Square Enix's is added

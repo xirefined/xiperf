@@ -1,11 +1,10 @@
 # Contributing to xiperf
 
-Anything helps: a bug report, a screenshot of something wrong, a fix, an idea.
+Bug reports, screenshots of something wrong, fixes and ideas are accepted.
 
 ## How things work here
 
-- **Everything is out in the open.** The code is written by AI (Claude) and checked in game by a person, and says so. How it works, where
-  its numbers come from and what was tried and dropped are in [TECHNICAL.md](TECHNICAL.md).
+- **The code is written with AI (Claude) and tested in game.** How it works and where its numbers come from: [TECHNICAL.md](TECHNICAL.md).
 - **Nothing of Square Enix's is added**, and no file of the game's is changed.
 - One of six: xihdui, ximap, xirange, xiperf, imguiscale, xikeys. A change that another one sees (a shared file, what they say to each other)
   is made in both.
@@ -22,8 +21,8 @@ form there too.
 - **The addon** is Lua: edit it in Ashita's folder or copy it there, then `/addon reload xiperf`.
 - **The DLL:** `bash build.sh --no-test` on Linux or WSL (needs gcc-mingw-w64-i686, python3, luajit). TECHNICAL.md says what else a full build takes.
 - **Tests:** `bash tests/run.sh` (LuaJIT). GitHub runs them and the DLL build on every pull request.
-- A pull request says what it fixes or does better, how it was checked, and the lines for the changelog. AI-written code is welcome: say
-  so, and that you ran it.
+- A pull request says what it fixes or does better, how it was checked, and the lines for the changelog. AI-written code is accepted if it is stated
+  and has been run.
 
 ## Licence
 
