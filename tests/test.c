@@ -210,6 +210,27 @@ static int GlareTest(unsigned char* base, HMODULE m) {
                GetModuleHandleA("d3d11.dll") ? " d3d11" : "", GetModuleHandleA("d3d12.dll") ? " d3d12" : "",
                GetModuleHandleA("vulkan-1.dll") ? " vulkan" : "", GetModuleHandleA("d3d9on12.dll") ? " d3d9on12" : "");
     }
+    {   // the device found as the Windower build finds it: the game's global (read by its own code) and the device at
+        // +0x0C in the graphics object it points to; a stand-in object holding this test's device there
+        typedef void* (*DevAtFn)(void*, void***);
+        DevAtFn devat = (DevAtFn)GetProcAddress(m, "xiperf_device_at");
+        void** holder = NULL;
+        void* none = devat ? devat(base, &holder) : (void*)1;
+        // (where it is changes with the game's build: +0x45666c in 2026-10-05's, +0x45781c in 2026-11-12's; found in
+        // the image's data, by the code that reads it)
+        unsigned size = ((IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew))->OptionalHeader.SizeOfImage;
+        GCHECK(devat && holder && (uint8_t*)holder > base + 0x400000 && (uint8_t*)holder < base + size,
+               "device: the game's global found by its code (at +%#x)", holder ? (unsigned)((uint8_t*)holder - base) : 0u);
+        GCHECK(devat && none == NULL, "device: none before the game has made its graphics object");
+        static uint8_t gfx[0x40];
+        *(void**)(gfx + 0x0C) = dev;
+        void* was = holder ? *holder : NULL;
+        if (holder) *holder = gfx;
+        GCHECK(devat && devat(base, NULL) == dev, "device: the one in the game's graphics object (+0x0C)");
+        *(void**)(gfx + 0x0C) = gfx;   // (not a device: its "vtable" not code)
+        GCHECK(devat && devat(base, NULL) == NULL, "device: something that is not a device refused");
+        if (holder) *holder = was;
+    }
     // texture reuse serves only the game's code (FFXiMain.dll's): here this program stands for it
     typedef void (*FromFn)(void*, unsigned);
     FromFn from = (FromFn)GetProcAddress(m, "xiperf_texpool_from");

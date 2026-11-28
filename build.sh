@@ -32,10 +32,17 @@ stale() { local o="$1"; shift; [ $force = 1 ] || [ ! -e "$o" ] && return 0; for 
 cc=i686-w64-mingw32-gcc
 dll="$out/xiperf-$ver.dll"
 stale "$dll" "$here"/src/*.c "$here"/src/*.h && $cc -O2 -msse2 -mfpmath=sse -Wall -shared -static-libgcc -s -o "$dll" "$here"/src/*.c -lwinmm -Wl,--kill-at
+# Windower 4's: the same code, as a Lua C module (src/windower/lua_module.c) calling Lua through Windower's LuaCore.dll,
+# by an import library made from src/windower/luacore.def
+wdll="$out/xiperf-$ver-windower.dll"
+if stale "$wdll" "$here"/src/*.c "$here"/src/*.h "$here"/src/windower/*; then
+    i686-w64-mingw32-dlltool -d "$here/src/windower/luacore.def" -l "$out/libluacore.a" -D LuaCore.dll
+    $cc -O2 -msse2 -mfpmath=sse -Wall -shared -static-libgcc -s -o "$wdll" "$here"/src/*.c "$here/src/windower/lua_module.c" "$out/libluacore.a" -lwinmm -Wl,--kill-at
+fi
 stale "$out/test.exe" "$here/tests/test.c" && $cc -O2 -msse2 -mfpmath=sse -o "$out/test.exe" "$here/tests/test.c" -lm -lwinmm
 stale "$out/fake/d3d9.dll" "$here/tests/fake_d3d9.c" && $cc -O1 -shared -o "$out/fake/d3d9.dll" "$here/tests/fake_d3d9.c"
 stale "$out/fake/Ashita.dll" "$here/tests/fake_ashita.c" && $cc -O1 -shared -o "$out/fake/Ashita.dll" "$here/tests/fake_ashita.c" -Wl,--kill-at
-echo "built build/xiperf-$ver.dll"
+echo "built build/xiperf-$ver.dll and xiperf-$ver-windower.dll"
 [ $notest = 1 ] && exit 0
 win() { if command -v wslpath >/dev/null; then wslpath -w "$1"; else echo "$1"; fi; }   # test.exe is a Windows program
 game="$XIPERF_GAME"
@@ -52,7 +59,7 @@ wrap=0; [ -n "$img" ] && [ -d "$out/wrappers/dl" ] && wrap=1
 # nothing the tests use changed since they last all passed: not run again
 stamp="$out/.passed-$ver"
 if ! stale "$stamp" "$dll" "$out/test.exe" "$out"/fake/*.dll "$here"/addon/*.lua "$here"/tests/*.lua "$here/build.sh" \
-        "$here/tools/wrappers.sh" "$img" "$gimg" "$game/d3d8.dll" "$game/d3d9.dll" "$out"/wrappers/dl/*; then
+        "$here/tools/wrappers.sh" "$here"/windower/xiperf/*.lua "$img" "$gimg" "$game/d3d8.dll" "$game/d3d9.dll" "$out"/wrappers/dl/*; then
     echo "the tests all passed on this build before, and nothing they use has changed (--force to run them again)"
     exit 0
 fi
@@ -77,7 +84,7 @@ if [ $dxvk = 1 ]; then
     DXVK_LOG_LEVEL=none WSLENV=DXVK_LOG_LEVEL "$out/dxvk/test.exe" "$(win "$img")" "$(win "$out/dxvk/xiperf-$ver.dll")" 10000000 glare > "$out/test_glare_dxvk.log" 2>&1 & pids+=($!)
 fi
 [ $wrap = 1 ] && { bash "$here/tools/wrappers.sh" "$img" > "$out/wrappers.log" 2>&1 & pids+=($!); }
-if command -v luajit >/dev/null; then (cd "$here" && luajit tests/test_ui.lua && luajit tests/test_addons.lua && (cd tests && luajit test_xireport.lua)) > "$out/lua.log" 2>&1 & pids+=($!); fi
+if command -v luajit >/dev/null; then (cd "$here" && luajit tests/test_ui.lua && luajit tests/test_addons.lua && luajit tests/test_windower.lua && (cd tests && luajit lua51_check.lua && luajit test_xireport.lua)) > "$out/lua.log" 2>&1 & pids+=($!); fi
 for p in "${pids[@]}"; do wait "$p" || true; done
 
 # the results, in a fixed order
@@ -102,7 +109,7 @@ fi
 if [ $wrap = 1 ]; then cat "$out/wrappers.log"; grep -q "^wrappers: all passed" "$out/wrappers.log" || bad=1; fi
 if command -v luajit >/dev/null; then
     cat "$out/lua.log"
-    [ "$(grep -c ', 0 failed' "$out/lua.log")" = 2 ] || bad=1
+    [ "$(grep -c ', 0 failed' "$out/lua.log")" = 3 ] && grep -q 'plain Lua 5.1' "$out/lua.log" || bad=1
 else
     echo "no luajit: the Lua tests skipped"
 fi

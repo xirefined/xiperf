@@ -1,6 +1,6 @@
 # xiperf
 
-Performance fixes for FINAL FANTASY XI on [Ashita v4](https://www.ashitaxi.com/): shorter loading freezes, fewer
+Performance fixes for FINAL FANTASY XI on [Ashita v4](https://www.ashitaxi.com/) or [Windower 4](https://www.windower.net/): shorter loading freezes, fewer
 hitches, steadier frame rates in busy towns. Nothing on disk is changed, and every fix can be switched off.
 
 ## What you get
@@ -13,20 +13,29 @@ hitches, steadier frame rates in busy towns. Nothing on disk is changed, and eve
 - A fix for a rare crash with DXVK on zone changes (the game's saved graphics states pointing at freed memory)
 - A benchmark (`/xp bench`) that shows what xiperf does on your PC: a minute of the same scene, with the fixes on and
   off in turn
-- A settings window (`/xp`): every fix on or off, with a short explanation, and a live frame-rate readout
+- A settings window (`/xp`, on Ashita): every fix on or off, with a short explanation, and a live frame-rate readout
 
 ## Requirements
 
-- [Ashita v4](https://www.ashitaxi.com/)
+- [Ashita v4](https://www.ashitaxi.com/) or [Windower 4](https://www.windower.net/)
 - The game's own graphics, or DXVK, dgVoodoo2 or d3d8to9: xiperf is tested on each
 
 ## Install
+
+### Ashita
 
 1. Download `xiperf-<version>.zip` from [Releases](https://github.com/petreman/xiperf/releases) (not the green
    Code button).
 2. Extract it into your Ashita folder: the one with `ashita-cli.exe`, `addons` and `scripts` in it (on HorizonXI:
    `HorizonXI\Game`). It lands in `addons\xiperf`.
 3. In game: `/addon load xiperf`. To load it every time, add that line to your Ashita script.
+
+### Windower
+
+1. Download `xiperf-<version>-windower.zip` from [Releases](https://github.com/petreman/xiperf/releases).
+2. Extract it into your Windower folder: the one with `Windower.exe` and `addons` in it. It lands in
+   `addons\xiperf`.
+3. In game: `//lua load xiperf`. To load it every time, add `lua load xiperf` to `Windower\scripts\init.txt`.
 
 ## Update
 
@@ -47,6 +56,13 @@ version number; nothing is downloaded). `/xp update off` turns the check off.
 | `/xp report` | Copies a bug report to the clipboard |
 
 `/xiperf` works in place of `/xp`. Every command: [docs/commands.md](docs/commands.md).
+
+### On Windower
+
+Type `//xp` in place of `/xp`. There is no settings window: every fix is a command (`//xp glare off`, `//xp status`).
+`//xp report` saves the bug report to `addons\xiperf\report.txt` (attach it to the issue), and there is no update
+check. If Windower's MipmapFix plugin is loaded too, both work on textures; report anything that looks wrong with
+both on.
 
 ## Troubleshooting
 

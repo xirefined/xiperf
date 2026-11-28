@@ -1,6 +1,7 @@
 # xiperf commands
 
-`/xp` is short for `/xiperf`; either works. A fix's command with no `on` or `off` after it says whether that fix is
+`/xp` is short for `/xiperf`; either works. On Windower, type `//xp`: it has no settings window (`//xp` alone lists
+the commands), no update check, and `//xp report` writes `report.txt` without the clipboard. A fix's command with no `on` or `off` after it says whether that fix is
 on. A number out of a command's range is brought into it, and the answer says so; anything that isn't a number, or
 isn't `on` or `off`, is refused. Back to the [README](../README.md).
 

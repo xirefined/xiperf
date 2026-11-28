@@ -1,0 +1,99 @@
+--[[
+* xiperf - the DLL as xiperf_core.lua calls it, on Ashita: its exports through LuaJIT's ffi, made into the functions
+* the Windower build's DLL gives its Lua itself (src/windower/lua_module.c), with the same names and results: a fix's
+* switch takes on (true or false); a *_stats(n) returns n numbers indexed from 0 (an ffi buffer, made once each);
+* strings come back as strings. The device the fixes are given is Ashita's (AshitaCore:GetDirect3DDevice()), the
+* draw distances read with Ashita's memory search, as before; the DLL's own device finder is used only to say in
+* the report whether it finds the same device (it is how the Windower build finds it).
+--]]
+
+local ffi = require 'ffi';
+
+ffi.cdef[[
+    int xiperf_install(void* base);
+    int xiperf_uninstall(void);
+    int xiperf_uncompressed(void* base, int on);
+    void xiperf_stats(double* out);
+    void xiperf_frame(void);
+    int xiperf_sampler_start(const char* logPath, int thresholdMs);
+    void xiperf_sampler_stop(void);
+    int xiperf_long_frames(void);
+    int xiperf_glare(void* base, int on);
+    void xiperf_glare_stats(double* out);
+    int xiperf_profile(const char* path, int ms, void* dev);
+    int xiperf_profile_busy(void);
+    void xiperf_profile_unhook(void);
+    int xiperf_texpool(void* dev, int on);
+    void xiperf_texpool_stats(double* out);
+    int xiperf_sbguard(void* dev, int on);
+    void xiperf_sbguard_stats(double* out);
+    int xiperf_sbguard_unseen(char* out, int n);
+    int xiperf_vb(void* base, int on);
+    void xiperf_vb_stats(double* out);
+    int xiperf_sse(void* base, int on);
+    void xiperf_sse_stats(double* out);
+    int xiperf_net(int on);
+    int xiperf_env(char* out, int n);
+    void xiperf_net_stats(double* out);
+    double xiperf_thread_ms(void);
+    void* xiperf_device(void);
+    double xiperf_now(void);
+]]
+
+local M = {};
+
+-- the DLL at path made into the functions; nil and why when it cannot be loaded
+function M.load(path)
+    local ok, lib = pcall(ffi.load, path);
+    if (not ok) then return nil, lib; end
+    local N = {};
+    local function device() return ffi.cast('void*', AshitaCore:GetDirect3DDevice()); end
+    local function b(on) return on and 1 or 0; end
+    function N.install() return lib.xiperf_install(nil); end
+    function N.uninstall() return lib.xiperf_uninstall(); end
+    function N.uncompressed(on) return lib.xiperf_uncompressed(nil, b(on)); end
+    function N.glare(on) return lib.xiperf_glare(nil, b(on)); end
+    function N.vb(on) return lib.xiperf_vb(nil, b(on)); end
+    function N.sse(on) return lib.xiperf_sse(nil, b(on)); end
+    function N.net(on) return lib.xiperf_net(b(on)); end
+    function N.texpool(on) return lib.xiperf_texpool(on and device() or nil, b(on)); end
+    function N.sbguard(on) return lib.xiperf_sbguard(on and device() or nil, b(on)); end
+    function N.long_frames() return lib.xiperf_long_frames(); end
+    function N.profile_busy() return lib.xiperf_profile_busy(); end
+    -- (each stats' buffer made once: read at once by the caller, as the ffi buffers always were)
+    local bufs = {};
+    for _, name in ipairs({ 'stats', 'glare_stats', 'texpool_stats', 'sbguard_stats', 'vb_stats', 'sse_stats', 'net_stats' }) do
+        local export = 'xiperf_' .. name;
+        N[name] = function (n)
+            local buf = bufs[name];
+            if (buf == nil) then buf = ffi.new('double[16]'); bufs[name] = buf; end
+            lib[export](buf);
+            return buf;
+        end
+    end
+    function N.sbguard_unseen() local s = ffi.new('char[160]'); lib.xiperf_sbguard_unseen(s, 160); return ffi.string(s); end
+    function N.env() local s = ffi.new('char[1024]'); lib.xiperf_env(s, 1024); return ffi.string(s); end
+    function N.frame() lib.xiperf_frame(); end
+    function N.sampler_start(p, ms) return lib.xiperf_sampler_start(p, ms); end
+    function N.sampler_stop() lib.xiperf_sampler_stop(); end
+    function N.profile(p, ms) return lib.xiperf_profile(p, ms, device()); end
+    function N.profile_unhook() lib.xiperf_profile_unhook(); end
+    function N.thread_ms() return lib.xiperf_thread_ms(); end
+    function N.now() return lib.xiperf_now(); end
+    -- the game's world / entity draw-distance multipliers, with Ashita's memory search (as before)
+    function N.draw_distance()
+        local p = ashita.memory.find('FFXiMain.dll', 0, '8BC1487408D80D', 0, 0);
+        if (p == 0) then return nil, nil; end
+        return ashita.memory.read_float(ashita.memory.read_uint32(p + 0x07)), ashita.memory.read_float(ashita.memory.read_uint32(p + 0x0F));
+    end
+    -- the report's line: the DLL's own device finder (the Windower build's way) against Ashita's device
+    function N.device_note()
+        local mine, ashitas = lib.xiperf_device(), device();
+        if (mine == nil) then return 'device: not found in the game\'s code (the Windower build would not find it either)'; end
+        -- (Ashita's and the game's can be two objects, one wrapping the other: the game is handed Ashita's layer)
+        return ('device: found in the game\'s code (%s Ashita\'s)'):format(tonumber(ffi.cast('uintptr_t', mine)) == tonumber(ffi.cast('uintptr_t', ashitas)) and 'the same object as' or 'a layer apart from');
+    end
+    return N;
+end
+
+return M;

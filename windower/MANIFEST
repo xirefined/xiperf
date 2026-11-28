@@ -1,0 +1,3 @@
+windower/xiperf/xiperf.lua
+addon/xiperf_core.lua
+build/xiperf-{ver}-windower.dll

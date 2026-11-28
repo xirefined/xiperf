@@ -29,7 +29,7 @@ local libfake = setmetatable({ xiperf_thread_ms = function () return cpu_ms; end
     xiperf_uncompressed = function () uncomp_calls = uncomp_calls + 1; return 1; end, xiperf_glare = function (_, on) glare_on = on == 1; return 1; end, xiperf_vb = function () return 1; end,
     xiperf_net = function () return 1; end, xiperf_texpool = function () return 1; end,
     xiperf_sbguard = function (_, on) sbguard_on = on == 1; return 1; end, xiperf_sampler_start = function (_, ms) sample_ms = ms; return 1; end,
-    xiperf_profile_busy = function () return 0; end }, { __index = function () return function () return 0; end; end });
+    xiperf_profile_busy = function () return 0; end, xiperf_now = function () return clock_us / 1e6; end }, { __index = function () return function () return 0; end; end });
 package.loaded.ffi = setmetatable({ cdef = function () end, load = function () return libfake; end, C = fakeC, cast = function (_, v) return v; end },
     { __index = realffi });
 package.loaded.common = true;

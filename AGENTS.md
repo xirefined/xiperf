@@ -4,13 +4,14 @@ The guide for people is [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## What it is
 
-An [Ashita v4](https://www.ashitaxi.com/) addon: performance fixes for FINAL FANTASY XI: it patches the running game's code and Direct3D 8 use in memory, never a file, and every fix can be switched off. A Lua addon loads a 32-bit DLL. **No game file is changed.** Details:
+An [Ashita v4](https://www.ashitaxi.com/) and [Windower 4](https://www.windower.net/) addon: performance fixes for FINAL FANTASY XI: it patches the running game's code and Direct3D 8 use in memory, never a file, and every fix can be switched off. A Lua addon loads a 32-bit DLL. **No game file is changed.** Details:
 [TECHNICAL.md](TECHNICAL.md). One of a suite of six that work alone or together: xihdui, ximap, xirange, xiperf, imguiscale, xikeys.
 
 | Folder | Contents |
 |---|---|
-| `addon/` | Lua (LuaJIT): `xiperf.lua` the addon and commands, `xiperf_ui.lua` the settings window |
-| `src/` | C: one file per fix or tool; `chain.c` leaving hook chains cleanly, `sbguard.c` the state-block guard |
+| `addon/` | `xiperf_core.lua` the addon on both loaders (plain Lua 5.1); Ashita's: `xiperf.lua` the entry, `xiperf_native.lua` the DLL through ffi, `xiperf_ui.lua` the settings window |
+| `windower/` | Windower 4's entry (`xiperf/xiperf.lua`) and `MANIFEST`, the files its zip takes |
+| `src/` | C: one file per fix or tool; `chain.c` leaving hook chains cleanly, `sbguard.c` the state-block guard, `device.c` the game's device found without a loader; `windower/` the Lua module the Windower DLL adds |
 | `tests/`, `tools/` | the device and code tests, unpacking the game's code, the Direct3D 8 wrappers |
 | `xireport.lua`, `xiupdate.lua`, `tests/test_xireport.lua` | shared by the six, the same file in each: change them in xihdui, then run `python tools/suite.py sync` there |
 
@@ -40,6 +41,9 @@ GitHub runs the checks marked anyone, and refuses game files and built files. In
 - Windows' d3d8, DXVK, d3d8to9 and dgVoodoo2 all have to work. Freed state blocks, stale references and calling into the device inside a
   Release can each crash the game.
 - Performance fixes that are not about the interface belong here, not in xihdui.
+- One addon on two loaders: logic goes in `xiperf_core.lua`; loader calls only in the entry files and
+  `xiperf_native.lua`. A function the DLL gives the Lua is added to both `xiperf_native.lua` and
+  `src/windower/lua_module.c`, with the same name and result. What Windower gets is plain Lua 5.1 (`tests/lua51_check.lua`).
 - An image of the game's code (`unpack.py` makes one) is never committed, uploaded or pasted.
 
 ## Never

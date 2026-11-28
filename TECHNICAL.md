@@ -3,7 +3,7 @@
 How each fix works, what was measured while making it, the full command list, and how to build, test and
 release. For installing and using xiperf, see the [README](README.md).
 
-An Ashita v4 addon of performance fixes for FFXI (made on FFXiMain.dll 2026-10-05), each a patch to the
+An Ashita v4 and Windower 4 addon of performance fixes for FFXI (made on FFXiMain.dll 2026-10-05), each a patch to the
 game's own code on its main thread. It shortens the freezes when zones, other players' gear and NPCs load, stops the
 game waiting on the GPU for its light glare (towns full of lamps ran at 40-50 fps), and logs what the game is doing
 during any long frame.
@@ -379,13 +379,45 @@ is there twice.
 To make a pattern for new code: take the bytes, make `?` every byte a relocation covers and every call or jump out of
 the function, and check it is found once (`xi_find`; a byte-pattern search over the unpacked image does the same).
 
+## Ashita and Windower
+
+- **One addon, two loaders.** `addon/xiperf_core.lua` is the addon on both: the fixes switched, what is remembered,
+  the commands, status, the report's lines, the stall log, the profile, the benchmark, the addon test. It is plain
+  Lua 5.1 (Windower's Lua: no LuaJIT, no ffi; `tests/lua51_check.lua` checks). It calls the DLL through `N`, the same
+  functions on both: on Ashita `addon/xiperf_native.lua` makes them of the ffi exports; on Windower the DLL is a Lua C
+  module (`src/windower/lua_module.c`, built only into `xiperf-<version>-windower.dll`) giving them itself. Each
+  loader's entry file (`addon/xiperf.lua`, `windower/xiperf/xiperf.lua`) loads the DLL and wires up its events and
+  commands; Ashita's has the settings window.
+- **The Windower DLL** is the same C, plus the module, linked against Windower's `LuaCore.dll` (which exports the Lua
+  5.1 API) by an import library made at build time from `src/windower/luacore.def`; nothing of Windower's is in the
+  repository. Windower loads it with `package.loadlib(<dll>, 'luaopen_xiperf')`, by its versioned name.
+- **The device without a loader** (`src/device.c`): Ashita hands its addons the Direct3D device; Windower does not.
+  The game keeps its graphics object in a global, its `IDirect3DDevice8` at +0x0C (the global is read before 1595 of
+  the game's device calls in 2026-11-12's FFXiMain.dll: 748 SetRenderState, 706 SetTextureStageState, 111
+  SetTexture...). It is found by the game's code that reads it, as every fix finds its code: `SetTexture(0, NULL)` at
+  the end of a function (`a1 ? ? ? ? 6a 00 6a 00 8b 40 0c 50 8b 08 ff 91 f4 00 00 00 5e 81 c4 94 00 00 00 c3`), or
+  a second site if that one moved. What it points to is taken for a device only when its vtable's entries are code in
+  a loaded module. The global is at +0x45666c in 2026-10-05's image and +0x45781c in 2026-11-12's; the test finds it
+  in the image and checks a stand-in graphics object hands back the test's device, and that a non-device is refused.
+  On Ashita xiperf still uses Ashita's device; the report says whether the DLL finds the game's too (on Ashita it is
+  a layer apart from Ashita's: the game is handed Ashita's).
+- **Windower's layer**: the game's texture calls reach the device through Windower's `Hook.dll` as they do through
+  `Ashita.dll`; texture reuse lets either pass the game's calls on (checked on the test server: 152 textures handed
+  back over two zone changes, none counted as not the game's).
+- **What is Ashita's only**: the settings window (imgui), the update check and the clipboard report (the suite's
+  `xiupdate.lua` and `xireport.lua`, which need ffi). On Windower `//xp report` writes `report.txt` (the fixes'
+  states, their counts, the DLL's environment line). The addon test there takes the addons named, or those
+  `Windower\scripts\init.txt` loads (Windower cannot list the addons loaded), and unloads and loads them with
+  `lua unload` and `lua load`. Each frame's tick comes from Windower's `prerender` event.
+
 ## Build, test, install
 
 ```
 bash build.sh [unpacked FFXiMain image]
 ```
 
-Builds `build/xiperf-<version>.dll` (the version is `addon/xiperf.lua`'s). It needs `i686-w64-mingw32-gcc` (on
+Builds `build/xiperf-<version>.dll` (the version is `addon/xiperf.lua`'s) and `build/xiperf-<version>-windower.dll`
+(the same code as a Windower Lua module; `i686-w64-mingw32-dlltool` makes its import library). It needs `i686-w64-mingw32-gcc` (on
 Windows, from WSL: `sudo apt install gcc-mingw-w64-i686`), `python3`, and `luajit` for the Lua tests. The tests on
 the game's code run against an unpacked FFXiMain.dll image at both load addresses the game uses (0x10000000 and
 0x0E8E0000); without one, they are skipped and only the Lua tests run. Images of the game's code are never committed.
@@ -443,11 +475,12 @@ The test checks:
   stand-in's own textures.
 
 ```
-.\install.ps1 [-Ashita <ashita folder>]
+.\install.ps1 [-Ashita <ashita folder>] [-Windower <Windower folder>]
 ```
 
-Builds, tests, then copies `xiperf.lua` and the DLL to `ashita\addons\xiperf\`. Load it with
-`/addon load xiperf`, or put that line in `scripts\xi.txt`. After an update, run `/addon reload xiperf`.
+Builds, tests, then copies the addon's Lua and the DLL to `ashita\addons\xiperf\`, or with `-Windower` (alone) the
+files `windower/MANIFEST` lists to `Windower\addons\xiperf\` (both when both are given). Load it with
+`/addon load xiperf` (Ashita) or `//lua load xiperf` (Windower). After an update, reload it.
 
 The DLL pins itself while patched, so unloading the addon is safe. The game keeps a pinned DLL loaded, so each
 build has its own filename. The addon removes older ones at load (any the game still has loaded stay until it

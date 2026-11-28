@@ -1,5 +1,19 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.35 (2026-11-28)
+
+- **Windower 4**: xiperf runs on Windower too, from its own zip (`xiperf-<version>-windower.zip`): every fix, the
+  stall log, the profile, the benchmark and the addon test, by command (`//xp`; Windower has no settings window).
+  Its DLL is a Lua module there (Windower's Lua has no ffi), and finds the game's Direct3D device itself, in the
+  game's own code, since Windower does not give it. Texture reuse passes Windower's own layer (Hook.dll) through, as
+  it does Ashita's. The update check and the clipboard report are Ashita's only; on Windower `//xp report` writes
+  report.txt.
+- `/xp status` starts with the frame rate and the worst frame of the last 5 s (the live readout's), and says what is
+  running (a profile, the benchmark, the addon test). A profile's summary is said in the chat when the window is shut.
+- The report says whether the DLL finds the game's device by itself (the Windower build's way).
+- Underneath: the addon is the same code on both loaders (xiperf_core.lua), calling the DLL through
+  xiperf_native.lua on Ashita.
+
 ## 2.34 (2026-11-25)
 
 - Unloaded during a profile, its hooks come out at once.

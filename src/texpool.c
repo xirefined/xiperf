@@ -101,7 +101,8 @@ static int CodeKind(uint32_t a) {
         DWORD n = GetModuleFileNameA(m, p, MAX_PATH);
         const char* b = p + n;
         while (b > p && b[-1] != '\\' && b[-1] != '/') b--;
-        k = m == self || GetProcAddress(m, "xi_chain_next") || (n && !lstrcmpiA(b, "Ashita.dll"));
+        // (the loaders' own layers pass the game's calls on: Ashita's, and Windower's Hook.dll)
+        k = m == self || GetProcAddress(m, "xi_chain_next") || (n && (!lstrcmpiA(b, "Ashita.dll") || !lstrcmpiA(b, "Hook.dll")));
     }
     ca[i] = a; ck[i] = (uint8_t)k;
     return k;
