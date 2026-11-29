@@ -9,6 +9,7 @@
 *   //xp status                 what each fix has done; the frame rate and the worst frame
 *   //xp report                 what a bug report needs, in report.txt in this folder
 *   //xp off | on               every fix off (the game as without xiperf) / back as it was
+*   //xp priority [normal | above | high]   the game's CPU priority (remembered; above normal by default)
 *   //xp encoder | compression | reuse | blocks | glare | buffers | sse | net [on | off]   each fix
 *   //xp sample [ms] | off      the stall log (stalls.log)
 *   //xp profile [s]            where the game's time goes, to profile_<time>.txt
@@ -19,7 +20,7 @@
 
 _addon.name     = 'xiperf';
 _addon.author   = 'petreman';
-_addon.version  = '2.37';
+_addon.version  = '2.38';
 _addon.commands = { 'xiperf', 'xp' };
 
 package.path = windower.addon_path .. '?.lua;' .. package.path;

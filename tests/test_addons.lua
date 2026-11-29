@@ -25,11 +25,12 @@ local fakeC = setmetatable({
 local sample_ms, uncomp_calls = nil, 0;
 local sbguard_on = nil;   -- (the state-block guard, as the addon last set it)
 local aspect_on = nil;    -- (the 3D picture in the screen's shape, likewise)
+local prio = nil;         -- (the priority level the addon last asked for: 0 as it was, 1 normal, 2 above, 3 high)
 local glare_on = false;   -- (the benchmark's test: the game is 1 ms slower a frame with the glare fix off)
 local libfake = setmetatable({ xiperf_thread_ms = function () return cpu_ms; end, xiperf_install = function () return 1; end,
     xiperf_uncompressed = function () uncomp_calls = uncomp_calls + 1; return 1; end, xiperf_glare = function (_, on) glare_on = on == 1; return 1; end, xiperf_vb = function () return 1; end,
     xiperf_net = function () return 1; end, xiperf_texpool = function () return 1; end,
-    xiperf_sbguard = function (_, on) sbguard_on = on == 1; return 1; end, xiperf_aspect = function (_, on) aspect_on = on == 1; return 1; end, xiperf_sampler_start = function (_, ms) sample_ms = ms; return 1; end,
+    xiperf_sbguard = function (_, on) sbguard_on = on == 1; return 1; end, xiperf_aspect = function (_, on) aspect_on = on == 1; return 1; end, xiperf_priority = function (l) prio = l; return 1; end, xiperf_sampler_start = function (_, ms) sample_ms = ms; return 1; end,
     xiperf_profile_busy = function () return 0; end, xiperf_now = function () return clock_us / 1e6; end }, { __index = function () return function () return 0; end; end });
 package.loaded.ffi = setmetatable({ cdef = function () end, load = function () return libfake; end, C = fakeC, cast = function (_, v) return v; end },
     { __index = realffi });
@@ -67,6 +68,7 @@ check(not exists('xiperf.dll') and not exists('xiperf-2.1.dll') and exists('xipe
       'older builds\' DLLs removed (listed from the folder), this one and others kept');
 check(sbguard_on == true, 'the state-block guard on at load');
 check(aspect_on == true, 'the 3D picture in the screen\'s shape on at load');
+check(prio == 2, 'the game above normal priority at load (the default): ' .. tostring(prio));
 
 -- a frame: 8.33 ms of wall time, the CPU time the loaded addons cost plus 4 ms of the game's own
 local function frame()
@@ -108,6 +110,7 @@ cb['unload']();
 check(queued[1] == '/addon unload beta' and queued[#queued] == '/addon load beta' and loaded.beta, 'unloading xiperf mid-test loads the addon out back: ' .. table.concat(queued, '; '));
 check(sbguard_on == false, 'unloading xiperf turns the state-block guard off (everything held let go of)');
 check(aspect_on == false, 'unloading xiperf puts the game\'s own projection back');
+check(prio == 0, 'unloading xiperf puts the game\'s priority back as it was: ' .. tostring(prio));
 -- a switch with no on or off says what it is, and changes nothing
 local n0 = uncomp_calls;
 cmd('/xp compression');
@@ -126,6 +129,14 @@ local af = io.open(tmp .. '/xiperf.cfg', 'r'); local at_ = af and af:read('*a') 
 check(aspect_on == false and at_:find('aspect=off', 1, true) ~= nil and at_:find('blocks=on', 1, true) ~= nil, '/xp aspect off: off, remembered, the others kept: ' .. at_);
 cmd('/xp aspect on');
 check(aspect_on == true, '/xp aspect on');
+-- the game's priority: high remembered, a wrong word refused
+cmd('/xp priority high');
+local pf = io.open(tmp .. '/xiperf.cfg', 'r'); local pt = pf and pf:read('*a') or ''; if (pf) then pf:close(); end
+check(prio == 3 and pt:find('priority=high', 1, true) ~= nil and said[#said]:find('high', 1, true) ~= nil, '/xp priority high: set, remembered: ' .. said[#said] .. ' / ' .. pt);
+cmd('/xp priority fast');
+check(prio == 3 and said[#said]:find('takes normal, above or high', 1, true) ~= nil, '/xp priority fast refused, nothing changed: ' .. said[#said]);
+cmd('/xp priority');
+check(said[#said]:find('is high', 1, true) ~= nil, '/xp priority says what it is: ' .. said[#said]);
 -- /xp sample with no number keeps the threshold last set
 cmd('/xp sample 80'); cmd('/xp sample off'); cmd('/xp sample');
 check(sample_ms == 80, '/xp sample without a number keeps the last threshold: ' .. tostring(sample_ms));
@@ -145,10 +156,10 @@ check(said[#said]:find('not a number', 1, true) ~= nil and glare_on, '/xp bench 
 -- /xp off: every fix off, the game as without xiperf, what is remembered kept; /xp on: back as it was
 cmd('/xp off');
 local cf0 = io.open(tmp .. '/xiperf.cfg', 'r'); local ct0 = cf0 and cf0:read('*a') or ''; if (cf0) then cf0:close(); end
-check(not glare_on and sbguard_on == false and said[#said]:find('xiperf off', 1, true) ~= nil and ct0:find('blocks=off', 1, true) == nil,
+check(not glare_on and sbguard_on == false and prio == 0 and said[#said]:find('xiperf off', 1, true) ~= nil and ct0:find('blocks=off', 1, true) == nil,
       '/xp off: the fixes off, nothing remembered changed: ' .. said[#said] .. ' / ' .. ct0);
 cmd('/xp on');
-check(glare_on and sbguard_on == true and said[#said]:find('xiperf on', 1, true) ~= nil, '/xp on: back as they were: ' .. said[#said]);
+check(glare_on and sbguard_on == true and prio == 3 and said[#said]:find('xiperf on', 1, true) ~= nil, '/xp on: back as they were, high priority too: ' .. said[#said] .. ' ' .. tostring(prio));
 -- the benchmark: the fixes off every other 5 s, the glare fix saving 1 ms a frame of wall and CPU time
 cmd('/xp glare on');
 said = {};

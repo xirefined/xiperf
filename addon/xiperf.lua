@@ -24,6 +24,8 @@
 *                           space); on: the game compresses them (xiperf's faster encoder; fewer small hitches)
 *   /xiperf reuse off | on  (remembered; on by default) textures the game lets go of kept and handed back when it
 *                           makes one of the same kind, instead of made anew
+*   /xiperf priority [normal | above | high]   (remembered; above normal by default) the game's CPU priority: above
+*                           normal runs it before other programs, high before much of Windows too (for playing)
 *   /xiperf aspect off | on   (remembered; on by default) the 3D picture in the shape of the screen: a perspective
 *                           projection made for another shape (the character creator's 4:3) is fitted to the
 *                           viewport it draws into, keeping its height
@@ -59,7 +61,7 @@
 
 addon.name      = 'xiperf';
 addon.author    = 'petreman';
-addon.version   = '2.37';
+addon.version   = '2.38';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU, textures reused, a stall sampler and a profiler.';
 addon.link      = 'https://github.com/petreman/xiperf';
 

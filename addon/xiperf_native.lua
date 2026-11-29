@@ -29,6 +29,8 @@ ffi.cdef[[
     void xiperf_sbguard_stats(double* out);
     int xiperf_sbguard_unseen(char* out, int n);
     int xiperf_aspect(void* dev, int on);
+    int xiperf_priority(int level);
+    int xiperf_priority_now(void);
     void xiperf_aspect_stats(double* out);
     int xiperf_vb(void* base, int on);
     void xiperf_vb_stats(double* out);
@@ -61,6 +63,8 @@ function M.load(path)
     function N.texpool(on) return lib.xiperf_texpool(on and device() or nil, b(on)); end
     function N.sbguard(on) return lib.xiperf_sbguard(on and device() or nil, b(on)); end
     function N.aspect(on) return lib.xiperf_aspect(device(), b(on)); end
+    function N.priority(level) return lib.xiperf_priority(level); end
+    function N.priority_now() return lib.xiperf_priority_now(); end
     function N.long_frames() return lib.xiperf_long_frames(); end
     function N.profile_busy() return lib.xiperf_profile_busy(); end
     -- (each stats' buffer made once: read at once by the caller, as the ffi buffers always were)

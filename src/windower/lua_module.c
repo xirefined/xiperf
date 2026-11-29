@@ -54,6 +54,8 @@ int xiperf_sbguard(void* dev, int on);
 void xiperf_sbguard_stats(double* out);
 int xiperf_sbguard_unseen(char* out, int n);
 int xiperf_aspect(void* dev, int on);
+int xiperf_priority(int level);
+int xiperf_priority_now(void);
 void xiperf_aspect_stats(double* out);
 int xiperf_vb(void* base, int on);
 void xiperf_vb_stats(double* out);
@@ -82,6 +84,8 @@ SWITCH(net, xiperf_net(on_arg(L)))
 SWITCH(texpool, xiperf_texpool(on_arg(L) ? xiperf_device() : NULL, on_arg(L)))
 SWITCH(sbguard, xiperf_sbguard(on_arg(L) ? xiperf_device() : NULL, on_arg(L)))
 SWITCH(aspect, xiperf_aspect(xiperf_device(), on_arg(L)))
+static int l_priority(lua_State* L) { lua_pushinteger(L, xiperf_priority((int)luaL_optinteger(L, 1, 0))); return 1; }
+static int l_priority_now(lua_State* L) { lua_pushinteger(L, xiperf_priority_now()); return 1; }
 SWITCH(long_frames, xiperf_long_frames())
 SWITCH(profile_busy, xiperf_profile_busy())
 
@@ -119,7 +123,7 @@ static int l_draw_distance(lua_State* L) {
 
 static const luaL_Reg FUNCS[] = {
     { "install", l_install }, { "uninstall", l_uninstall }, { "uncompressed", l_uncompressed }, { "glare", l_glare },
-    { "vb", l_vb }, { "sse", l_sse }, { "net", l_net }, { "texpool", l_texpool }, { "sbguard", l_sbguard }, { "aspect", l_aspect },
+    { "vb", l_vb }, { "sse", l_sse }, { "net", l_net }, { "texpool", l_texpool }, { "sbguard", l_sbguard }, { "aspect", l_aspect }, { "priority", l_priority }, { "priority_now", l_priority_now },
     { "long_frames", l_long_frames }, { "profile_busy", l_profile_busy },
     { "stats", l_stats }, { "glare_stats", l_glare_stats }, { "texpool_stats", l_texpool_stats }, { "sbguard_stats", l_sbguard_stats }, { "aspect_stats", l_aspect_stats },
     { "vb_stats", l_vb_stats }, { "sse_stats", l_sse_stats }, { "net_stats", l_net_stats },

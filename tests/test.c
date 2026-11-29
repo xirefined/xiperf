@@ -1100,6 +1100,20 @@ int main(int argc, char** argv) {
         CHECK(!strchr(e, '\\') &&!strstr(e, ":/") && (!user[0] || !strstr(e, user)), "report: no paths or user name");
         CHECK(env && env(small, sizeof small) == (int)strlen(small) && strlen(small) < sizeof small, "report: a small buffer cut short, ended");
     }
+    // the game's CPU priority (2.38): each level set, read back, and level 0 puts back the class the process had
+    {
+        typedef int (*PrioFn)(int);
+        typedef int (*NowFn)(void);
+        PrioFn prio = (PrioFn)GetProcAddress(m, "xiperf_priority");
+        NowFn now = (NowFn)GetProcAddress(m, "xiperf_priority_now");
+        DWORD was = GetPriorityClass(GetCurrentProcess());
+        int ok = prio && now;
+        ok = ok && prio(2) == 1 && GetPriorityClass(GetCurrentProcess()) == ABOVE_NORMAL_PRIORITY_CLASS && now() == 2;
+        ok = ok && prio(3) == 1 && GetPriorityClass(GetCurrentProcess()) == HIGH_PRIORITY_CLASS && now() == 3;
+        ok = ok && prio(1) == 1 && GetPriorityClass(GetCurrentProcess()) == NORMAL_PRIORITY_CLASS && now() == 1;
+        CHECK(ok, "priority: normal, above normal and high set and read back");
+        CHECK(prio && prio(0) == 1 && GetPriorityClass(GetCurrentProcess()) == was, "priority: level 0 puts back the class the process had");
+    }
     // stall sampler: a 150 ms "frame" spent in one function must be reported, with this exe as the caller
     {
         typedef int (*StartFn)(const char*, int);

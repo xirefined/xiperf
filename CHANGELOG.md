@@ -1,5 +1,12 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.38 (2026-11-29)
+
+- **The game's CPU priority** (`/xp priority normal|above|high`, and in the window; remembered, above normal by
+  default): the game's work is mostly one thread, so with other programs busy it waits its turn, and stutters, while
+  the CPU looks far from full. Above normal runs the game before other programs; high also before much of Windows,
+  for when you are playing. Unloading xiperf and `/xp off` put back the priority the game had.
+
 ## 2.37 (2026-11-29)
 
 - The 3D picture's shape is corrected only for what is drawn to the screen itself. 2.36 also corrected anything drawn

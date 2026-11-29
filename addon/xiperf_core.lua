@@ -31,14 +31,15 @@ function X.new(host, N)
             reuse = t:find('reuse=off', 1, true) == nil,
             blocks = t:find('blocks=off', 1, true) == nil,
             aspect = t:find('aspect=off', 1, true) == nil,
+            priority = (function () local p = t:match('priority=(%a+)'); return (p == 'normal' or p == 'high') and p or 'above'; end)(),
             script = t:match('script=([^\r\n]+)'),
         };
     end
     local function save_cfg(c)
         local f = io.open(cfg, 'w');
         if (f ~= nil) then
-            f:write(('compression=%s\nreuse=%s\nblocks=%s\naspect=%s\n'):format(c.compression and 'on' or 'off', c.reuse and 'on' or 'off',
-                c.blocks and 'on' or 'off', c.aspect and 'on' or 'off'));
+            f:write(('compression=%s\nreuse=%s\nblocks=%s\naspect=%s\npriority=%s\n'):format(c.compression and 'on' or 'off', c.reuse and 'on' or 'off',
+                c.blocks and 'on' or 'off', c.aspect and 'on' or 'off', c.priority or 'above'));
             if (c.script ~= nil) then f:write(('script=%s\n'):format(c.script)); end
             f:close();
         end
@@ -100,6 +101,21 @@ function X.new(host, N)
         local c = read_cfg(); c.blocks = on; save_cfg(c);
         return on and 'State blocks hold what they saved (remembered).' or 'State blocks keep only what the graphics driver keeps, as without xiperf (remembered).';
     end
+    -- The game's CPU priority (2.38): 'normal', 'above' (the default) or 'high', remembered; nosave: for /xp off and on.
+    local PRIORITY = { normal = 1, above = 2, high = 3 };
+    local PRIORITY_SAID = { normal = 'normal, as other programs', above = 'above normal: before other programs',
+        high = 'high: before other programs and much of Windows (for playing)' };
+    function act.priority(level, nosave)
+        if (level == nil or level == '') then
+            return ('The game\'s CPU priority is %s (/xp priority normal, above or high).'):format(PRIORITY_SAID[st.priority or 'normal']);
+        end
+        if (PRIORITY[level] == nil) then return ('/xp priority takes normal, above or high, not "%s".'):format(level); end
+        if (N.priority(PRIORITY[level]) ~= 1) then return 'Windows did not let the game\'s priority be changed; nothing changed.'; end
+        st.priority = level;
+        if (nosave) then return ''; end
+        local c = read_cfg(); c.priority = level; save_cfg(c);
+        return ('The game\'s CPU priority is %s (remembered).'):format(PRIORITY_SAID[level]);
+    end
     function act.aspect(on, nosave)
         if (N.aspect(on) ~= 1) then return 'no Direct3D device yet; nothing changed.'; end
         st.aspect = on;
@@ -139,6 +155,7 @@ function X.new(host, N)
             local state = known[k] == false and ('did not take: ' .. (why[k] or '?')) or (st[k] and 'on' or 'off');
             lines[#lines + 1] = ('%s: %s'):format(k, state);
         end
+        lines[#lines + 1] = ('priority: %s (Windows says %s)'):format(st.priority or 'not set', ({ [0] = 'another', 'normal', 'above normal', 'high' })[N.priority_now()] or '?');
         lines[#lines + 1] = ('address space: %.0f of %.0f MB; long frames: %d'):format(s[5], s[6], N.long_frames());
         -- what each fix has done so far (a test can see it worked: texture reuse kept and handed some back)
         local t = N.texpool_stats(10);
@@ -468,6 +485,7 @@ function X.new(host, N)
             :format(t[0] == 1 and 'ON' or 'off', t[1], t[2], t[3], t[4], t[5], t[6], t[8], t[9] == 1 and ', none while the address space is low' or '', t[7]));
         local b = N.sbguard_stats(12);
         say(('state-block guard %s: %d blocks, %d objects held now, %d references taken in all'):format(b[0] == 1 and 'ON' or 'off', b[1], b[2], b[3]));
+        say(act.priority());
         local p = N.aspect_stats(7);
         say(('3D in the screen\'s shape %s: %d projections, %d corrected; the game projected for %.3f, the viewport %.3f'):format(p[0] == 1 and 'ON' or 'off', p[1], p[2], p[5], p[6]));
         local v = N.vb_stats(5);
@@ -523,6 +541,10 @@ function X.new(host, N)
         try('sse', true, 'SSE skinning');
         if (c.reuse) then try('reuse', true, 'texture reuse'); else st.reuse = false; end
         if (c.aspect) then try('aspect', true, '3D in the screen\'s shape'); else st.aspect = false; end
+        do   -- (the remembered priority: said only when it is not the default, or did not take)
+            local msg = act.priority(c.priority, true);
+            if (st.priority ~= c.priority) then say('priority: ' .. msg); elseif (c.priority ~= 'normal') then said[#said + 1] = c.priority .. ' priority'; end
+        end
         act.sampler(true, 50);
         say(('on: %s; stall log over 50 ms. %s'):format(table.concat(said, ', '), host.settings_hint or ''));
     end
@@ -537,6 +559,7 @@ function X.new(host, N)
         N.texpool(false);
         N.sbguard(false);   -- (every reference held let go of)
         N.aspect(false);    -- (the game's own projection back)
+        N.priority(0);      -- (the game's priority as it was before xiperf)
         N.vb(false);
         N.net(false);
         N.sse(false);
@@ -579,7 +602,9 @@ function X.new(host, N)
                 if (known[k] ~= false and st[k] ~= v) then act[k](v, true); end
             end
             if (st.sampler) then act.sampler(false); end
-            return 'xiperf off: every fix off and the stall log stopped, the game as without it (/xp on puts them back).';
+            all_was.priority = st.priority;
+            if (st.priority and st.priority ~= 'normal') then N.priority(0); st.priority = nil; end   -- (as it was before xiperf)
+            return 'xiperf off: every fix off, the stall log stopped and the priority as it was, the game as without it (/xp on puts them back).';
         end
         local was = all_was or {};
         all_was = nil;
@@ -593,6 +618,7 @@ function X.new(host, N)
             if (known[k] ~= false and st[k] ~= want) then act[k](want, true); end
         end
         if (was.sampler ~= false and not st.sampler) then act.sampler(true); end
+        act.priority(was.priority or c.priority, true);
         return 'xiperf on: the fixes back as they were.';
     end
 
@@ -621,10 +647,11 @@ function X.new(host, N)
                 if (#args > (secs and 3 or 2)) then names = {}; for i = (secs and 4 or 3), #args do names[#names + 1] = args[i]; end end
                 say(act.addons(secs, names));
             end
+        elseif (a2 == 'priority') then say(act.priority(a3));
         elseif (a2 == 'report') then say(act.report());
         elseif (a2 == 'bench') then say(a3 == 'stop' and bench.stop() or act.bench(args[3]));
         elseif (a2 == 'mark') then mark((line or ''):match('^%S+%s+%S+%s+(.+)$') or 'unnamed');
-        else say(('/xiperf (or /xp)%s; /xp on, off, status, report, bench, encoder, compression, reuse, blocks, aspect, glare, buffers, net, sse, sample, profile, addons, mark%s.')
+        else say(('/xiperf (or /xp)%s; /xp on, off, status, report, bench, priority, encoder, compression, reuse, blocks, aspect, glare, buffers, net, sse, sample, profile, addons, mark%s.')
             :format(host.name == 'ashita' and ' opens the settings' or '', host.name == 'ashita' and ', update' or '')); end
         return true;
     end

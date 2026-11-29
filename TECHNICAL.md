@@ -132,6 +132,20 @@ Tested on a real device with Windows' Direct3D 8 and with the game's DXVK (`buil
 game's `d3d8.dll`/`d3d9.dll`): kept and handed back, one reference, the right size and levels, small ones let go of,
 bound ones kept with no call into the device, a profile's hooks on top and off again, off putting everything back.
 
+### CPU priority
+
+`src/priority.c`, 2.38. The game's work is mostly one thread: its main loop, which also makes the Direct3D 8 calls
+that DXVK takes on. So a busy PC can show low CPU use overall (one of 16 threads is about 6%) while that thread waits
+its turn. Measured with three test clients, builds in WSL and other programs running (2026-11-29): each logical CPU
+44-87% busy, the busiest game's main thread at 99% of one, and every game at Windows' normal priority (8), the same
+as the background work.
+
+xiperf sets its own process's priority class (`SetPriorityClass`; it runs inside the game, so no extra rights are
+needed): normal, above normal (the default) or high. Above normal runs the game's threads before normal programs,
+which get what is left. High goes further: Windows' own work at normal priority waits for the game too, so it is for
+playing, not for leaving the game running in the background. The class the process had before xiperf first set one
+is kept: unload and `/xp off` put it back, and `/xp on` sets the remembered one again.
+
 ### 3D in the screen's shape
 
 `src/aspect.c`, 2.36. The game's perspective projections do not always match the viewport they draw into. Measured
@@ -375,6 +389,7 @@ Every command also answers to `/xp`, the short form: `/xp` opens the window, `/x
 | `/xiperf sse off`, `/xiperf sse on` | Characters skinned with the game's x87 code, or its SSE code (the default); not remembered |
 | `/xiperf net off`, `/xiperf net on` | The network adapters' table asked of Windows each time, or from xiperf's copy (the default); not remembered |
 | `/xiperf reuse off`, `/xiperf reuse on` | Texture reuse off or on (the default); remembered in `xiperf.cfg` |
+| `/xiperf priority normal`, `above`, `high` | The game's CPU priority class (above normal by default); remembered in `xiperf.cfg`. No word after it: which it is (see [CPU priority](#cpu-priority)) |
 | `/xiperf aspect off`, `/xiperf aspect on` | The 3D picture in the game's own shape, or in the screen's (the default); remembered in `xiperf.cfg` |
 | `/xiperf blocks off`, `/xiperf blocks on` | The state-block guard off or on (the default); remembered in `xiperf.cfg` |
 | `/xiperf addons [s] [names]`, `/xiperf addons stop` | The addon test: three pairs with and without each addon, s seconds each (default 5); what it costs per frame |
