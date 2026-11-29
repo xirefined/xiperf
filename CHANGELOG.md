@@ -1,5 +1,13 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.39 (2026-11-29)
+
+- Fixed a hang: turning the 3D picture's shape off and on again (`/xp aspect off`, then `on`; or `/xp off`, then
+  `on`) could freeze the game. When another program's hook sat above xiperf's, turning it off left xiperf's hooks in
+  place, passing calls through. Turning it on then put them in a second time, and they called each other forever. Now
+  a hook still in place is used where it is. (A test-server client stalled at "Downloading data..." on zone-in after
+  such an off and on, 2026-11-29.)
+
 ## 2.38 (2026-11-29)
 
 - **The game's CPU priority** (`/xp priority normal|above|high`, and in the window; remembered, above normal by

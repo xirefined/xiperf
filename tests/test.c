@@ -156,6 +156,18 @@ static HRESULT VbLockAs(const VbArgs* a) {
 }
 // a stand-in DLL from build\fake (beside this program, or two folders up for the copies in build\dxvk and
 // build\wrappers\<name>)
+// another DLL's SetTransform hook, without the chain protocol: calls what it found; counts its calls, and a call that
+// comes back into it while it is still in one (a chain that loops) is refused instead of going round forever
+static void* g_fx_next;
+static int g_fx_calls, g_fx_again, g_fx_depth;
+static HRESULT __stdcall ForeignSetXf(IDirect3DDevice8* dev, D3DTRANSFORMSTATETYPE t, const D3DMATRIX* m) {
+    g_fx_calls++;
+    if (g_fx_depth) { g_fx_again++; return E_FAIL; }
+    g_fx_depth++;
+    HRESULT hr = ((HRESULT(__stdcall*)(IDirect3DDevice8*, D3DTRANSFORMSTATETYPE, const D3DMATRIX*))g_fx_next)(dev, t, m);
+    g_fx_depth--;
+    return hr;
+}
 // the device's GetTexture, counted (put in its vtable around a Release)
 static void* g_gettex_next;
 static int g_gettex_calls;
@@ -706,6 +718,25 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         GCHECK(!memcmp(&in, &p, sizeof p), "aspect: off, a projection goes through as it is");
         // on again: placed again, once (not into a chain it is in)
         GCHECK(asp(dev, 1) == 1 && dvt[sx] != sx0 && asp(dev, 0) == 1 && dvt[sx] == sx0, "aspect: on and off again");
+        // a hook without the chain protocol put in above it (an Ashita plugin's): off leaves xiperf's in, passing
+        // through; on again must not place it a second time (2.39: it was put on top again, in the chain twice, and
+        // called itself through the other forever: the game hung)
+        DWORD op;
+        asp(dev, 1);
+        int fx = VirtualProtect(&dvt[sx], sizeof(void*), PAGE_READWRITE, &op);
+        if (fx) { g_fx_next = dvt[sx]; dvt[sx] = (void*)ForeignSetXf; }
+        asp(dev, 0);
+        asp(dev, 1);
+        g_fx_calls = g_fx_again = 0;
+        IDirect3DDevice8_SetTransform(dev, D3DTS_PROJECTION, &p);
+        held(dev, D3DTS_PROJECTION, &in);
+        GCHECK(fx && g_fx_calls == 1 && g_fx_again == 0 && fabsf(in._11 - 1.5f) < 1e-4f,
+               "aspect: off and on under another's hook: in the chain once, working (%d calls, %d of them again, %g)", g_fx_calls, g_fx_again, in._11);
+        asp(dev, 0);
+        if (fx) { dvt[sx] = g_fx_next; }   // (the other hook taken out: xiperf's on top again, passing through)
+        asp(dev, 1); asp(dev, 0);          // (on: in its chain still, not placed; off: on top, so out)
+        if (fx) VirtualProtect(&dvt[sx], sizeof(void*), op, &op);
+        GCHECK(dvt[sx] == sx0, "aspect: the other hook gone, xiperf's out too");
     }
     // profile with the device: textures made and filled during it are counted, by kind; the hooks come off after
     {

@@ -72,9 +72,9 @@ int xi_chain_has(void** vtbl, int slot, void* mine) {
     return 0;
 }
 // mine into vtbl[slot], *my_next what it calls (set before anything calls mine): under the hooks that are to be first,
-// else on top. 1 when placed; 0 when it was in the chain already (*my_next left as it is) or could not be written.
+// else on top. 1 when placed; -1 when it was in the chain already (*my_next left as it is); 0 when it could not be written.
 int xi_place(void** vtbl, int slot, void* mine, void** my_next) {
-    if (xi_chain_has(vtbl, slot, mine)) return 0;
+    if (xi_chain_has(vtbl, slot, mine)) return -1;
     void *cur = vtbl[slot], *over = NULL;
     chain_relink_t over_relink = NULL;
     for (int step = 0; step < 32 && cur; step++) {

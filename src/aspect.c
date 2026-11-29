@@ -40,6 +40,10 @@ static void* g_next[A_N];
 static void* g_hook[A_N];
 static int g_slot[A_N];
 static void** g_dvt;
+// each hook still in its chain (placed, and not taken out: a hook without the protocol above it keeps it in, passing
+// straight through). Only one that is not is placed again (2.39): xi_place cannot see past such a hook to find it, and
+// placed again on top it was in the chain twice, calling itself through the other forever (the game hung)
+static int g_in[A_N];
 static int g_on;
 #define NEXT(t, i) ((t)g_next[i])
 
@@ -135,7 +139,7 @@ EXPORT int xiperf_aspect(void* dev, int on) {
         g_slot[A_SETRT] = SLOT(SetRenderTarget); g_hook[A_SETRT] = (void*)as_setrt;
         g_slot[A_RESET] = SLOT(Reset);           g_hook[A_RESET] = (void*)as_reset;
         for (int i = 0; i < A_N; i++) {          // (a hook still in its chain from before stays where it is)
-            xi_place(g_dvt, g_slot[i], g_hook[i], &g_next[i]);
+            if (!g_in[i] && xi_place(g_dvt, g_slot[i], g_hook[i], &g_next[i]) != 0) g_in[i] = 1;
             chain_register(g_hook[i], &g_next[i]);
         }
         ReadScreen(d);
@@ -151,7 +155,7 @@ EXPORT int xiperf_aspect(void* dev, int on) {
             NEXT(SetXf_t, A_SETXF)(d, D3DTS_PROJECTION, &g_game);
     }
     g_have = 0;
-    for (int i = 0; i < A_N; i++) if (g_next[i]) xi_leave(g_dvt, g_slot[i], g_hook[i], g_next[i]);
+    for (int i = 0; i < A_N; i++) if (g_in[i] && xi_leave(g_dvt, g_slot[i], g_hook[i], g_next[i])) g_in[i] = 0;
     return 1;
 }
 // out[0] on, [1] perspective projections the game set, [2] of them corrected, [3] passed as they were (right already,
