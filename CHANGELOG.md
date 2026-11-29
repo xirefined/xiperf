@@ -1,5 +1,16 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.36 (2026-11-29)
+
+- **The 3D picture in the shape of the screen** (`/xp aspect on|off`, on by default, remembered): the game projects
+  some scenes for another screen shape. On a 16:9 screen the character creator's scene is projected for 4:3, so the
+  model and landscape are drawn a third too wide, and the world is about 5% too wide. A perspective projection now
+  gets the shape of the viewport it draws into, keeping its height; the game's 2D, and targets not of the screen's
+  shape, are left alone. Things just past the old edges may be missing at the sides, since the game still decides
+  what to draw by its own field of view.
+- xiperf's new hooks go into the hook chain as xihdui's do: under hooks that must be first, and never where one of
+  xiperf's is in the chain already.
+
 ## 2.35 (2026-11-28)
 
 - **Windower 4**: xiperf runs on Windower too, from its own zip (`xiperf-<version>-windower.zip`): every fix, the

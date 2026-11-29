@@ -24,6 +24,9 @@
 *                           space); on: the game compresses them (xiperf's faster encoder; fewer small hitches)
 *   /xiperf reuse off | on  (remembered; on by default) textures the game lets go of kept and handed back when it
 *                           makes one of the same kind, instead of made anew
+*   /xiperf aspect off | on   (remembered; on by default) the 3D picture in the shape of the screen: a perspective
+*                           projection made for another shape (the character creator's 4:3) is fitted to the
+*                           viewport it draws into, keeping its height
 *   /xiperf blocks off | on   (remembered; on by default) the state-block guard: what the game's state blocks save
 *                           (textures, vertex and index buffers) held until the block is deleted, so a block applied
 *                           later never binds freed memory (DXVK's d3d8 keeps plain pointers: a crash, 2026-10-29)
@@ -56,7 +59,7 @@
 
 addon.name      = 'xiperf';
 addon.author    = 'petreman';
-addon.version   = '2.35';
+addon.version   = '2.36';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU, textures reused, a stall sampler and a profiler.';
 addon.link      = 'https://github.com/petreman/xiperf';
 

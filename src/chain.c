@@ -51,6 +51,48 @@ int xi_splice_out(void** vtbl, int slot, void* mine, void* my_next) {
     return 0;
 }
 
+// Going in (2.36, as xihdui's hdui_chain_place): a DLL may say of a hook of its own
+//   int xi_chain_first(void *hook)                1 while that hook should be called before others
+// and xiperf goes in under the hooks on top that do, telling the lowest of them to call it. Never where its hook is in
+// the chain already (left there as a pass-through by an earlier off, or placed under one that is first): placed again,
+// it would be told to call itself, and the game would hang (xihdui 0.16.92).
+typedef int (*chain_first_t)(void*);
+// 1 while mine is somewhere in vtbl[slot]'s chain (on top, or under hooks that say what they call)
+int xi_chain_has(void** vtbl, int slot, void* mine) {
+    void* cur = vtbl[slot];
+    for (int step = 0; step < 32 && cur; step++) {
+        if (cur == mine) return 1;
+        HMODULE m = NULL;
+        if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)cur, &m) || !m) return 0;
+        chain_next_t nf = (chain_next_t)(void*)GetProcAddress(m, "xi_chain_next");
+        void* nx = NULL;
+        if (!nf || !nf(cur, &nx) || !nx) return 0;
+        cur = nx;
+    }
+    return 0;
+}
+// mine into vtbl[slot], *my_next what it calls (set before anything calls mine): under the hooks that are to be first,
+// else on top. 1 when placed; 0 when it was in the chain already (*my_next left as it is) or could not be written.
+int xi_place(void** vtbl, int slot, void* mine, void** my_next) {
+    if (xi_chain_has(vtbl, slot, mine)) return 0;
+    void *cur = vtbl[slot], *over = NULL;
+    chain_relink_t over_relink = NULL;
+    for (int step = 0; step < 32 && cur; step++) {
+        HMODULE m = NULL;
+        if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)cur, &m) || !m) break;
+        chain_first_t ff = (chain_first_t)(void*)GetProcAddress(m, "xi_chain_first");
+        chain_next_t nf = (chain_next_t)(void*)GetProcAddress(m, "xi_chain_next");
+        chain_relink_t rf = (chain_relink_t)(void*)GetProcAddress(m, "xi_chain_relink");
+        void* nx = NULL;
+        if (!ff || !nf || !rf || ff(cur) != 1 || !nf(cur, &nx) || !nx) break;
+        over = cur; over_relink = rf; cur = nx;
+    }
+    *my_next = cur;
+    if (over && over_relink(over, mine) == 1) return 1;
+    *my_next = vtbl[slot];
+    return xi_write(&vtbl[slot], &mine, sizeof mine);
+}
+
 // hook out of vtbl[slot]: the slot put back when it is on top, else spliced out. 1 when it is out of the chain (it
 // may still be called by whoever held it a moment ago: it stays loaded), 0 when it stays in as a pass-through.
 int xi_leave(void** vtbl, int slot, void* hook, void* next) {

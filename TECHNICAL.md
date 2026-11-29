@@ -27,6 +27,7 @@ pattern is not there, or is there more than once, the fix changes nothing. Addre
 | SSE skinning | on | Sets the game's own "CPU has SSE" flag, which its 2000s detection only sets on Intel CPUs, so characters are skinned with its SSE code instead of x87 |
 | Network numbers from a copy | on | Windows' GetIfTable, which PlayOnline's core calls from the game's thread for the Network window, answered from a copy refreshed every 500 ms off it |
 | Texture reuse | on (remembered) | A texture the game lets go of, of the kinds it makes (managed, 32x32 and up), is kept and handed back the next time it makes one of that kind, instead of DXVK making one anew |
+| 3D in the screen's shape | on (remembered) | A perspective projection that does not match the shape of the viewport it draws into gets m11 = m22 x height / width, keeping the vertical field of view (see [3D in the screen's shape](#3d-in-the-screens-shape)) |
 | State-block guard | on (remembered) | What the game's state blocks save (textures, vertex and index buffers) is held until the block is deleted, so a block applied later never binds freed memory on DXVK (see [State-block guard](#state-block-guard)) |
 | Light glare without waiting | on | The game's per-light 16x16 brightness read-back is given the sample from a few frames before instead of waiting for the GPU |
 | Stall sampler | on, 50 ms | Frames over the threshold are written to `stalls.log` (at most one every 2 s; past 1 MB it becomes `stalls.old.log`): where the game thread was, and what DXVK's threads and any other thread inside Direct3D were doing |
@@ -130,6 +131,35 @@ from 32x32 is kept, so past the first minutes nearly none is made anew.
 Tested on a real device with Windows' Direct3D 8 and with the game's DXVK (`build.sh` runs both when it finds the
 game's `d3d8.dll`/`d3d9.dll`): kept and handed back, one reference, the right size and levels, small ones let go of,
 bound ones kept with no call into the device, a profile's hooks on top and off again, off putting everything back.
+
+### 3D in the screen's shape
+
+`src/aspect.c`, 2.36. The game's perspective projections do not always match the viewport they draw into. Measured
+from captures on a 2560x1440 (16:9) screen: the character creator's scene (about 1040 draws) is projected for 4:3
+(m22/m11 = 1.333, so everything is drawn a third too wide), and the world for 1.686 (about 5% too wide).
+
+- **What changes:** `SetTransform` of a perspective projection (`_34` not 0, `_44` 0; the game's 2D uses an
+  orthographic one, left alone) has m11 set to m22 x height / width of the current viewport. m22, the vertical field
+  of view, is kept, so the picture keeps its height. A projection already within 0.1% of that is passed as it is.
+- **Only on the screen's shape:** only while the render target has the back buffer's aspect (the back buffer itself,
+  or a surface of its shape, such as xihdui's canvas). A target of another shape may be stretched onto the screen
+  later, and its projection may be meant for the screen.
+- **When the viewport changes:** `SetViewport` and `SetRenderTarget` (which sets the viewport to the whole target)
+  are hooked, and the projection is set again when the new shape changes what it should be. `Reset` reads the back
+  buffer's shape again.
+- **What the game reads back:** `GetTransform` returns the game's own projection while the device holds the
+  corrected one.
+- **Off** sets the game's own projection back, and takes the hooks out of their chains.
+- **Placement:** the hooks go in with `xi_place` (`src/chain.c`), as xihdui's do: under hooks that say they must be
+  first (`xi_chain_first`), and never where xiperf's hook is in the chain already.
+
+The game decides what to draw by its own field of view. With a wider view across (the creator: about a third wider),
+things just past the edges it drew for can be missing at the sides.
+
+The device test sets a square perspective projection on a 320x240 (4:3) device and checks: the device holds
+m11 = m22 x 240 / 320, the rest as set; `GetTransform` returns the original; an orthographic projection is left as
+it is; a square viewport and back set the projection again; off restores the original and takes the hooks out; and
+on and off again. It runs on Windows' d3d8, the game's DXVK, d3d8to9 and dgVoodoo2.
 
 ### State-block guard
 
@@ -343,6 +373,7 @@ Every command also answers to `/xp`, the short form: `/xp` opens the window, `/x
 | `/xiperf sse off`, `/xiperf sse on` | Characters skinned with the game's x87 code, or its SSE code (the default); not remembered |
 | `/xiperf net off`, `/xiperf net on` | The network adapters' table asked of Windows each time, or from xiperf's copy (the default); not remembered |
 | `/xiperf reuse off`, `/xiperf reuse on` | Texture reuse off or on (the default); remembered in `xiperf.cfg` |
+| `/xiperf aspect off`, `/xiperf aspect on` | The 3D picture in the game's own shape, or in the screen's (the default); remembered in `xiperf.cfg` |
 | `/xiperf blocks off`, `/xiperf blocks on` | The state-block guard off or on (the default); remembered in `xiperf.cfg` |
 | `/xiperf addons [s] [names]`, `/xiperf addons stop` | The addon test: three pairs with and without each addon, s seconds each (default 5); what it costs per frame |
 | `/xiperf profile [s]` | Where the game's time goes over `s` seconds (default 5), to `profile_<time>.txt` |

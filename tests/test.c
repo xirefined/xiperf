@@ -634,6 +634,59 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         #undef SB_IB_SEQ
         #undef SB_REC_SEQ
     }
+    // the 3D picture in the screen's shape (2.36): a perspective projection's m11 made m22 * height / width on this
+    // 320x240 (4:3) device; an orthographic one left alone; set again when the viewport changes; the game's own given
+    // back by GetTransform; off: the game's back in the device and the hooks out
+    {
+        typedef int (*OnDevFn)(void*, int);
+        typedef void (*AStatsFn)(double*);
+        OnDevFn asp = (OnDevFn)GetProcAddress(m, "xiperf_aspect");
+        AStatsFn ast = (AStatsFn)GetProcAddress(m, "xiperf_aspect_stats");
+        void** dvt = *(void***)dev;
+        int sx = (int)(offsetof(IDirect3DDevice8Vtbl, SetTransform) / sizeof(void*));
+        int gx = (int)(offsetof(IDirect3DDevice8Vtbl, GetTransform) / sizeof(void*));
+        int sv = (int)(offsetof(IDirect3DDevice8Vtbl, SetViewport) / sizeof(void*));
+        void *sx0 = dvt[sx], *gx0 = dvt[gx], *sv0 = dvt[sv];
+        typedef HRESULT(__stdcall * GetXf)(IDirect3DDevice8*, D3DTRANSFORMSTATETYPE, D3DMATRIX*);
+        GetXf held = (GetXf)gx0;   // (the device's own GetTransform: what it holds, past xiperf's hook)
+        D3DVIEWPORT8 vp0;
+        IDirect3DDevice8_GetViewport(dev, &vp0);
+        double as[7] = { 0 };
+        GCHECK(asp && ast && asp(dev, 1) == 1 && dvt[sx] != sx0 && dvt[gx] != gx0 && dvt[sv] != sv0, "aspect: on, SetTransform, GetTransform and SetViewport hooked");
+        D3DMATRIX p = { 0 };   // (a perspective projection for a square screen: m11 = m22)
+        p._11 = 2.0f; p._22 = 2.0f; p._33 = 1.0f; p._34 = 1.0f; p._43 = -1.0f;
+        IDirect3DDevice8_SetTransform(dev, D3DTS_PROJECTION, &p);
+        D3DMATRIX in = { 0 }, back = { 0 };
+        held(dev, D3DTS_PROJECTION, &in);
+        IDirect3DDevice8_GetTransform(dev, D3DTS_PROJECTION, &back);
+        GCHECK(fabsf(in._11 - 2.0f * vp0.Height / vp0.Width) < 1e-4f && in._22 == 2.0f && in._34 == 1.0f && in._43 == -1.0f,
+               "aspect: the device holds m11 = m22 * %lu / %lu (%g), the rest as the game set it", vp0.Height, vp0.Width, in._11);
+        GCHECK(!memcmp(&back, &p, sizeof p), "aspect: GetTransform gives the game its own projection back (%g)", back._11);
+        D3DMATRIX o = { 0 };   // (an orthographic one, as for the game's 2D: left as it is)
+        o._11 = 0.01f; o._22 = 0.02f; o._33 = 1.0f; o._44 = 1.0f;
+        IDirect3DDevice8_SetTransform(dev, D3DTS_PROJECTION, &o);
+        held(dev, D3DTS_PROJECTION, &in);
+        GCHECK(!memcmp(&in, &o, sizeof o), "aspect: an orthographic projection left as it is");
+        // the perspective one again, then a square viewport: set again for it (m11 = m22: the game's own)
+        IDirect3DDevice8_SetTransform(dev, D3DTS_PROJECTION, &p);
+        D3DVIEWPORT8 sq = vp0; sq.Width = sq.Height;
+        IDirect3DDevice8_SetViewport(dev, &sq);
+        held(dev, D3DTS_PROJECTION, &in);
+        GCHECK(fabsf(in._11 - 2.0f) < 1e-4f, "aspect: a square viewport, the projection set again for it (%g)", in._11);
+        IDirect3DDevice8_SetViewport(dev, &vp0);
+        held(dev, D3DTS_PROJECTION, &in);
+        ast(as);
+        GCHECK(fabsf(in._11 - 1.5f) < 1e-4f && as[1] == 2 && as[2] == 2 && as[4] == 2 && fabs(as[5] - 1.0) < 1e-6,
+               "aspect: back to 4:3, set again (%g); counts: %g seen, %g corrected, %g set again, the game's shape %g", in._11, as[1], as[2], as[4], as[5]);
+        GCHECK(asp(dev, 0) == 1 && dvt[sx] == sx0 && dvt[gx] == gx0 && dvt[sv] == sv0, "aspect: off, the hooks out");
+        held(dev, D3DTS_PROJECTION, &in);
+        GCHECK(!memcmp(&in, &p, sizeof p), "aspect: off, the device holds the game's own projection again (%g)", in._11);
+        IDirect3DDevice8_SetTransform(dev, D3DTS_PROJECTION, &p);
+        held(dev, D3DTS_PROJECTION, &in);
+        GCHECK(!memcmp(&in, &p, sizeof p), "aspect: off, a projection goes through as it is");
+        // on again: placed again, once (not into a chain it is in)
+        GCHECK(asp(dev, 1) == 1 && dvt[sx] != sx0 && asp(dev, 0) == 1 && dvt[sx] == sx0, "aspect: on and off again");
+    }
     // profile with the device: textures made and filled during it are counted, by kind; the hooks come off after
     {
         typedef int (*ProfFn)(const char*, int, void*);

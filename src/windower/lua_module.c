@@ -53,6 +53,8 @@ void xiperf_texpool_stats(double* out);
 int xiperf_sbguard(void* dev, int on);
 void xiperf_sbguard_stats(double* out);
 int xiperf_sbguard_unseen(char* out, int n);
+int xiperf_aspect(void* dev, int on);
+void xiperf_aspect_stats(double* out);
 int xiperf_vb(void* base, int on);
 void xiperf_vb_stats(double* out);
 int xiperf_sse(void* base, int on);
@@ -79,6 +81,7 @@ SWITCH(sse, xiperf_sse(NULL, on_arg(L)))
 SWITCH(net, xiperf_net(on_arg(L)))
 SWITCH(texpool, xiperf_texpool(on_arg(L) ? xiperf_device() : NULL, on_arg(L)))
 SWITCH(sbguard, xiperf_sbguard(on_arg(L) ? xiperf_device() : NULL, on_arg(L)))
+SWITCH(aspect, xiperf_aspect(xiperf_device(), on_arg(L)))
 SWITCH(long_frames, xiperf_long_frames())
 SWITCH(profile_busy, xiperf_profile_busy())
 
@@ -95,7 +98,7 @@ static int stats(lua_State* L, Stats f) {
     return 1;
 }
 #define STATS(name) static int l_##name(lua_State* L) { return stats(L, xiperf_##name); }
-STATS(stats) STATS(glare_stats) STATS(texpool_stats) STATS(sbguard_stats) STATS(vb_stats) STATS(sse_stats) STATS(net_stats)
+STATS(stats) STATS(glare_stats) STATS(texpool_stats) STATS(sbguard_stats) STATS(aspect_stats) STATS(vb_stats) STATS(sse_stats) STATS(net_stats)
 
 static int l_sbguard_unseen(lua_State* L) { char b[160] = { 0 }; xiperf_sbguard_unseen(b, sizeof b); lua_pushstring(L, b); return 1; }
 static int l_env(lua_State* L) { char b[1024] = { 0 }; xiperf_env(b, sizeof b); lua_pushstring(L, b); return 1; }
@@ -116,9 +119,9 @@ static int l_draw_distance(lua_State* L) {
 
 static const luaL_Reg FUNCS[] = {
     { "install", l_install }, { "uninstall", l_uninstall }, { "uncompressed", l_uncompressed }, { "glare", l_glare },
-    { "vb", l_vb }, { "sse", l_sse }, { "net", l_net }, { "texpool", l_texpool }, { "sbguard", l_sbguard },
+    { "vb", l_vb }, { "sse", l_sse }, { "net", l_net }, { "texpool", l_texpool }, { "sbguard", l_sbguard }, { "aspect", l_aspect },
     { "long_frames", l_long_frames }, { "profile_busy", l_profile_busy },
-    { "stats", l_stats }, { "glare_stats", l_glare_stats }, { "texpool_stats", l_texpool_stats }, { "sbguard_stats", l_sbguard_stats },
+    { "stats", l_stats }, { "glare_stats", l_glare_stats }, { "texpool_stats", l_texpool_stats }, { "sbguard_stats", l_sbguard_stats }, { "aspect_stats", l_aspect_stats },
     { "vb_stats", l_vb_stats }, { "sse_stats", l_sse_stats }, { "net_stats", l_net_stats },
     { "sbguard_unseen", l_sbguard_unseen }, { "env", l_env }, { "frame", l_frame },
     { "sampler_start", l_sampler_start }, { "sampler_stop", l_sampler_stop },

@@ -52,7 +52,7 @@ check(at:match("addon.version%s*=%s*'([^']+)'") == _addon.version, 'the version 
 events.load();
 check(loadlib_path ~= nil and loadlib_path:find('xiperf%-' .. _addon.version:gsub('%.', '%%.') .. '%-windower%.dll$') ~= nil, 'the Windower DLL loaded by its versioned name (' .. tostring(loadlib_path) .. ')');
 check(not exists('xiperf-2.30-windower.dll') and not exists('xiperf-2.1.dll') and exists('other.dll'), 'older builds\' DLLs removed, others kept');
-check(on.sbguard == true and on.texpool == true and on.glare == true and on.vb == true and on.net == true and on.sse == true, 'every fix on at load');
+check(on.sbguard == true and on.aspect == true and on.texpool == true and on.glare == true and on.vb == true and on.net == true and on.sse == true, 'every fix on at load');
 check(said_has('on: state-block guard, faster encoder') and said_has('//xp status'), 'load: what is on said, and where to look');
 
 -- frames: 60 a second
@@ -107,7 +107,7 @@ cmd();
 check(said_has('//xp status | report'), 'nothing: the list');
 
 events.unload();
-check(on.texpool == false and on.sbguard == false and on.glare == false, 'unload: every fix off');
+check(on.texpool == false and on.sbguard == false and on.aspect == false and on.glare == false, 'unload: every fix off');
 
 io.write(('test_windower.lua: %d checks, %d failed\n'):format(checks, fails));
 os.exit(fails == 0 and 0 or 1);
