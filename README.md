@@ -99,8 +99,8 @@ both on.
   /addon load xikeys
   ```
 
-  On Windower, add `lua load xiperf`, `lua load xirange`, `lua load ximap` and `lua load xikeys` to
-  `Windower\scripts\init.txt`. xihdui, xiwide and imguiscale are Ashita only.
+  On Windower, add `lua load xiperf`, `lua load xiwide`, `lua load xirange`, `lua load ximap` and `lua load xikeys`
+  to `Windower\scripts\init.txt`. xihdui and imguiscale are Ashita only.
 <!-- /xirefined:load -->
 - Like every addon that changes the game, it's outside Square Enix's terms of service. Use at your own risk.
 - Linux/Wine: untested.
