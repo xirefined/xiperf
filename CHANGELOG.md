@@ -1,5 +1,12 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.40 (2026-11-29)
+
+- The 3D picture's shape is corrected in the world too. The game draws the world into a surface of its own and copies
+  it to the screen, and 2.37, which took only the screen itself, corrected almost none of it (4 of a frame's 476 world
+  draws). It now takes any target of the screen's shape with a depth buffer. The characters' shadows, drawn without
+  one, are still left alone.
+
 ## 2.39 (2026-11-29)
 
 - Fixed a hang: turning the 3D picture's shape off and on again (`/xp aspect off`, then `on`; or `/xp off`, then

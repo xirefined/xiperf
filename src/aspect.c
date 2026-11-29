@@ -6,10 +6,11 @@
 //
 // So the device's SetTransform is hooked: a perspective projection (_34 not 0, _44 = 0; the game's 2D is drawn with
 // an orthographic one, left alone) gets m11 = m22 * height / width of the viewport it draws into. m22, the vertical
-// field of view, is kept: the picture keeps its height and shows what it should across. Only while the target is the
-// back buffer itself: what is drawn elsewhere is not looked at as it is drawn, and its projection may be meant for
-// what it becomes (the characters' shadows: a square projection into a target the screen's size, which the shadows'
-// sampling undoes; 2.36 corrected it, as a target of the screen's shape).
+// field of view, is kept: the picture keeps its height and shows what it should across. Only while the target is
+// of the screen's shape with a depth buffer: the back buffer, or the surface the game draws the world into and copies
+// to the screen (2.40; 2.37 took only the back buffer, and so corrected 4 of a frame's 476 world draws). Not the
+// characters' shadows: the game draws them into a target the screen's size too, but with no depth buffer, and with a
+// square projection whose stretch the shadows' sampling undoes (2.36 corrected it).
 //
 // The viewport can change after the projection is set (SetViewport, and SetRenderTarget, which sets the viewport to
 // the whole target), so those are hooked too, and the projection set again for the new shape. GetTransform gives the
@@ -51,20 +52,26 @@ static D3DMATRIX g_game;          // the game's last perspective projection
 static D3DMATRIX g_set;           // what was set for it (the corrected one, or the game's)
 static int g_have;                // g_game holds one (the device's projection is perspective, from the game)
 static float g_set_aspect;        // the viewport shape g_set was made for (0: the game's, unchanged)
-static int g_rt_screen = 1;       // the render target is the back buffer
+static int g_rt_screen = 1;       // the render target is of the screen's shape, with a depth buffer
 static double g_seen, g_fixed, g_asis, g_again, g_game_ratio, g_vp_ratio;
 
 static int Perspective(const D3DMATRIX* m) { return m->_34 != 0.0f && m->_44 == 0.0f && m->_11 != 0.0f && m->_22 != 0.0f; }
-// whether the target now is the back buffer itself (2.37: not a target of its shape. The characters' shadows are drawn
-// into a target the screen's size, with a square projection whose stretch the shadows' sampling undoes: 2.36 made it
-// the screen's shape)
+static float AspectOf(IDirect3DSurface8* s) {
+    D3DSURFACE_DESC d;
+    return s && SUCCEEDED(IDirect3DSurface8_GetDesc(s, &d)) && d.Height ? (float)d.Width / (float)d.Height : 0.0f;
+}
+// whether the target now is of the screen's shape with a depth buffer bound (the back buffer's shape; the shadows'
+// target has no depth buffer)
 static void ReadScreen(IDirect3DDevice8* d) {
-    IDirect3DSurface8 *bb = NULL, *rt = NULL;
+    IDirect3DSurface8 *bb = NULL, *rt = NULL, *z = NULL;
     IDirect3DDevice8_GetBackBuffer(d, 0, D3DBACKBUFFER_TYPE_MONO, &bb);
     IDirect3DDevice8_GetRenderTarget(d, &rt);
-    g_rt_screen = bb && rt && bb == rt;
+    if (FAILED(IDirect3DDevice8_GetDepthStencilSurface(d, &z))) z = NULL;
+    float a = AspectOf(bb), b = AspectOf(rt);
+    g_rt_screen = rt && z && a && b && (rt == bb || fabsf(a - b) < 0.01f * a);
     if (bb) IDirect3DSurface8_Release(bb);
     if (rt) IDirect3DSurface8_Release(rt);
+    if (z) IDirect3DSurface8_Release(z);
 }
 // the projection for the viewport now: g_game, its m11 made m22 * height / width where it should be. *aspect: the
 // viewport's shape it was made for, 0 when it is the game's as it was.

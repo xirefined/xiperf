@@ -214,8 +214,12 @@ static int GlareTest(unsigned char* base, HMODULE m) {
     D3DPRESENT_PARAMETERS pp = { 0 };
     pp.BackBufferWidth = 320; pp.BackBufferHeight = 240; pp.BackBufferFormat = dm.Format; pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
     pp.Windowed = TRUE; pp.hDeviceWindow = w;
+    pp.EnableAutoDepthStencil = TRUE; pp.AutoDepthStencilFormat = D3DFMT_D16;   // (a depth buffer, as the game's device has)
     IDirect3DDevice8* dev = NULL;
     if (FAILED(IDirect3D8_CreateDevice(d3d, 0, D3DDEVTYPE_HAL, w, D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &dev))) { printf("FAIL glare: no device\n1 failed\n"); return 1; }
+    IDirect3DSurface8 *dev_bb = NULL, *dev_z = NULL;   // (the screen and its depth buffer, for tests that need them bound)
+    IDirect3DDevice8_GetBackBuffer(dev, 0, D3DBACKBUFFER_TYPE_MONO, &dev_bb);
+    IDirect3DDevice8_GetDepthStencilSurface(dev, &dev_z);
     {   // which Direct3D 8 this is, and what it runs on (a wrapper's d3d8.dll beside the program wins the DLL search)
         char path[MAX_PATH] = "?"; GetModuleFileNameA(d8, path, MAX_PATH);
         printf("d3d8: %s; loaded under it:%s%s%s%s%s\n", path, GetModuleHandleA("d3d9.dll") ? " d3d9" : "",
@@ -661,6 +665,8 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         void *sx0 = dvt[sx], *gx0 = dvt[gx], *sv0 = dvt[sv];
         typedef HRESULT(__stdcall * GetXf)(IDirect3DDevice8*, D3DTRANSFORMSTATETYPE, D3DMATRIX*);
         GetXf held = (GetXf)gx0;   // (the device's own GetTransform: what it holds, past xiperf's hook)
+        printf("      aspect: the screen bound (%p), its depth buffer %p\n", (void*)dev_bb, (void*)dev_z);
+        if (dev_bb) IDirect3DDevice8_SetRenderTarget(dev, dev_bb, dev_z);   // (earlier tests may leave another bound)
         D3DVIEWPORT8 vp0;
         IDirect3DDevice8_GetViewport(dev, &vp0);
         double as[7] = { 0 };
@@ -690,8 +696,9 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         ast(as);
         GCHECK(fabsf(in._11 - 1.5f) < 1e-4f && as[1] == 2 && as[2] == 2 && as[4] == 2 && fabs(as[5] - 1.0) < 1e-6,
                "aspect: back to 4:3, set again (%g); counts: %g seen, %g corrected, %g set again, the game's shape %g", in._11, as[1], as[2], as[4], as[5]);
-        // an off-screen target the back buffer's size (as the characters' shadows are drawn): its projection left as it
-        // is (2.37); the back buffer bound again: corrected again
+        // an off-screen target the back buffer's size: with a depth buffer (as the game draws the world, then copies it
+        // to the screen) corrected; with none (as the characters' shadows are drawn) left as it is; the back buffer
+        // bound again: corrected again
         IDirect3DSurface8 *bb = NULL, *zs = NULL, *off = NULL;
         IDirect3DDevice8_GetRenderTarget(dev, &bb);
         IDirect3DDevice8_GetDepthStencilSurface(dev, &zs);
@@ -702,7 +709,11 @@ static int GlareTest(unsigned char* base, HMODULE m) {
             IDirect3DDevice8_SetRenderTarget(dev, off, zs);
             IDirect3DDevice8_SetTransform(dev, D3DTS_PROJECTION, &p);
             held(dev, D3DTS_PROJECTION, &in);
-            GCHECK(!memcmp(&in, &p, sizeof p), "aspect: an off-screen target the screen's size, its projection left as it is (%g)", in._11);
+            GCHECK(zs && fabsf(in._11 - 1.5f) < 1e-4f, "aspect: an off-screen target the screen's size with a depth buffer (the world's), corrected (%g)", in._11);
+            IDirect3DDevice8_SetRenderTarget(dev, off, NULL);
+            IDirect3DDevice8_SetTransform(dev, D3DTS_PROJECTION, &p);
+            held(dev, D3DTS_PROJECTION, &in);
+            GCHECK(!memcmp(&in, &p, sizeof p), "aspect: the same target with no depth buffer (the shadows'), its projection left as it is (%g)", in._11);
             IDirect3DDevice8_SetRenderTarget(dev, bb, zs);
             held(dev, D3DTS_PROJECTION, &in);
             GCHECK(fabsf(in._11 - 1.5f) < 1e-4f, "aspect: the back buffer bound again, corrected again (%g)", in._11);
