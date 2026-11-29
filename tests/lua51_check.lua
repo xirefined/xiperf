@@ -1,7 +1,13 @@
--- The files Windower gets (windower/MANIFEST) use only what Windower 4's Lua has: plain Lua 5.1 and its bit library.
+-- The files Windower gets (windower/MANIFEST) use only what Windower 4's Lua has: plain Lua 5.1 and its bit library
+-- (and nothing of Ashita's).
 -- LuaJIT, which runs these tests, takes more: ffi, goto and labels, \x and \z escapes, 64-bit literals (123LL).
 -- This reads each file's code (strings and comments left out) for those. Run: luajit lua51_check.lua (from tests\).
+-- The same file in every addon of the suite (xihdui's tools/suite.py keeps it so); an addon with no Windower files (no
+-- windower/MANIFEST) has nothing to check, and passes.
 local fails, files = 0, 0
+local manifest = io.open('../windower/MANIFEST', 'rb')
+if manifest == nil then io.write('lua51_check.lua: no Windower files (windower/MANIFEST): nothing to check\n'); os.exit(0) end
+manifest:close()
 
 -- the code of a Lua file, its strings' and comments' contents blanked (their quotes kept), and its strings
 local function code_of(src)
@@ -52,6 +58,11 @@ for path in io.lines('../windower/MANIFEST') do
                 end
             end
         end
+        -- (nor anything of Ashita's: its core, its libraries, its common's T{} and :fmt)
+        if code:find('AshitaCore') or code:find('%f[%w_]ashita%.') then bad(path, "Ashita's API") end
+        if code:find('%f[%w_]T%s*{') then bad(path, "T{} (Ashita's common)") end
+        if code:find(':fmt%(') then bad(path, ":fmt (Ashita's common)") end
+        if src:find([=[require%s*%(?%s*['"]struct['"]]=]) or src:find([=[require%s*%(?%s*['"]common['"]]=]) then bad(path, "an Ashita library") end
         if not loadstring(src) then bad(path, 'does not compile') end
     end
 end

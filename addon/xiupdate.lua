@@ -1,6 +1,6 @@
 --[[
 * xiupdate - tells you once per game start when a newer release of this addon is on GitHub. The same file ships with
-* every addon of the suite (xihdui, xiperf, ximap, xirange, imguiscale, xikeys); each addon has its own Lua state, so the copies
+* every addon of the suite (xihdui, xiperf, xiwide, ximap, xirange, imguiscale, xikeys); each addon has its own Lua state, so the copies
 * never meet.
 *
 * It asks GitHub's API for the latest release at most once a day, a step per frame (never waiting on the network), and
