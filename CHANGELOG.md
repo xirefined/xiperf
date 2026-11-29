@@ -1,4 +1,9 @@
-# Changelog (fastdxt until 2.0)
+# Changelog
+
+## 2.42 (2026-11-29)
+
+- The suite's names only: the bug report no longer looks for a DLL by an old name, and the sources and documents use
+  the suite's names throughout.
 
 ## 2.41 (2026-11-29)
 

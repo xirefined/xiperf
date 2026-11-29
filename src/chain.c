@@ -51,7 +51,7 @@ int xi_splice_out(void** vtbl, int slot, void* mine, void* my_next) {
     return 0;
 }
 
-// Going in (2.36, as xihdui's hdui_chain_place): a DLL may say of a hook of its own
+// Going in (2.36, as xihdui's xh_chain_place): a DLL may say of a hook of its own
 //   int xi_chain_first(void *hook)                1 while that hook should be called before others
 // and xiperf goes in under the hooks on top that do, telling the lowest of them to call it. Never where its hook is in
 // the chain already (left there as a pass-through by an earlier off, or placed under one that is first): placed again,

@@ -178,7 +178,7 @@ local function d3d8()
 end
 
 -- The suite's DLLs loaded in the game (their names carry their versions), and Ashita's plugins of note.
-local SUITE = { 'xihdui', 'xiperf', 'ximap', 'xirange', 'imguiscale', 'xikeys', 'hdui', 'minimap', 'truefps' };
+local SUITE = { 'xihdui', 'xiperf', 'ximap', 'xirange', 'imguiscale', 'xikeys', 'minimap', 'truefps' };
 local function suite()
     local k = ffi.load('kernel32');
     local proc = k.GetCurrentProcess();

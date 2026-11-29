@@ -1,4 +1,4 @@
-// xiperf.dll (fastdxt until 2.0) - performance fixes for FFXI's main thread, loaded by the Ashita addon
+// xiperf.dll - performance fixes for FFXI's main thread, loaded by the Ashita addon
 // addons/xiperf (LuaJIT FFI). Each fix is a byte-checked change to the game's own code or a hook on top of
 // Direct3D's, made and undone on the game thread; each file is one fix:
 //   xiperf.c    the faster DXT encoder and bump maps, no compression, the stall sampler (this file)

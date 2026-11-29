@@ -1,6 +1,6 @@
 --[[
-* xiperf - performance fixes for FFXI, each a byte-checked patch to the game's own code on its main thread
-* (it was fastdxt until 2.0): a faster DXT texture encoder and bump-map generator and no compression (shorter
+* xiperf - performance fixes for FFXI, each a byte-checked patch to the game's own code on its main thread:
+* a faster DXT texture encoder and bump-map generator and no compression (shorter
 * freezes when zones, other players' gear and NPCs load), no waiting on the GPU for the light glare and the model
 * vertex buffer, and textures reused instead of made anew (fewer small hitches walking). Also records where the game
 * is stuck during long frames (stalls.log in this folder) and profiles whole frames.
@@ -61,7 +61,7 @@
 
 addon.name      = 'xiperf';
 addon.author    = 'petreman';
-addon.version   = '2.41';
+addon.version   = '2.42';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU, textures reused, a stall sampler and a profiler.';
 addon.link      = 'https://github.com/petreman/xiperf';
 
