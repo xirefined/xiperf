@@ -1,5 +1,14 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.41 (2026-11-29)
+
+- The 3D picture's shape is now corrected where the game builds its projection, not only where it hands it to the
+  graphics card. The game places some things itself from its own copy of the projection, such as the glow of lamps
+  and lanterns. With only the copy sent to the card corrected, the glow stayed where the old shape put it, beside its
+  lantern. xiperf now gives the game's perspective builder the screen's shape (except the shadows', which are
+  square), so the game's own copy, and everything it places by it, matches the picture. The correction where the
+  projection reaches the card stays, for anything built another way.
+
 ## 2.40 (2026-11-29)
 
 - The 3D picture's shape is corrected in the world too. The game draws the world into a surface of its own and copies

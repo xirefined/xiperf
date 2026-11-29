@@ -167,9 +167,9 @@ function X.new(host, N)
         local ub = N.sbguard_unseen();
         lines[#lines + 1] = ('blocks made: %d with all state, %d other kinds, %d recorded, %d deleted; applied: %d never seen made (tokens %s), %d seen but not known')
             :format(b[6], b[7], b[8], b[9], b[10], ub ~= '' and ub or 'none', b[11]);
-        local p = N.aspect_stats(7);
-        lines[#lines + 1] = ('aspect counts: %d projections, %d corrected, %d as they were, %d set again; the game projected for %.3f, the viewport %.3f')
-            :format(p[1], p[2], p[3], p[4], p[5], p[6]);
+        local p = N.aspect_stats(10);
+        lines[#lines + 1] = ('aspect counts: the game\'s builder %s, %d built, %d for the screen; at the device %d projections, %d corrected, %d as they were, %d set again; the game projected for %.3f, the viewport %.3f')
+            :format(p[7] > 0 and ('found (' .. p[7] .. ' calls)') or 'not found', p[8], p[9], p[1], p[2], p[3], p[4], p[5], p[6]);
         local g = N.glare_stats(6);
         lines[#lines + 1] = ('glare counts: %d lights read in all, %d new lights'):format(g[2], g[5]);
         local v = N.vb_stats(5);
@@ -486,8 +486,9 @@ function X.new(host, N)
         local b = N.sbguard_stats(12);
         say(('state-block guard %s: %d blocks, %d objects held now, %d references taken in all'):format(b[0] == 1 and 'ON' or 'off', b[1], b[2], b[3]));
         say(act.priority());
-        local p = N.aspect_stats(7);
-        say(('3D in the screen\'s shape %s: %d projections, %d corrected; the game projected for %.3f, the viewport %.3f'):format(p[0] == 1 and 'ON' or 'off', p[1], p[2], p[5], p[6]));
+        local p = N.aspect_stats(10);
+        say(('3D in the screen\'s shape %s: %d built for the screen by the game%s, %d corrected at the device; the game projected for %.3f, the viewport %.3f')
+            :format(p[0] == 1 and 'ON' or 'off', p[9], p[7] > 0 and '' or ' (its builder not found)', p[2], p[5], p[6]));
         local v = N.vb_stats(5);
         say(('model buffers without waiting %s: %d locks, %d without waiting'):format(v[0] == 1 and 'ON' or 'off', v[1], v[2]));
         local n = N.net_stats(4);

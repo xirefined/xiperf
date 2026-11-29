@@ -666,11 +666,35 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         typedef HRESULT(__stdcall * GetXf)(IDirect3DDevice8*, D3DTRANSFORMSTATETYPE, D3DMATRIX*);
         GetXf held = (GetXf)gx0;   // (the device's own GetTransform: what it holds, past xiperf's hook)
         printf("      aspect: the screen bound (%p), its depth buffer %p\n", (void*)dev_bb, (void*)dev_z);
+        typedef void (*ImgFn)(void*);
+        ImgFn aimg = (ImgFn)GetProcAddress(m, "xiperf_aspect_image");
+        if (aimg) aimg(base);   // (the game's perspective builder found in this image, its calls pointed at xiperf's)
         if (dev_bb) IDirect3DDevice8_SetRenderTarget(dev, dev_bb, dev_z);   // (earlier tests may leave another bound)
         D3DVIEWPORT8 vp0;
         IDirect3DDevice8_GetViewport(dev, &vp0);
         double as[7] = { 0 };
         GCHECK(asp && ast && asp(dev, 1) == 1 && dvt[sx] != sx0 && dvt[gx] != gx0 && dvt[sv] != sv0, "aspect: on, SetTransform, GetTransform and SetViewport hooked");
+        // at the source (2.41): the game's builder's calls go to xiperf's, which builds with the screen's aspect (an
+        // aspect of 1, the shadows', as it is); off, the calls are the game's again
+        {
+            typedef void* (*BuilderFn)(void);
+            BuilderFn abld = (BuilderFn)GetProcAddress(m, "xiperf_aspect_builder");
+            #define SITES(first) do { first = abld ? (uint8_t*)abld() : NULL; nsite = 0; for (uint8_t* q_ = base + 0x1000; q_ < base + 0x500000; q_++) \
+                if (*q_ == 0xE8 && first && q_ + 5 + *(int32_t*)(q_ + 1) == first) nsite++; } while (0)
+            uint8_t* fn; int nsite;
+            SITES(fn);
+            ast(as);
+            GCHECK(aimg && as[7] == 6 && nsite == 6 && fn, "aspect: the game's perspective builder's 6 calls pointed at xiperf's (%g, %d found)", as[7], nsite);
+            if (fn) {
+                typedef D3DMATRIX*(__stdcall * PerspFn)(D3DMATRIX*, float, float, float, float);
+                D3DMATRIX w = { 0 }, s = { 0 };
+                ((PerspFn)fn)(&w, 1.0f, 1.6857f, 0.1f, 1000.0f);   // (the world's: m22/m11 = 1.686)
+                ((PerspFn)fn)(&s, 0.19635f, 1.0f, 0.1f, 1000.0f);  // (the shadows': square)
+                float a = (float)vp0.Width / vp0.Height;
+                GCHECK(fabsf(w._22 / w._11 - a) < 1e-4f && w._34 == -1.0f, "aspect: the game's builder, given 1.686, builds for the screen's %g (%g)", a, w._22 / w._11);
+                GCHECK(fabsf(s._11 - s._22) < 1e-4f && fabsf(s._22 - 10.153f) < 0.01f, "aspect: an aspect of 1 (the shadows') built as it is (%g, %g)", s._11, s._22);
+            }
+        }
         D3DMATRIX p = { 0 };   // (a perspective projection for a square screen: m11 = m22)
         p._11 = 2.0f; p._22 = 2.0f; p._33 = 1.0f; p._34 = 1.0f; p._43 = -1.0f;
         IDirect3DDevice8_SetTransform(dev, D3DTS_PROJECTION, &p);
@@ -722,6 +746,14 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         if (zs) IDirect3DSurface8_Release(zs);
         if (bb) IDirect3DSurface8_Release(bb);
         GCHECK(asp(dev, 0) == 1 && dvt[sx] == sx0 && dvt[gx] == gx0 && dvt[sv] == sv0, "aspect: off, the hooks out");
+        {
+            typedef void* (*BuilderFn)(void);
+            BuilderFn abld = (BuilderFn)GetProcAddress(m, "xiperf_aspect_builder");
+            uint8_t* fn; int nsite;
+            SITES(fn);
+            GCHECK(nsite == 0, "aspect: off, the game's builder's calls its own again (%d still xiperf's)", nsite);
+        }
+        #undef SITES
         held(dev, D3DTS_PROJECTION, &in);
         GCHECK(!memcmp(&in, &p, sizeof p), "aspect: off, the device holds the game's own projection again (%g)", in._11);
         IDirect3DDevice8_SetTransform(dev, D3DTS_PROJECTION, &p);

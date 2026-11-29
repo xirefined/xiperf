@@ -23,6 +23,7 @@
 #include <d3d8.h>
 #include <math.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 
 #define EXPORT __declspec(dllexport)
@@ -55,6 +56,66 @@ static float g_set_aspect;        // the viewport shape g_set was made for (0: t
 static int g_rt_screen = 1;       // the render target is of the screen's shape, with a depth buffer
 static double g_seen, g_fixed, g_asis, g_again, g_game_ratio, g_vp_ratio;
 
+// --- at the source (2.41) ---
+// Correcting the projection only as it reaches the device leaves the game's own copy as it was: the game places some
+// things itself, by its copy (the lamps' glow, drawn as 2D sprites where it projects each lamp), so they stayed where
+// the old shape put them, about 5% further out than the lamps (seen in Port Jeuno, 2026-11-29). So the game's
+// perspective builder itself is given the screen's aspect: D3DX's right-handed PerspectiveFov, linked into
+// FFXiMain.dll (__stdcall: out, fovy, aspect, zn, zf; _34 = -1). The game's camera builds its projection with it from
+// fields of its own (aspect = 1 / (camera+0x2e8 * camera+0x2f0)) and keeps the result (camera+0x154): that copy is
+// then right too. Its 6 calls are pointed at xiperf's, which passes the screen's aspect instead, except for an aspect
+// of 1 (the shadows' square projection, fovy pi/16). Off points them back.
+static const char kPersp[] =
+    "55 8b ec 83 ec 10 d9 45 0c 8d 45 0c d8 0d ? ? ? ? 89 45 f4 8d 45 fc 89 45 f0 d9 5d f8 8b 45 f0 8b 55 f4 d9 45 f8 "
+    "d9 fb d9 1a d9 18 d9 45 0c 8b 45 08 d8 75 fc c7 40 2c 00 00 80 bf";
+uint8_t* xi_find(uint8_t* b, const char* pat);                        // util.c
+int xi_write(void* at, const void* b, int n);
+typedef D3DMATRIX*(__stdcall* Persp_t)(D3DMATRIX*, float, float, float, float);
+#define AS_CALLS 16
+static uint8_t* g_image;          // the game's image (FFXiMain.dll, or what xiperf_aspect_image set: the tests)
+static Persp_t g_persp;           // its builder
+static uint8_t* g_call[AS_CALLS]; // the calls to it, pointed at xiperf's
+static int32_t g_call_rel[AS_CALLS];
+static int g_ncall;
+static float g_bb_aspect;         // the back buffer's width / height
+static double g_built, g_built_fixed;
+static D3DMATRIX* __stdcall as_persp(D3DMATRIX* out, float fovy, float aspect, float zn, float zf) {
+    g_built++;
+    if (g_on && g_bb_aspect > 0 && fabsf(aspect - 1.0f) > 0.01f && fabsf(aspect - g_bb_aspect) > 0.001f * g_bb_aspect) {
+        aspect = g_bb_aspect; g_built_fixed++;
+    }
+    return g_persp(out, fovy, aspect, zn, zf);
+}
+// the builder found and its calls pointed at xiperf's (1), or put back (0)
+static void Source(int on) {
+    if (!on) {
+        for (int i = 0; i < g_ncall; i++) xi_write(g_call[i] + 1, &g_call_rel[i], 4);
+        g_ncall = 0;
+        return;
+    }
+    if (g_ncall) return;
+    if (!g_image) g_image = (uint8_t*)GetModuleHandleA("FFXiMain.dll");
+    if (!g_image) return;
+    uint8_t* fn = xi_find(g_image, kPersp);
+    if (!fn) return;
+    g_persp = (Persp_t)fn;
+    const IMAGE_NT_HEADERS32* nt = (const IMAGE_NT_HEADERS32*)(g_image + *(const uint32_t*)(g_image + 0x3c));
+    const IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
+    for (int s = 0; s < nt->FileHeader.NumberOfSections; s++) {
+        if (!(sec[s].Characteristics & IMAGE_SCN_MEM_EXECUTE) || sec[s].Misc.VirtualSize < 5) continue;
+        uint8_t *p = g_image + sec[s].VirtualAddress, *end = p + sec[s].Misc.VirtualSize - 5;
+        for (; p <= end && g_ncall < AS_CALLS; p++) {
+            if (*p != 0xE8 || p + 5 + *(int32_t*)(p + 1) != fn) continue;
+            int32_t rel = (int32_t)((uint8_t*)as_persp - (p + 5));
+            g_call_rel[g_ncall] = *(int32_t*)(p + 1);
+            if (xi_write(p + 1, &rel, 4)) g_call[g_ncall++] = p;
+        }
+    }
+}
+// (for the tests: the image the builder is found in, instead of FFXiMain.dll)
+EXPORT void xiperf_aspect_image(void* base) { g_image = (uint8_t*)base; }
+EXPORT void* xiperf_aspect_builder(void) { return (void*)as_persp; }   // (the tests: what the calls are pointed at)
+
 static int Perspective(const D3DMATRIX* m) { return m->_34 != 0.0f && m->_44 == 0.0f && m->_11 != 0.0f && m->_22 != 0.0f; }
 static float AspectOf(IDirect3DSurface8* s) {
     D3DSURFACE_DESC d;
@@ -68,6 +129,7 @@ static void ReadScreen(IDirect3DDevice8* d) {
     IDirect3DDevice8_GetRenderTarget(d, &rt);
     if (FAILED(IDirect3DDevice8_GetDepthStencilSurface(d, &z))) z = NULL;
     float a = AspectOf(bb), b = AspectOf(rt);
+    if (a > 0) g_bb_aspect = a;
     g_rt_screen = rt && z && a && b && (rt == bb || fabsf(a - b) < 0.01f * a);
     if (bb) IDirect3DSurface8_Release(bb);
     if (rt) IDirect3DSurface8_Release(rt);
@@ -152,10 +214,12 @@ EXPORT int xiperf_aspect(void* dev, int on) {
         ReadScreen(d);
         g_have = 0;
         g_on = 1;
+        Source(1);                               // (the game's builder given the screen's aspect)
         return 1;
     }
     if (!g_on) return 1;
     g_on = 0;
+    Source(0);
     if (d && g_have && g_set_aspect) {           // (the device holds a projection xiperf made: the game's back)
         D3DMATRIX cur;
         if (SUCCEEDED(NEXT(GetXf_t, A_GETXF)(d, D3DTS_PROJECTION, &cur)) && !memcmp(&cur, &g_set, sizeof cur))
@@ -167,7 +231,10 @@ EXPORT int xiperf_aspect(void* dev, int on) {
 }
 // out[0] on, [1] perspective projections the game set, [2] of them corrected, [3] passed as they were (right already,
 // or a target not of the screen's shape), [4] set again after the viewport or target changed, [5] the game's last
-// m22 / m11 (the shape it projected for), [6] the viewport's last width / height (pass at least 7 doubles)
+// m22 / m11 (the shape it projected for), [6] the viewport's last width / height, [7] the game's builder's calls
+// pointed at xiperf's (0: it was not found), [8] projections it built, [9] of them given the screen's aspect (pass at
+// least 10 doubles)
 EXPORT void xiperf_aspect_stats(double* out) {
     out[0] = g_on; out[1] = g_seen; out[2] = g_fixed; out[3] = g_asis; out[4] = g_again; out[5] = g_game_ratio; out[6] = g_vp_ratio;
+    out[7] = g_ncall; out[8] = g_built; out[9] = g_built_fixed;
 }

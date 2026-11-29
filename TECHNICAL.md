@@ -169,6 +169,16 @@ from captures on a 2560x1440 (16:9) screen: the character creator's scene (about
 - **What the game reads back:** `GetTransform` returns the game's own projection while the device holds the
   corrected one.
 - **Off** sets the game's own projection back, and takes the hooks out of their chains.
+- **At the source (2.41):** the game keeps its own copy of the projection and places some things by it (the lamps'
+  and lanterns' glow is drawn as 2D sprites where the game projects each lamp), so correcting only the copy sent to the
+  device left the glow about 5% further out than its lamp. The game's perspective builder is D3DX's right-handed
+  PerspectiveFov, linked into FFXiMain.dll (`__stdcall`: out, fovy, aspect, zn, zf; found by its bytes, `_34 = -1`
+  telling it from the left-handed one). The camera builds with it from fields of its own (aspect = 1 / (+0x2e8 x
+  +0x2f0)) and keeps the result at +0x154. Its 6 calls are pointed at xiperf's, which passes the screen's aspect
+  (the back buffer's) instead, except an aspect of 1: the shadows' square projection (fovy pi/16, m22 = 10.15). Off
+  points them back. The device-side correction above stays for anything built another way. The device test finds the
+  builder in the game image, checks its 6 calls point at xiperf's, builds the world's 1.686 (made the screen's shape)
+  and the shadows' 1 (left square), and checks off puts the calls back.
 - **Placement:** the hooks go in with `xi_place` (`src/chain.c`), as xihdui's do: under hooks that say they must be
   first (`xi_chain_first`), and never where xiperf's hook is in the chain already.
 
