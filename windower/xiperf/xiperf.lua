@@ -20,7 +20,7 @@
 
 _addon.name     = 'xiperf';
 _addon.author   = 'petreman';
-_addon.version  = '2.42';
+_addon.version  = '2.43';
 _addon.commands = { 'xiperf', 'xp' };
 
 package.path = windower.addon_path .. '?.lua;' .. package.path;

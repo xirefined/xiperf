@@ -10,8 +10,6 @@ hitches, steadier frame rates in busy towns. Nothing on disk is changed, and eve
 - Sharper textures (with texture compression off, the default)
 - Steadier frame rates in towns full of street lamps
 - Smoother crowds on AMD processors
-- The 3D picture in the shape of your screen: some scenes, such as the character creator, are drawn for another shape
-  and look stretched
 - A fix for a rare crash with DXVK on zone changes (the game's saved graphics states pointing at freed memory)
 - A benchmark (`/xp bench`) that shows what xiperf does on your PC: a minute of the same scene, with the fixes on and
   off in turn

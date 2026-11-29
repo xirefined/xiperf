@@ -75,9 +75,6 @@ local function draw_settings(imgui, env)
         if (imgui.Button(mark .. lv[2] .. '##xiperf_prio_' .. lv[1])) then ui.last = env.act.priority(lv[1]); end
     end
     tip(imgui, 'The game\'s share of the CPU when other programs are busy (remembered). Above normal: before other programs. High: before much of Windows too, for playing.');
-    head(imgui, 'The picture');
-    switch(imgui, env, 'aspect', '3D in the screen\'s shape',
-        'The game projects some scenes for another screen shape (the character creator for 4:3: a third too wide). On: the 3D picture drawn to the screen is in its shape, keeping its height. Things just past the old edges may be missing at the sides.');
     head(imgui, 'Crash guard');
     switch(imgui, env, 'blocks', 'State-block guard',
         'Textures and buffers the game\'s state blocks saved kept until the block is deleted. With DXVK, a block applied after the game let go of what it saved could crash the game.');

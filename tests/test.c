@@ -156,18 +156,6 @@ static HRESULT VbLockAs(const VbArgs* a) {
 }
 // a stand-in DLL from build\fake (beside this program, or two folders up for the copies in build\dxvk and
 // build\wrappers\<name>)
-// another DLL's SetTransform hook, without the chain protocol: calls what it found; counts its calls, and a call that
-// comes back into it while it is still in one (a chain that loops) is refused instead of going round forever
-static void* g_fx_next;
-static int g_fx_calls, g_fx_again, g_fx_depth;
-static HRESULT __stdcall ForeignSetXf(IDirect3DDevice8* dev, D3DTRANSFORMSTATETYPE t, const D3DMATRIX* m) {
-    g_fx_calls++;
-    if (g_fx_depth) { g_fx_again++; return E_FAIL; }
-    g_fx_depth++;
-    HRESULT hr = ((HRESULT(__stdcall*)(IDirect3DDevice8*, D3DTRANSFORMSTATETYPE, const D3DMATRIX*))g_fx_next)(dev, t, m);
-    g_fx_depth--;
-    return hr;
-}
 // the device's GetTexture, counted (put in its vtable around a Release)
 static void* g_gettex_next;
 static int g_gettex_calls;
@@ -217,9 +205,6 @@ static int GlareTest(unsigned char* base, HMODULE m) {
     pp.EnableAutoDepthStencil = TRUE; pp.AutoDepthStencilFormat = D3DFMT_D16;   // (a depth buffer, as the game's device has)
     IDirect3DDevice8* dev = NULL;
     if (FAILED(IDirect3D8_CreateDevice(d3d, 0, D3DDEVTYPE_HAL, w, D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &dev))) { printf("FAIL glare: no device\n1 failed\n"); return 1; }
-    IDirect3DSurface8 *dev_bb = NULL, *dev_z = NULL;   // (the screen and its depth buffer, for tests that need them bound)
-    IDirect3DDevice8_GetBackBuffer(dev, 0, D3DBACKBUFFER_TYPE_MONO, &dev_bb);
-    IDirect3DDevice8_GetDepthStencilSurface(dev, &dev_z);
     {   // which Direct3D 8 this is, and what it runs on (a wrapper's d3d8.dll beside the program wins the DLL search)
         char path[MAX_PATH] = "?"; GetModuleFileNameA(d8, path, MAX_PATH);
         printf("d3d8: %s; loaded under it:%s%s%s%s%s\n", path, GetModuleHandleA("d3d9.dll") ? " d3d9" : "",
@@ -649,137 +634,6 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         #undef SB_TEX_SEQ
         #undef SB_IB_SEQ
         #undef SB_REC_SEQ
-    }
-    // the 3D picture in the screen's shape (2.36): a perspective projection's m11 made m22 * height / width on this
-    // 320x240 (4:3) device; an orthographic one left alone; set again when the viewport changes; the game's own given
-    // back by GetTransform; off: the game's back in the device and the hooks out
-    {
-        typedef int (*OnDevFn)(void*, int);
-        typedef void (*AStatsFn)(double*);
-        OnDevFn asp = (OnDevFn)GetProcAddress(m, "xiperf_aspect");
-        AStatsFn ast = (AStatsFn)GetProcAddress(m, "xiperf_aspect_stats");
-        void** dvt = *(void***)dev;
-        int sx = (int)(offsetof(IDirect3DDevice8Vtbl, SetTransform) / sizeof(void*));
-        int gx = (int)(offsetof(IDirect3DDevice8Vtbl, GetTransform) / sizeof(void*));
-        int sv = (int)(offsetof(IDirect3DDevice8Vtbl, SetViewport) / sizeof(void*));
-        void *sx0 = dvt[sx], *gx0 = dvt[gx], *sv0 = dvt[sv];
-        typedef HRESULT(__stdcall * GetXf)(IDirect3DDevice8*, D3DTRANSFORMSTATETYPE, D3DMATRIX*);
-        GetXf held = (GetXf)gx0;   // (the device's own GetTransform: what it holds, past xiperf's hook)
-        printf("      aspect: the screen bound (%p), its depth buffer %p\n", (void*)dev_bb, (void*)dev_z);
-        typedef void (*ImgFn)(void*);
-        ImgFn aimg = (ImgFn)GetProcAddress(m, "xiperf_aspect_image");
-        if (aimg) aimg(base);   // (the game's perspective builder found in this image, its calls pointed at xiperf's)
-        if (dev_bb) IDirect3DDevice8_SetRenderTarget(dev, dev_bb, dev_z);   // (earlier tests may leave another bound)
-        D3DVIEWPORT8 vp0;
-        IDirect3DDevice8_GetViewport(dev, &vp0);
-        double as[7] = { 0 };
-        GCHECK(asp && ast && asp(dev, 1) == 1 && dvt[sx] != sx0 && dvt[gx] != gx0 && dvt[sv] != sv0, "aspect: on, SetTransform, GetTransform and SetViewport hooked");
-        // at the source (2.41): the game's builder's calls go to xiperf's, which builds with the screen's aspect (an
-        // aspect of 1, the shadows', as it is); off, the calls are the game's again
-        {
-            typedef void* (*BuilderFn)(void);
-            BuilderFn abld = (BuilderFn)GetProcAddress(m, "xiperf_aspect_builder");
-            #define SITES(first) do { first = abld ? (uint8_t*)abld() : NULL; nsite = 0; for (uint8_t* q_ = base + 0x1000; q_ < base + 0x500000; q_++) \
-                if (*q_ == 0xE8 && first && q_ + 5 + *(int32_t*)(q_ + 1) == first) nsite++; } while (0)
-            uint8_t* fn; int nsite;
-            SITES(fn);
-            ast(as);
-            GCHECK(aimg && as[7] == 6 && nsite == 6 && fn, "aspect: the game's perspective builder's 6 calls pointed at xiperf's (%g, %d found)", as[7], nsite);
-            if (fn) {
-                typedef D3DMATRIX*(__stdcall * PerspFn)(D3DMATRIX*, float, float, float, float);
-                D3DMATRIX w = { 0 }, s = { 0 };
-                ((PerspFn)fn)(&w, 1.0f, 1.6857f, 0.1f, 1000.0f);   // (the world's: m22/m11 = 1.686)
-                ((PerspFn)fn)(&s, 0.19635f, 1.0f, 0.1f, 1000.0f);  // (the shadows': square)
-                float a = (float)vp0.Width / vp0.Height;
-                GCHECK(fabsf(w._22 / w._11 - a) < 1e-4f && w._34 == -1.0f, "aspect: the game's builder, given 1.686, builds for the screen's %g (%g)", a, w._22 / w._11);
-                GCHECK(fabsf(s._11 - s._22) < 1e-4f && fabsf(s._22 - 10.153f) < 0.01f, "aspect: an aspect of 1 (the shadows') built as it is (%g, %g)", s._11, s._22);
-            }
-        }
-        D3DMATRIX p = { 0 };   // (a perspective projection for a square screen: m11 = m22)
-        p._11 = 2.0f; p._22 = 2.0f; p._33 = 1.0f; p._34 = 1.0f; p._43 = -1.0f;
-        IDirect3DDevice8_SetTransform(dev, D3DTS_PROJECTION, &p);
-        D3DMATRIX in = { 0 }, back = { 0 };
-        held(dev, D3DTS_PROJECTION, &in);
-        IDirect3DDevice8_GetTransform(dev, D3DTS_PROJECTION, &back);
-        GCHECK(fabsf(in._11 - 2.0f * vp0.Height / vp0.Width) < 1e-4f && in._22 == 2.0f && in._34 == 1.0f && in._43 == -1.0f,
-               "aspect: the device holds m11 = m22 * %lu / %lu (%g), the rest as the game set it", vp0.Height, vp0.Width, in._11);
-        GCHECK(!memcmp(&back, &p, sizeof p), "aspect: GetTransform gives the game its own projection back (%g)", back._11);
-        D3DMATRIX o = { 0 };   // (an orthographic one, as for the game's 2D: left as it is)
-        o._11 = 0.01f; o._22 = 0.02f; o._33 = 1.0f; o._44 = 1.0f;
-        IDirect3DDevice8_SetTransform(dev, D3DTS_PROJECTION, &o);
-        held(dev, D3DTS_PROJECTION, &in);
-        GCHECK(!memcmp(&in, &o, sizeof o), "aspect: an orthographic projection left as it is");
-        // the perspective one again, then a square viewport: set again for it (m11 = m22: the game's own)
-        IDirect3DDevice8_SetTransform(dev, D3DTS_PROJECTION, &p);
-        D3DVIEWPORT8 sq = vp0; sq.Width = sq.Height;
-        IDirect3DDevice8_SetViewport(dev, &sq);
-        held(dev, D3DTS_PROJECTION, &in);
-        GCHECK(fabsf(in._11 - 2.0f) < 1e-4f, "aspect: a square viewport, the projection set again for it (%g)", in._11);
-        IDirect3DDevice8_SetViewport(dev, &vp0);
-        held(dev, D3DTS_PROJECTION, &in);
-        ast(as);
-        GCHECK(fabsf(in._11 - 1.5f) < 1e-4f && as[1] == 2 && as[2] == 2 && as[4] == 2 && fabs(as[5] - 1.0) < 1e-6,
-               "aspect: back to 4:3, set again (%g); counts: %g seen, %g corrected, %g set again, the game's shape %g", in._11, as[1], as[2], as[4], as[5]);
-        // an off-screen target the back buffer's size: with a depth buffer (as the game draws the world, then copies it
-        // to the screen) corrected; with none (as the characters' shadows are drawn) left as it is; the back buffer
-        // bound again: corrected again
-        IDirect3DSurface8 *bb = NULL, *zs = NULL, *off = NULL;
-        IDirect3DDevice8_GetRenderTarget(dev, &bb);
-        IDirect3DDevice8_GetDepthStencilSurface(dev, &zs);
-        D3DSURFACE_DESC bd = { 0 };
-        if (bb) IDirect3DSurface8_GetDesc(bb, &bd);
-        HRESULT ho = bb ? IDirect3DDevice8_CreateRenderTarget(dev, bd.Width, bd.Height, bd.Format, D3DMULTISAMPLE_NONE, FALSE, &off) : E_FAIL;
-        if (SUCCEEDED(ho) && off) {
-            IDirect3DDevice8_SetRenderTarget(dev, off, zs);
-            IDirect3DDevice8_SetTransform(dev, D3DTS_PROJECTION, &p);
-            held(dev, D3DTS_PROJECTION, &in);
-            GCHECK(zs && fabsf(in._11 - 1.5f) < 1e-4f, "aspect: an off-screen target the screen's size with a depth buffer (the world's), corrected (%g)", in._11);
-            IDirect3DDevice8_SetRenderTarget(dev, off, NULL);
-            IDirect3DDevice8_SetTransform(dev, D3DTS_PROJECTION, &p);
-            held(dev, D3DTS_PROJECTION, &in);
-            GCHECK(!memcmp(&in, &p, sizeof p), "aspect: the same target with no depth buffer (the shadows'), its projection left as it is (%g)", in._11);
-            IDirect3DDevice8_SetRenderTarget(dev, bb, zs);
-            held(dev, D3DTS_PROJECTION, &in);
-            GCHECK(fabsf(in._11 - 1.5f) < 1e-4f, "aspect: the back buffer bound again, corrected again (%g)", in._11);
-            IDirect3DSurface8_Release(off);
-        } else GCHECK(0, "aspect: an off-screen target made (%08lx)", (unsigned long)ho);
-        if (zs) IDirect3DSurface8_Release(zs);
-        if (bb) IDirect3DSurface8_Release(bb);
-        GCHECK(asp(dev, 0) == 1 && dvt[sx] == sx0 && dvt[gx] == gx0 && dvt[sv] == sv0, "aspect: off, the hooks out");
-        {
-            typedef void* (*BuilderFn)(void);
-            BuilderFn abld = (BuilderFn)GetProcAddress(m, "xiperf_aspect_builder");
-            uint8_t* fn; int nsite;
-            SITES(fn);
-            GCHECK(nsite == 0, "aspect: off, the game's builder's calls its own again (%d still xiperf's)", nsite);
-        }
-        #undef SITES
-        held(dev, D3DTS_PROJECTION, &in);
-        GCHECK(!memcmp(&in, &p, sizeof p), "aspect: off, the device holds the game's own projection again (%g)", in._11);
-        IDirect3DDevice8_SetTransform(dev, D3DTS_PROJECTION, &p);
-        held(dev, D3DTS_PROJECTION, &in);
-        GCHECK(!memcmp(&in, &p, sizeof p), "aspect: off, a projection goes through as it is");
-        // on again: placed again, once (not into a chain it is in)
-        GCHECK(asp(dev, 1) == 1 && dvt[sx] != sx0 && asp(dev, 0) == 1 && dvt[sx] == sx0, "aspect: on and off again");
-        // a hook without the chain protocol put in above it (an Ashita plugin's): off leaves xiperf's in, passing
-        // through; on again must not place it a second time (2.39: it was put on top again, in the chain twice, and
-        // called itself through the other forever: the game hung)
-        DWORD op;
-        asp(dev, 1);
-        int fx = VirtualProtect(&dvt[sx], sizeof(void*), PAGE_READWRITE, &op);
-        if (fx) { g_fx_next = dvt[sx]; dvt[sx] = (void*)ForeignSetXf; }
-        asp(dev, 0);
-        asp(dev, 1);
-        g_fx_calls = g_fx_again = 0;
-        IDirect3DDevice8_SetTransform(dev, D3DTS_PROJECTION, &p);
-        held(dev, D3DTS_PROJECTION, &in);
-        GCHECK(fx && g_fx_calls == 1 && g_fx_again == 0 && fabsf(in._11 - 1.5f) < 1e-4f,
-               "aspect: off and on under another's hook: in the chain once, working (%d calls, %d of them again, %g)", g_fx_calls, g_fx_again, in._11);
-        asp(dev, 0);
-        if (fx) { dvt[sx] = g_fx_next; }   // (the other hook taken out: xiperf's on top again, passing through)
-        asp(dev, 1); asp(dev, 0);          // (on: in its chain still, not placed; off: on top, so out)
-        if (fx) VirtualProtect(&dvt[sx], sizeof(void*), op, &op);
-        GCHECK(dvt[sx] == sx0, "aspect: the other hook gone, xiperf's out too");
     }
     // profile with the device: textures made and filled during it are counted, by kind; the hooks come off after
     {

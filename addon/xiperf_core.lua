@@ -30,7 +30,6 @@ function X.new(host, N)
             compression = t:find('compression=on', 1, true) ~= nil or t:find('uncompressed=0', 1, true) ~= nil,
             reuse = t:find('reuse=off', 1, true) == nil,
             blocks = t:find('blocks=off', 1, true) == nil,
-            aspect = t:find('aspect=off', 1, true) == nil,
             priority = (function () local p = t:match('priority=(%a+)'); return (p == 'normal' or p == 'high') and p or 'above'; end)(),
             script = t:match('script=([^\r\n]+)'),
         };
@@ -38,8 +37,8 @@ function X.new(host, N)
     local function save_cfg(c)
         local f = io.open(cfg, 'w');
         if (f ~= nil) then
-            f:write(('compression=%s\nreuse=%s\nblocks=%s\naspect=%s\npriority=%s\n'):format(c.compression and 'on' or 'off', c.reuse and 'on' or 'off',
-                c.blocks and 'on' or 'off', c.aspect and 'on' or 'off', c.priority or 'above'));
+            f:write(('compression=%s\nreuse=%s\nblocks=%s\npriority=%s\n'):format(c.compression and 'on' or 'off', c.reuse and 'on' or 'off',
+                c.blocks and 'on' or 'off', c.priority or 'above'));
             if (c.script ~= nil) then f:write(('script=%s\n'):format(c.script)); end
             f:close();
         end
@@ -116,13 +115,6 @@ function X.new(host, N)
         local c = read_cfg(); c.priority = level; save_cfg(c);
         return ('The game\'s CPU priority is %s (remembered).'):format(PRIORITY_SAID[level]);
     end
-    function act.aspect(on, nosave)
-        if (N.aspect(on) ~= 1) then return 'no Direct3D device yet; nothing changed.'; end
-        st.aspect = on;
-        if (nosave) then return ''; end
-        local c = read_cfg(); c.aspect = on; save_cfg(c);
-        return on and 'The 3D picture in the shape of the screen (remembered).' or 'The 3D picture in the game\'s own shape (remembered).';
-    end
     function act.glare(on)
         if (N.glare(on) ~= 1) then return nope('glare', NOT_KNOWN); end
         st.glare = on;
@@ -147,7 +139,7 @@ function X.new(host, N)
     end
     -- `/xiperf report`: each fix's state and what each has done, with the loader's part (on Ashita the suite's
     -- xireport.lua: the versions, the game's build, Windows or Wine, the CPU, which Direct3D 8; no paths or names).
-    local FIXES = { 'encoder', 'compression', 'reuse', 'blocks', 'aspect', 'glare', 'buffers', 'sse', 'net' };
+    local FIXES = { 'encoder', 'compression', 'reuse', 'blocks', 'glare', 'buffers', 'sse', 'net' };
     function A.report_lines()
         local s = N.stats(10);
         local lines = {};
@@ -167,9 +159,6 @@ function X.new(host, N)
         local ub = N.sbguard_unseen();
         lines[#lines + 1] = ('blocks made: %d with all state, %d other kinds, %d recorded, %d deleted; applied: %d never seen made (tokens %s), %d seen but not known')
             :format(b[6], b[7], b[8], b[9], b[10], ub ~= '' and ub or 'none', b[11]);
-        local p = N.aspect_stats(10);
-        lines[#lines + 1] = ('aspect counts: the game\'s builder %s, %d built, %d for the screen; at the device %d projections, %d corrected, %d as they were, %d set again; the game projected for %.3f, the viewport %.3f')
-            :format(p[7] > 0 and ('found (' .. p[7] .. ' calls)') or 'not found', p[8], p[9], p[1], p[2], p[3], p[4], p[5], p[6]);
         local g = N.glare_stats(6);
         lines[#lines + 1] = ('glare counts: %d lights read in all, %d new lights'):format(g[2], g[5]);
         local v = N.vb_stats(5);
@@ -486,9 +475,6 @@ function X.new(host, N)
         local b = N.sbguard_stats(12);
         say(('state-block guard %s: %d blocks, %d objects held now, %d references taken in all'):format(b[0] == 1 and 'ON' or 'off', b[1], b[2], b[3]));
         say(act.priority());
-        local p = N.aspect_stats(10);
-        say(('3D in the screen\'s shape %s: %d built for the screen by the game%s, %d corrected at the device; the game projected for %.3f, the viewport %.3f')
-            :format(p[0] == 1 and 'ON' or 'off', p[9], p[7] > 0 and '' or ' (its builder not found)', p[2], p[5], p[6]));
         local v = N.vb_stats(5);
         say(('model buffers without waiting %s: %d locks, %d without waiting'):format(v[0] == 1 and 'ON' or 'off', v[1], v[2]));
         local n = N.net_stats(4);
@@ -541,7 +527,6 @@ function X.new(host, N)
         try('net', true, 'network table');
         try('sse', true, 'SSE skinning');
         if (c.reuse) then try('reuse', true, 'texture reuse'); else st.reuse = false; end
-        if (c.aspect) then try('aspect', true, '3D in the screen\'s shape'); else st.aspect = false; end
         do   -- (the remembered priority: said only when it is not the default, or did not take)
             local msg = act.priority(c.priority, true);
             if (st.priority ~= c.priority) then say('priority: ' .. msg); elseif (c.priority ~= 'normal') then said[#said + 1] = c.priority .. ' priority'; end
@@ -559,7 +544,6 @@ function X.new(host, N)
         N.glare(false);
         N.texpool(false);
         N.sbguard(false);   -- (every reference held let go of)
-        N.aspect(false);    -- (the game's own projection back)
         N.priority(0);      -- (the game's priority as it was before xiperf)
         N.vb(false);
         N.net(false);
@@ -592,7 +576,7 @@ function X.new(host, N)
     -- `/xp off`: every fix off (the game as without xiperf: its own encoder, compression, its waits), the stall log
     -- too; what is remembered is not changed. `/xp on` puts back what was on before (or every fix, after a reload).
     local all_was = nil;
-    local ALL_GAME_WAY = { encoder = false, compression = true, reuse = false, blocks = false, aspect = false, glare = false, buffers = false, sse = false, net = false };
+    local ALL_GAME_WAY = { encoder = false, compression = true, reuse = false, blocks = false, glare = false, buffers = false, sse = false, net = false };
     function act.all(on)
         if (bench.running or at.running) then return 'Stop the benchmark or the addon test first.'; end
         if (not on) then
@@ -614,7 +598,7 @@ function X.new(host, N)
             local want = was[k];
             if (want == nil) then   -- (no /xp off before: what loading turns on)
                 if (k == 'compression') then want = c.compression; elseif (k == 'reuse') then want = c.reuse;
-                elseif (k == 'blocks') then want = c.blocks; elseif (k == 'aspect') then want = c.aspect; else want = not v; end
+                elseif (k == 'blocks') then want = c.blocks; else want = not v; end
             end
             if (known[k] ~= false and st[k] ~= want) then act[k](want, true); end
         end
@@ -623,7 +607,7 @@ function X.new(host, N)
         return 'xiperf on: the fixes back as they were.';
     end
 
-    local SWITCHES = { encoder = 'The faster texture encoder', compression = 'Texture compression', reuse = 'Texture reuse', blocks = 'The state-block guard', aspect = 'The 3D picture in the screen\'s shape', glare = 'Light glare without waiting',
+    local SWITCHES = { encoder = 'The faster texture encoder', compression = 'Texture compression', reuse = 'Texture reuse', blocks = 'The state-block guard', glare = 'Light glare without waiting',
         buffers = 'Model buffers without waiting', net = 'The network table from a copy', sse = 'SSE skinning' };
     --[[ A command after /xiperf or /xp: args (the words, as typed: args[1] the command's own word), line (the whole
     * line, for a mark's label). Returns false for none given (the loader then opens its window, or says the list). --]]
@@ -652,7 +636,7 @@ function X.new(host, N)
         elseif (a2 == 'report') then say(act.report());
         elseif (a2 == 'bench') then say(a3 == 'stop' and bench.stop() or act.bench(args[3]));
         elseif (a2 == 'mark') then mark((line or ''):match('^%S+%s+%S+%s+(.+)$') or 'unnamed');
-        else say(('/xiperf (or /xp)%s; /xp on, off, status, report, bench, priority, encoder, compression, reuse, blocks, aspect, glare, buffers, net, sse, sample, profile, addons, mark%s.')
+        else say(('/xiperf (or /xp)%s; /xp on, off, status, report, bench, priority, encoder, compression, reuse, blocks, glare, buffers, net, sse, sample, profile, addons, mark%s.')
             :format(host.name == 'ashita' and ' opens the settings' or '', host.name == 'ashita' and ', update' or '')); end
         return true;
     end

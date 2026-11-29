@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.43 (2026-11-29)
+
+- The 3D picture's shape (`/xp aspect`) has moved to an addon of its own, xiwide (`/xw`): it changes the picture, not
+  the performance. Load xiwide for it; xiperf no longer changes the game's projection.
+
 ## 2.42 (2026-11-29)
 
 - The suite's names only: the bug report no longer looks for a DLL by an old name, and the sources and documents use

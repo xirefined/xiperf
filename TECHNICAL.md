@@ -27,7 +27,6 @@ pattern is not there, or is there more than once, the fix changes nothing. Addre
 | SSE skinning | on | Sets the game's own "CPU has SSE" flag, which its 2000s detection only sets on Intel CPUs, so characters are skinned with its SSE code instead of x87 |
 | Network numbers from a copy | on | Windows' GetIfTable, which PlayOnline's core calls from the game's thread for the Network window, answered from a copy refreshed every 500 ms off it |
 | Texture reuse | on (remembered) | A texture the game lets go of, of the kinds it makes (managed, 32x32 and up), is kept and handed back the next time it makes one of that kind, instead of DXVK making one anew |
-| 3D in the screen's shape | on (remembered) | A perspective projection that does not match the shape of the viewport it draws into gets m11 = m22 x height / width, keeping the vertical field of view (see [3D in the screen's shape](#3d-in-the-screens-shape)) |
 | State-block guard | on (remembered) | What the game's state blocks save (textures, vertex and index buffers) is held until the block is deleted, so a block applied later never binds freed memory on DXVK (see [State-block guard](#state-block-guard)) |
 | Light glare without waiting | on | The game's per-light 16x16 brightness read-back is given the sample from a few frames before instead of waiting for the GPU |
 | Stall sampler | on, 50 ms | Frames over the threshold are written to `stalls.log` (at most one every 2 s; past 1 MB it becomes `stalls.old.log`): where the game thread was, and what DXVK's threads and any other thread inside Direct3D were doing |
@@ -145,50 +144,6 @@ needed): normal, above normal (the default) or high. Above normal runs the game'
 which get what is left. High goes further: Windows' own work at normal priority waits for the game too, so it is for
 playing, not for leaving the game running in the background. The class the process had before xiperf first set one
 is kept: unload and `/xp off` put it back, and `/xp on` sets the remembered one again.
-
-### 3D in the screen's shape
-
-`src/aspect.c`, 2.36. The game's perspective projections do not always match the viewport they draw into. Measured
-from captures on a 2560x1440 (16:9) screen: the character creator's scene (about 1040 draws) is projected for 4:3
-(m22/m11 = 1.333, so everything is drawn a third too wide), and the world for 1.686 (about 5% too wide).
-
-- **What changes:** `SetTransform` of a perspective projection (`_34` not 0, `_44` 0; the game's 2D uses an
-  orthographic one, left alone) has m11 set to m22 x height / width of the current viewport. m22, the vertical field
-  of view, is kept, so the picture keeps its height. A projection already within 0.1% of that is passed as it is.
-- **Which targets:** only while the render target has the screen's shape and a depth buffer is bound (2.40). That is
-  the back buffer, and the surface the game draws the world into (2560x1440 with depth) and then copies to the screen.
-  The characters' shadows are drawn into a target the screen's size too, but with no depth buffer, and with a square
-  projection (m11 = m22 = 10.15) whose stretch the shadows' sampling undoes: they are left alone. 2.36 corrected any
-  target of the screen's shape, shadows included. 2.37 took only the back buffer, so in the world it corrected 4 of a
-  frame's 476 draws (two captures of a test client, on and off). A survey of the saved captures found the world
-  (m22/m11 = 1.686 on a 16:9 viewport, at 2560x1440 and 3840x2160 alike) and the character creator (1.333) wrong, and
-  the shadow pass and the 2D right as they are.
-- **When the viewport changes:** `SetViewport` and `SetRenderTarget` (which sets the viewport to the whole target)
-  are hooked, and the projection is set again when the new shape changes what it should be. `Reset` reads the back
-  buffer's shape again.
-- **What the game reads back:** `GetTransform` returns the game's own projection while the device holds the
-  corrected one.
-- **Off** sets the game's own projection back, and takes the hooks out of their chains.
-- **At the source (2.41):** the game keeps its own copy of the projection and places some things by it (the lamps'
-  and lanterns' glow is drawn as 2D sprites where the game projects each lamp), so correcting only the copy sent to the
-  device left the glow about 5% further out than its lamp. The game's perspective builder is D3DX's right-handed
-  PerspectiveFov, linked into FFXiMain.dll (`__stdcall`: out, fovy, aspect, zn, zf; found by its bytes, `_34 = -1`
-  telling it from the left-handed one). The camera builds with it from fields of its own (aspect = 1 / (+0x2e8 x
-  +0x2f0)) and keeps the result at +0x154. Its 6 calls are pointed at xiperf's, which passes the screen's aspect
-  (the back buffer's) instead, except an aspect of 1: the shadows' square projection (fovy pi/16, m22 = 10.15). Off
-  points them back. The device-side correction above stays for anything built another way. The device test finds the
-  builder in the game image, checks its 6 calls point at xiperf's, builds the world's 1.686 (made the screen's shape)
-  and the shadows' 1 (left square), and checks off puts the calls back.
-- **Placement:** the hooks go in with `xi_place` (`src/chain.c`), as xihdui's do: under hooks that say they must be
-  first (`xi_chain_first`), and never where xiperf's hook is in the chain already.
-
-The game decides what to draw by its own field of view. With a wider view across (the creator: about a third wider),
-things just past the edges it drew for can be missing at the sides.
-
-The device test sets a square perspective projection on a 320x240 (4:3) device and checks: the device holds
-m11 = m22 x 240 / 320, the rest as set; `GetTransform` returns the original; an orthographic projection is left as
-it is; a square viewport and back set the projection again; off restores the original and takes the hooks out; and
-on and off again. It runs on Windows' d3d8, the game's DXVK, d3d8to9 and dgVoodoo2.
 
 ### State-block guard
 
@@ -403,7 +358,6 @@ Every command also answers to `/xp`, the short form: `/xp` opens the window, `/x
 | `/xiperf net off`, `/xiperf net on` | The network adapters' table asked of Windows each time, or from xiperf's copy (the default); not remembered |
 | `/xiperf reuse off`, `/xiperf reuse on` | Texture reuse off or on (the default); remembered in `xiperf.cfg` |
 | `/xiperf priority normal`, `above`, `high` | The game's CPU priority class (above normal by default); remembered in `xiperf.cfg`. No word after it: which it is (see [CPU priority](#cpu-priority)) |
-| `/xiperf aspect off`, `/xiperf aspect on` | The 3D picture in the game's own shape, or in the screen's (the default); remembered in `xiperf.cfg` |
 | `/xiperf blocks off`, `/xiperf blocks on` | The state-block guard off or on (the default); remembered in `xiperf.cfg` |
 | `/xiperf addons [s] [names]`, `/xiperf addons stop` | The addon test: three pairs with and without each addon, s seconds each (default 5); what it costs per frame |
 | `/xiperf profile [s]` | Where the game's time goes over `s` seconds (default 5), to `profile_<time>.txt` |
