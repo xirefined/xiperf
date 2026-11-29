@@ -1,5 +1,11 @@
 # Changelog (fastdxt until 2.0)
 
+## 2.37 (2026-11-29)
+
+- The 3D picture's shape is corrected only for what is drawn to the screen itself. 2.36 also corrected anything drawn
+  into a surface of the screen's shape, and the characters' shadows are drawn into one, with a square projection that
+  must stay square: their shadows would have been drawn out of place.
+
 ## 2.36 (2026-11-29)
 
 - **The 3D picture in the shape of the screen** (`/xp aspect on|off`, on by default, remembered): the game projects

@@ -678,6 +678,26 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         ast(as);
         GCHECK(fabsf(in._11 - 1.5f) < 1e-4f && as[1] == 2 && as[2] == 2 && as[4] == 2 && fabs(as[5] - 1.0) < 1e-6,
                "aspect: back to 4:3, set again (%g); counts: %g seen, %g corrected, %g set again, the game's shape %g", in._11, as[1], as[2], as[4], as[5]);
+        // an off-screen target the back buffer's size (as the characters' shadows are drawn): its projection left as it
+        // is (2.37); the back buffer bound again: corrected again
+        IDirect3DSurface8 *bb = NULL, *zs = NULL, *off = NULL;
+        IDirect3DDevice8_GetRenderTarget(dev, &bb);
+        IDirect3DDevice8_GetDepthStencilSurface(dev, &zs);
+        D3DSURFACE_DESC bd = { 0 };
+        if (bb) IDirect3DSurface8_GetDesc(bb, &bd);
+        HRESULT ho = bb ? IDirect3DDevice8_CreateRenderTarget(dev, bd.Width, bd.Height, bd.Format, D3DMULTISAMPLE_NONE, FALSE, &off) : E_FAIL;
+        if (SUCCEEDED(ho) && off) {
+            IDirect3DDevice8_SetRenderTarget(dev, off, zs);
+            IDirect3DDevice8_SetTransform(dev, D3DTS_PROJECTION, &p);
+            held(dev, D3DTS_PROJECTION, &in);
+            GCHECK(!memcmp(&in, &p, sizeof p), "aspect: an off-screen target the screen's size, its projection left as it is (%g)", in._11);
+            IDirect3DDevice8_SetRenderTarget(dev, bb, zs);
+            held(dev, D3DTS_PROJECTION, &in);
+            GCHECK(fabsf(in._11 - 1.5f) < 1e-4f, "aspect: the back buffer bound again, corrected again (%g)", in._11);
+            IDirect3DSurface8_Release(off);
+        } else GCHECK(0, "aspect: an off-screen target made (%08lx)", (unsigned long)ho);
+        if (zs) IDirect3DSurface8_Release(zs);
+        if (bb) IDirect3DSurface8_Release(bb);
         GCHECK(asp(dev, 0) == 1 && dvt[sx] == sx0 && dvt[gx] == gx0 && dvt[sv] == sv0, "aspect: off, the hooks out");
         held(dev, D3DTS_PROJECTION, &in);
         GCHECK(!memcmp(&in, &p, sizeof p), "aspect: off, the device holds the game's own projection again (%g)", in._11);

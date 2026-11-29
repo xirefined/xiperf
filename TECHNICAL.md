@@ -141,9 +141,11 @@ from captures on a 2560x1440 (16:9) screen: the character creator's scene (about
 - **What changes:** `SetTransform` of a perspective projection (`_34` not 0, `_44` 0; the game's 2D uses an
   orthographic one, left alone) has m11 set to m22 x height / width of the current viewport. m22, the vertical field
   of view, is kept, so the picture keeps its height. A projection already within 0.1% of that is passed as it is.
-- **Only on the screen's shape:** only while the render target has the back buffer's aspect (the back buffer itself,
-  or a surface of its shape, such as xihdui's canvas). A target of another shape may be stretched onto the screen
-  later, and its projection may be meant for the screen.
+- **Only on the screen:** only while the render target is the back buffer itself (2.37). The characters' shadows are
+  drawn into an off-screen target the screen's size, with a square projection (m11 = m22) whose stretch the shadows'
+  sampling undoes; 2.36 treated any target of the screen's shape as the screen, and corrected it. A survey of the
+  saved captures found the world (m22/m11 = 1.686 on a 16:9 viewport, at 2560x1440 and 3840x2160 alike) and the
+  character creator (1.333) wrong, and the shadow pass and the 2D right as they are.
 - **When the viewport changes:** `SetViewport` and `SetRenderTarget` (which sets the viewport to the whole target)
   are hooked, and the projection is set again when the new shape changes what it should be. `Reset` reads the back
   buffer's shape again.

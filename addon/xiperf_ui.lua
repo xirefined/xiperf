@@ -70,7 +70,7 @@ local function draw_settings(imgui, env)
         'xiperf\'s encoder for compressed textures, 3-4x faster than the game\'s.');
     head(imgui, 'The picture');
     switch(imgui, env, 'aspect', '3D in the screen\'s shape',
-        'The game projects some scenes for another screen shape (the character creator for 4:3: a third too wide). On: the 3D picture is drawn in the shape of the screen, keeping its height. Things just past the old edges may be missing at the sides.');
+        'The game projects some scenes for another screen shape (the character creator for 4:3: a third too wide). On: the 3D picture drawn to the screen is in its shape, keeping its height. Things just past the old edges may be missing at the sides.');
     head(imgui, 'Crash guard');
     switch(imgui, env, 'blocks', 'State-block guard',
         'Textures and buffers the game\'s state blocks saved kept until the block is deleted. With DXVK, a block applied after the game let go of what it saved could crash the game.');
