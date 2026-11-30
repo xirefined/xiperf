@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **No hitch every 1.5 s while the gamepad is missing.** When the gamepad is on in the game's settings and the pad
+  they name is unplugged, switched off or replaced, the game looks for it about every 1.5 s, and each look took 0.1 s
+  or more in one frame (it loads its XInput DLL twice and asks Windows about every input device). xiperf now lets
+  the game look only after Windows says a device was plugged in or out, so a pad plugged in is still found as
+  quickly. `/xp pads off` puts the game's way back.
+
 ## 2.50 (2026-11-30)
 
 - **Windower: xiperf changes the game only on the thread that draws.** Windower runs its addons on a thread of their

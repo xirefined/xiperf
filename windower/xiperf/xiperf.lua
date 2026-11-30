@@ -10,7 +10,7 @@
 *   //xp report                 what a bug report needs, in report.txt in this folder
 *   //xp off | on               every fix off (the game as without xiperf) / back as it was
 *   //xp priority [normal | above | high]   the game's CPU priority (remembered; above normal by default)
-*   //xp encoder | compression | reuse | blocks | glare | buffers | sse | net [on | off]   each fix
+*   //xp encoder | compression | reuse | blocks | glare | buffers | sse | net | pads [on | off]   each fix
 *   //xp sample [ms] | off      the stall log (stalls.log)
 *   //xp profile [s]            where the game's time goes, to profile_<time>.txt
 *   //xp bench [s] | stop       the fixes on against off, to bench_<time>.txt
@@ -20,7 +20,7 @@
 
 _addon.name     = 'xiperf';
 _addon.author   = 'petreman';
-_addon.version  = '2.50';
+_addon.version  = '2.50.1';
 _addon.commands = { 'xiperf', 'xp' };
 
 package.path = windower.addon_path .. '?.lua;' .. package.path;
@@ -93,6 +93,6 @@ windower.register_event('addon command', function (...)
     local args = { 'xp', ... };
     if (A == nil) then say('xiperf\'s DLL is not loaded.'); return; end
     if (not A.command(args, table.concat(args, ' '))) then
-        say('//xp status | report | on | off | encoder | compression | reuse | blocks | glare | buffers | sse | net [on|off] | sample [ms] | profile [s] | bench [s] | addons [s] [names] | mark <label>');
+        say('//xp status | report | on | off | encoder | compression | reuse | blocks | glare | buffers | sse | net | pads [on|off] | sample [ms] | profile [s] | bench [s] | addons [s] [names] | mark <label>');
     end
 end);

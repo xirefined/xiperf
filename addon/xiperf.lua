@@ -33,6 +33,9 @@
 *   /xiperf buffers off | on   the model vertex buffer locked the game's way (waiting for the GPU) / without waiting
 *   /xiperf sse off | on   characters skinned with the game's x87 code / its own SSE code (the default), which its
 *                           2000s CPU detection only picks on Intel CPUs (not remembered)
+*   /xiperf pads off | on  the gamepad set in the game's settings looked for again every 91 frames while it is
+*                           missing, as the game does (a hitch of about 0.1 s each time) / only when Windows says a
+*                           device came or went (the default; not remembered)
 *   /xiperf net off | on   the network adapters' table (the Network window's numbers) asked of Windows each time /
 *                           from a copy refreshed twice a second off the game's thread (the default; not remembered)
 *   /xiperf sample [ms] | off
@@ -58,7 +61,7 @@
 
 addon.name      = 'xiperf';
 addon.author    = 'petreman';
-addon.version   = '2.50';
+addon.version   = '2.50.1';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU, textures reused, a stall sampler and a profiler.';
 addon.link      = 'https://github.com/xirefined/xiperf';
 

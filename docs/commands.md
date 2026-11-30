@@ -30,6 +30,7 @@ state-block guard are remembered; the others come back on when xiperf loads.
 | `/xp glare on` or `off` | Street lamps' glare without waiting on the graphics card (towns full of lamps) |
 | `/xp buffers on` or `off` | Character and object models without waiting on the graphics card |
 | `/xp sse on` or `off` | The game's faster code for moving characters, on AMD processors too |
+| `/xp pads on` or `off` | The gamepad looked for only when a device is plugged in or out. While the one set in the game's settings is missing, the game looks for it every second and a half, a hitch each time |
 | `/xp net on` or `off` | The Network window's numbers without waiting on Windows |
 | `/xp encoder on` or `off` | The faster texture encoder (used with texture compression on) |
 

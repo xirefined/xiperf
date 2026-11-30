@@ -751,8 +751,8 @@ int main(int argc, char** argv) {
         if (uncomp(base, 1) == 1) clean &= uncomp(base, 0) == 1 && !memcmp(before, text, len);
         if (glare(base, 1) == 1) clean &= glare(base, 0) == 1 && !memcmp(before, text, len);
         if (vb(base, 1) == 1) clean &= vb(base, 0) == 1 && !memcmp(before, text, len);
-        printf("%d of 5 fixes find their code in this build%s\n", found, clean ? "" : "; FAIL: one left the code changed");
-        return found == 5 && clean ? 0 : 1;
+        printf("%d of 6 fixes find their code in this build%s\n", found, clean ? "" : "; FAIL: one left the code changed");
+        return found == 6 && clean ? 0 : 1;
     }
     int fails = 0;
 #define CHECK(ok, ...) do { printf("%s ", (ok) ? "ok  " : "FAIL"); printf(__VA_ARGS__); printf("\n"); if (!(ok)) fails++; } while (0)
@@ -945,6 +945,53 @@ int main(int argc, char** argv) {
         CHECK(sse(base, 1) == 0, "sse: no table yet (the game not started): nothing done");
         *tp = was;
     }
+    // the gamepad search: the timer's call (0x7465) goes to xiperf, which runs the game's search the first time and
+    // after a device came or went, and passes otherwise. The search is a stand-in here (the game's own reads the game's
+    // globals): a stub with the search's first bytes, counting its calls.
+    {
+        typedef int (*PadsFn)(void*, int);
+        typedef void (*PadsStatsFn)(double*);
+        typedef void (*PokeFn)(void);
+        typedef char(__fastcall* TickFn)(void*, void*);
+        PadsFn pads = (PadsFn)GetProcAddress(m, "xiperf_pads");
+        PadsStatsFn pst = (PadsStatsFn)GetProcAddress(m, "xiperf_pads_stats");
+        PokeFn poke = (PokeFn)GetProcAddress(m, "xiperf_pads_poke");
+        static uint8_t notgame[0x500000];
+        static volatile uint8_t flag;
+        static volatile uint32_t searches;
+        uint8_t* stub = (uint8_t*)VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+        // mov al,[flag]; sub esp,7c; push ebx; xor ebx,ebx; pop ebx; add esp,7c; inc dword [searches]; mov al,1; ret
+        uint8_t code[] = { 0xA0, 0, 0, 0, 0, 0x83, 0xEC, 0x7C, 0x53, 0x33, 0xDB, 0x5B, 0x83, 0xC4, 0x7C, 0xFF, 0x05, 0, 0, 0, 0, 0xB0, 0x01, 0xC3 };
+        uint32_t fa = (uint32_t)(uintptr_t)&flag, sa = (uint32_t)(uintptr_t)&searches;
+        memcpy(code + 1, &fa, 4); memcpy(code + 17, &sa, 4);
+        memcpy(stub, code, sizeof code);
+        uint8_t* call = base + 0x7465;
+        int32_t game_rel = *(int32_t*)(call + 1);
+        CHECK(pads && pst && poke && call[0] == 0xE8 && call + 5 + game_rel == base + 0x83d0, "pads: the timer's call goes to the search at 0x83d0");
+        CHECK(pads(notgame, 1) == 0, "pads: refused on code that is not FFXiMain's");
+        int32_t to_stub = (int32_t)(stub - (call + 5));
+        *(int32_t*)(call + 1) = to_stub;
+        int r = pads(base, 1);
+        int32_t now = *(int32_t*)(call + 1);
+        TickFn tick = (TickFn)(call + 5 + now);
+        CHECK(r == 1 && now != to_stub, "pads: the timer's call goes to xiperf (%d)", r);
+        searches = 0;
+        int first = r == 1 && tick((void*)0x1234, NULL) == 1 && searches == 1;
+        int passed = r == 1 && tick((void*)0x1234, NULL) == 0 && tick((void*)0x1234, NULL) == 0 && searches == 1;
+        poke();
+        int after = r == 1 && tick((void*)0x1234, NULL) == 1 && searches == 2 && tick((void*)0x1234, NULL) == 0 && searches == 2;
+        double ps[4]; pst(ps);
+        CHECK(first, "pads: the first tick runs the game's search");
+        CHECK(passed, "pads: later ticks pass while nothing came or went");
+        CHECK(after, "pads: a device come or gone: the next tick searches again, once");
+        CHECK(ps[0] == 1 && ps[1] == 2 && ps[2] == 3 && ps[3] >= 1, "pads: stats (on %.0f, searched %.0f, passed %.0f, changes %.0f)", ps[0], ps[1], ps[2], ps[3]);
+        CHECK(pads(base, 0) == 1 && *(int32_t*)(call + 1) == to_stub, "pads off: the call back as it was");
+        *(int32_t*)(call + 1) = (int32_t)(stub + 1 - (call + 5));   // (a call to something else: not the game's search)
+        CHECK(pads(base, 1) == 0, "pads: refused when the call does not go to the search");
+        *(int32_t*)(call + 1) = game_rel;
+        CHECK(memcmp(before, text, textLen) == 0, "pads: code identical to before");
+        VirtualFree(stub, 0, MEM_RELEASE);
+    }
     // a game update that moves the code: every fix finds its code by its bytes, not at a fixed address. The game's code
     // moved up by D bytes (as code added before it would; the calls within it still meet, the data stays put): each
     // fix goes in at its new place, and comes out leaving the code exactly as it was.
@@ -977,6 +1024,11 @@ int main(int argc, char** argv) {
         uint8_t* was = *tp;
         *tp = table; table[9] = 0;
         CHECK(sse && sse(base, 1) == 1 && table[9] == 1 && sse(base, 0) == 1 && table[9] == 0, "moved code: SSE skinning finds its reader and both callers");
+        {   // (the search's call relative: it still meets the moved search; only its 4 bytes change, and come back)
+            OnFn pads = (OnFn)GetProcAddress(m, "xiperf_pads");
+            int p = pads && pads(base, 1) == 1 && base[0x7465 + D] == 0xE8 && DIFFS_ONLY_AT(0x7465 + D + 1, 4);
+            CHECK(p && pads(base, 0) == 1 && !memcmp(text, moved, textLen), "moved code: the gamepad search in at the new place, and out");
+        }
         // code it is not sure of: a byte changed inside what glare looks for, or what the buffers fix looks for twice over
         base[0x6c93b + D] ^= 0xff;
         int gr = glare(base, 1) == 0;

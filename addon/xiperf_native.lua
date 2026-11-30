@@ -36,6 +36,8 @@ ffi.cdef[[
     void xiperf_vb_stats(double* out);
     int xiperf_sse(void* base, int on);
     void xiperf_sse_stats(double* out);
+    int xiperf_pads(void* base, int on);
+    void xiperf_pads_stats(double* out);
     int xiperf_net(int on);
     int xiperf_env(char* out, int n);
     void xiperf_net_stats(double* out);
@@ -59,6 +61,7 @@ function M.load(path)
     function N.glare(on) return lib.xiperf_glare(nil, b(on)); end
     function N.vb(on) return lib.xiperf_vb(nil, b(on)); end
     function N.sse(on) return lib.xiperf_sse(nil, b(on)); end
+    function N.pads(on) return lib.xiperf_pads(nil, b(on)); end
     function N.net(on) return lib.xiperf_net(b(on)); end
     function N.texpool(on) return lib.xiperf_texpool(on and device() or nil, b(on)); end
     function N.sbguard(on) return lib.xiperf_sbguard(on and device() or nil, b(on)); end
@@ -70,7 +73,7 @@ function M.load(path)
     function N.profile_busy() return lib.xiperf_profile_busy(); end
     -- (each stats' buffer made once: read at once by the caller, as the ffi buffers always were)
     local bufs = {};
-    for _, name in ipairs({ 'stats', 'glare_stats', 'texpool_stats', 'sbguard_stats', 'vb_stats', 'sse_stats', 'net_stats' }) do
+    for _, name in ipairs({ 'stats', 'glare_stats', 'texpool_stats', 'sbguard_stats', 'vb_stats', 'sse_stats', 'net_stats', 'pads_stats' }) do
         local export = 'xiperf_' .. name;
         N[name] = function (n)
             local buf = bufs[name];

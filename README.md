@@ -13,6 +13,7 @@ Nothing on disk is changed, and every fix can be switched off.
 - Sharper textures (with texture compression off, the default)
 - Steadier frame rates in towns full of street lamps
 - Smoother crowds on AMD processors
+- No hitch every second and a half while the gamepad set in the game's settings is unplugged or switched off
 - Fewer stutters while other programs are busy: the game runs before them (CPU priority, above normal by default)
 - A fix for a rare crash with DXVK on zone changes (the game's saved graphics states pointing at freed memory)
 - A benchmark (`/xp bench`) that shows what xiperf does on your PC: a minute of the same scene, with the fixes on and

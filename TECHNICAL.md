@@ -212,6 +212,28 @@ takes its own SSE version, as on an Intel CPU. No code is patched; `/xiperf sse 
 come from xi-on-anything's build metadata (`geometry_parent`, `geometry_feature_sse`, `geometry_rigid`,
 `geometry_weighted`), a static recompilation of FFXiMain; nothing of its code is used.
 
+### Gamepad search
+
+When the gamepad is on in the game's settings (`padmode000`) and the pad they name (`padguid000`) is not attached,
+the game looks for it again and again. The input poll counts at its input object's +0xda4 (FFXiMain 0x7445) and,
+past 0x5a, calls the game's whole detection (0x83d0, the call at 0x7465): it loads and frees `xinputdll.dll` from
+the game's folder twice (0x8d90, 0x8e10, with GetProcAddress for `XInputGetState_`, `XInputSetState_`,
+`XInputEnable_`), then asks DirectInput for every attached game controller (`EnumDevices`, class GAMECTRL, flags
+0x101). DirectInput walks every HID device's registry keys and properties (cfgmgr32, SetupAPI, HID). On the test
+server's Windower client, whose registry names a pad that is not plugged in, that was 115 to 135 ms in one frame
+every 1.7 s (91 polls at 54 fps), the same with every addon unloaded; the Ashita clients, whose boot profiles name
+the pad that is attached, had none (2026-11-30). The detection's other callers (start-up, 0x5946; after a pad is
+lost, 0x6152) are left alone.
+
+What the search finds changes only when a device comes or goes. xiperf points the timer's call at its own gate,
+which calls the game's detection the first time and after Windows has reported a device interface arriving or being
+removed (`CM_Register_Notification`, every interface class: a pad plugged in, out, switched on or off), and
+otherwise returns 0, as the detection does when it finds nothing (the timer ignores it). A pad plugged in is found by
+the next tick, as before. Only the call's 4-byte target changes; the call must go to code that starts like the
+detection (`mov al,[flag]; sub esp,7Ch; push ebx; xor ebx,ebx`), or nothing is changed. Without
+`CM_Register_Notification` (before Windows 8, some Wine builds) it says so and changes nothing. `/xiperf pads off`
+puts the game's call back.
+
 ### Model buffers
 
 FFXiMain 0x2ce20 builds a model's geometry into a dynamic vertex buffer that works as a vertex cache across calls:
@@ -371,6 +393,7 @@ Every command also answers to `/xp`, the short form: `/xp` opens the window, `/x
 | `/xiperf glare off`, `/xiperf glare on` | The light glare read back the game's way (waiting for the GPU), or without waiting (the default); not remembered |
 | `/xiperf buffers off`, `/xiperf buffers on` | The model vertex buffer locked the game's way (waiting), or without waiting (the default); not remembered |
 | `/xiperf sse off`, `/xiperf sse on` | Characters skinned with the game's x87 code, or its SSE code (the default); not remembered |
+| `/xiperf pads off`, `/xiperf pads on` | The missing gamepad looked for every 91 polls (the game's way), or only after a device came or went (the default); not remembered |
 | `/xiperf net off`, `/xiperf net on` | The network adapters' table asked of Windows each time, or from xiperf's copy (the default); not remembered |
 | `/xiperf reuse off`, `/xiperf reuse on` | Texture reuse off or on (the default); remembered in `xiperf.cfg` |
 | `/xiperf priority normal`, `above`, `high` | The game's CPU priority class (above normal by default); remembered in `xiperf.cfg`. No word after it: which it is (see [CPU priority](#cpu-priority)) |

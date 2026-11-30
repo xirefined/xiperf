@@ -147,6 +147,13 @@ function X.new(host, N)
         st.sse = on;
         return on and 'Characters skinned with the game\'s own SSE code.' or 'Characters skinned with the game\'s x87 code (as on AMD CPUs).';
     end
+    function act.pads(on)
+        local r = N.pads(on);
+        if (r == 0) then return nope('pads', NOT_KNOWN); end
+        if (r == -1) then return nope('pads', 'this Windows has no device notifications (Windows 8 and later have them); nothing changed.'); end
+        st.pads = on;
+        return on and 'The gamepad looked for only when a device comes or goes.' or 'The gamepad looked for again every 1.5 s while missing, as the game does.';
+    end
     function act.net(on)
         if (N.net(on) ~= 1) then return nope('net', 'Windows\' GetIfTable cannot be hooked here; nothing changed.'); end
         st.net = on;
@@ -154,7 +161,7 @@ function X.new(host, N)
     end
     -- `/xiperf report`: each fix's state and what each has done, with the loader's part (on Ashita the suite's
     -- xireport.lua: the versions, the game's build, Windows or Wine, the CPU, which Direct3D 8; no paths or names).
-    local FIXES = { 'encoder', 'compression', 'reuse', 'blocks', 'glare', 'buffers', 'sse', 'net' };
+    local FIXES = { 'encoder', 'compression', 'reuse', 'blocks', 'glare', 'buffers', 'sse', 'net', 'pads' };
     function A.report_lines()
         local s = N.stats(10);
         local lines = {};
@@ -369,7 +376,7 @@ function X.new(host, N)
     -- 99th percentile frame), worst, frames over 50 ms, and the game thread's CPU time per frame (what a frame-rate cap
     -- hides). Compression is left as it is (it changes only textures made from then on). To bench_<time>.txt.
     local BENCH_PHASE, BENCH_SETTLE = 5, 1;
-    local BENCH_FIXES = { 'encoder', 'reuse', 'glare', 'buffers', 'sse', 'net' };
+    local BENCH_FIXES = { 'encoder', 'reuse', 'glare', 'buffers', 'sse', 'net', 'pads' };
     function bench.set(on)
         for _, k in ipairs(bench.keep) do act[k](on, true); end   -- (not remembered: only for the benchmark)
         bench.on = on; bench.t0 = now(); bench.c0 = nil;
@@ -498,6 +505,8 @@ function X.new(host, N)
         local n = N.net_stats(4);
         local x = N.sse_stats(2);
         say(('SSE skinning %s%s'):format(x[0] == 1 and 'ON' or 'off', x[0] == 1 and (x[1] == 0 and ' (the game had not found SSE: an AMD CPU)' or ' (the game had found it too)') or ''));
+        local p = N.pads_stats(4);
+        say(('gamepad search %s: %d searches made, %d passed (nothing came or went), %d device changes'):format(p[0] == 1 and 'ON' or 'off', p[1], p[2], p[3]));
         say(('network table from a copy %s: %d calls answered from it, %d asked of Windows, %d refreshes'):format(n[0] == 1 and 'ON' or 'off', n[1], n[2], n[3]));
         if (prof.running) then say(('profile running, %d s left.'):format(math.max(0, math.ceil(prof.left())))); end
         if (bench.running) then say(('benchmark running, %d s left.'):format(math.ceil(bench.left()))); end
@@ -544,6 +553,7 @@ function X.new(host, N)
         try('buffers', true, 'model buffers');
         try('net', true, 'network table');
         try('sse', true, 'SSE skinning');
+        try('pads', true, 'gamepad search');
         if (c.reuse) then try('reuse', true, 'texture reuse'); else st.reuse = false; end
         do   -- (the remembered priority: said only when it is not the default, or did not take)
             local msg = act.priority(c.priority, true);
@@ -566,6 +576,7 @@ function X.new(host, N)
         N.vb(false);
         N.net(false);
         N.sse(false);
+        N.pads(false);
         N.uninstall();   -- the DLL stays loaded (pinned), so this is safe even if it fails
     end
 
@@ -594,7 +605,7 @@ function X.new(host, N)
     -- `/xp off`: every fix off (the game as without xiperf: its own encoder, compression, its waits), the stall log
     -- too; what is remembered is not changed. `/xp on` puts back what was on before (or every fix, after a reload).
     local all_was = nil;
-    local ALL_GAME_WAY = { encoder = false, compression = true, reuse = false, blocks = false, glare = false, buffers = false, sse = false, net = false };
+    local ALL_GAME_WAY = { encoder = false, compression = true, reuse = false, blocks = false, glare = false, buffers = false, sse = false, net = false, pads = false };
     function act.all(on)
         if (bench.running or at.running) then return 'Stop the benchmark or the addon test first.'; end
         if (not on) then
@@ -626,7 +637,7 @@ function X.new(host, N)
     end
 
     local SWITCHES = { encoder = 'The faster texture encoder', compression = 'Texture compression', reuse = 'Texture reuse', blocks = 'The state-block guard', glare = 'Light glare without waiting',
-        buffers = 'Model buffers without waiting', net = 'The network table from a copy', sse = 'SSE skinning' };
+        buffers = 'Model buffers without waiting', net = 'The network table from a copy', sse = 'SSE skinning', pads = 'The gamepad search when a device comes or goes' };
     --[[ A command after /xiperf or /xp: args (the words, as typed: args[1] the command's own word), line (the whole
     * line, for a mark's label). Returns false for none given (the loader then opens its window, or says the list). --]]
     function A.command(args, line)
@@ -654,7 +665,7 @@ function X.new(host, N)
         elseif (a2 == 'report') then say(act.report());
         elseif (a2 == 'bench') then say(a3 == 'stop' and bench.stop() or act.bench(args[3]));
         elseif (a2 == 'mark') then mark((line or ''):match('^%S+%s+%S+%s+(.+)$') or 'unnamed');
-        else say(('/xiperf (or /xp)%s; /xp on, off, status, report, bench, priority, encoder, compression, reuse, blocks, glare, buffers, net, sse, sample, profile, addons, mark%s.')
+        else say(('/xiperf (or /xp)%s; /xp on, off, status, report, bench, priority, encoder, compression, reuse, blocks, glare, buffers, net, sse, pads, sample, profile, addons, mark%s.')
             :format(host.name == 'ashita' and ' opens the settings' or '', host.name == 'ashita' and ', update' or '')); end
         return true;
     end

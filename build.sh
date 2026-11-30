@@ -94,7 +94,7 @@ bad=0
 passed() { grep -q "^0 failed" "$1"; }
 if [ -n "$gimg" ]; then
     sed 's/^/installed game: /' "$out/test_check.log"
-    grep -q "^5 of 5 fixes find their code in this build" "$out/test_check.log" || bad=1
+    grep -q "^6 of 6 fixes find their code in this build" "$out/test_check.log" || bad=1
 fi
 if [ -n "$img" ]; then
     for at in "" 0e8e0000; do grep -E "FAIL|failed|faster|cannot" "$out/test$at.log" || true; passed "$out/test$at.log" || bad=1; done
