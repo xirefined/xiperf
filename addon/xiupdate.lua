@@ -26,6 +26,7 @@ local HOST    = 'api.github.com';
 
 local st = { on = true, last = 0, latest = nil };
 local repo, dir, job, told, zoning;
+local ahead;                     -- st.latest is newer than this addon: worked out when st.latest changes, not every frame
 
 pcall(ffi.cdef, [[
     typedef struct { uint32_t type; const uint8_t* data; uint32_t size; void* info; void* store; } XIUPD_CERT;
@@ -35,6 +36,27 @@ pcall(ffi.cdef, [[
     int CryptBinaryToStringA(const uint8_t* data, uint32_t size, uint32_t flags, char* out, uint32_t* len);
 ]]);
 
+-- 'v0.14.27' or '0.14.27' -> { 0, 14, 27 }
+local function parts(v)
+    local t = {};
+    for n in tostring(v):gmatch('%d+') do t[#t + 1] = tonumber(n); end
+    return t;
+end
+
+local function newer(a, b)
+    local x, y = parts(a), parts(b);
+    for i = 1, math.max(#x, #y) do
+        local p, q = x[i] or 0, y[i] or 0;
+        if (p ~= q) then return p > q; end
+    end
+    return false;
+end
+
+local function set_latest(v)
+    st.latest = v;
+    ahead = (v ~= nil) and newer(v, addon.version);
+end
+
 local function read_cfg()
     local f = io.open(dir .. '/update.txt', 'r');
     if (f == nil) then return; end
@@ -42,7 +64,7 @@ local function read_cfg()
         local k, v = line:match('^(%w+)=(.*)$');
         if (k == 'on') then st.on = (v ~= '0');
         elseif (k == 'last') then st.last = tonumber(v) or 0;
-        elseif (k == 'latest' and v ~= '') then st.latest = v; end
+        elseif (k == 'latest' and v ~= '') then set_latest(v); end
     end
     f:close();
 end
@@ -82,22 +104,6 @@ local function write_roots()
     f:write(table.concat(pem));
     f:close();
     return path;
-end
-
--- 'v0.14.27' or '0.14.27' -> { 0, 14, 27 }
-local function parts(v)
-    local t = {};
-    for n in tostring(v):gmatch('%d+') do t[#t + 1] = tonumber(n); end
-    return t;
-end
-
-local function newer(a, b)
-    local x, y = parts(a), parts(b);
-    for i = 1, math.max(#x, #y) do
-        local p, q = x[i] or 0, y[i] or 0;
-        if (p ~= q) then return p > q; end
-    end
-    return false;
 end
 
 -- The newest release's tag in GitHub's answer to /releases: the highest version among them, '' when there is none.
@@ -225,7 +231,7 @@ function M.step()
         local ok, err = pcall(advance, job);
         if (not ok or job.stage == 'done' or os.clock() - job.t0 > GIVE_UP) then
             if (ok and job.stage == 'done' and job.tag ~= nil) then
-                st.latest = (job.tag ~= '') and job.tag or nil;
+                set_latest((job.tag ~= '') and job.tag or nil);
                 st.last = os.time();
                 write_cfg();
             end
@@ -241,13 +247,12 @@ function M.step()
         if (not ok) then M.error = tostring(j); end
         return;
     end
-    if (not in_game()) then return; end
-    if (not told and st.latest ~= nil and newer(st.latest, addon.version)) then
-        told = true;
-        local chat = require('chat');
-        print(chat.header(addon.name):append(chat.message(('%s is out (you have %s): '):fmt(st.latest, addon.version)))
-            :append(chat.color1(6, ('github.com/%s/releases'):fmt(repo))));
-    end
+    -- (the cheap tests first: once told, or with nothing newer, this is all a frame costs)
+    if (told or not ahead or not in_game()) then return; end
+    told = true;
+    local chat = require('chat');
+    print(chat.header(addon.name):append(chat.message(('%s is out (you have %s): '):fmt(st.latest, addon.version)))
+        :append(chat.color1(6, ('github.com/%s/releases'):fmt(repo))));
 end
 
 -- '/<addon> update' shows the state, 'on' / 'off' switch the check, 'now' checks again at once.
@@ -262,7 +267,7 @@ function M.command(args, say)
         st.on, st.last, told, zoning = true, 0, false, true;
         job = 'wait';
     end
-    local latest = st.latest and (newer(st.latest, addon.version) and (st.latest .. ', newer') or st.latest) or 'none published';
+    local latest = st.latest and (ahead and (st.latest .. ', newer') or st.latest) or 'none published';
     say(('Update check %s; latest release: %s (you have %s).%s'):fmt(st.on and 'on' or 'off', latest, addon.version,
         M.error and (' Last check failed: ' .. M.error) or ''));
     return true;
