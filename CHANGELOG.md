@@ -5,6 +5,7 @@
 - For contributors: releases are made now and then, not with every change. Between releases the version is the last
   release and one more number (2.49.1), and each change adds its lines here; `tools/cut.py` makes a release, and
   `release.sh` packs only a release (TECHNICAL.md, Releases).
+- For contributors: CONTRIBUTING.md and AGENTS.md name all seven of the suite, and AGENTS.md lists the tools.
 
 ## 2.49 (2026-11-29)
 

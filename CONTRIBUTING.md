@@ -6,7 +6,7 @@ Bug reports, screenshots of something wrong, fixes and ideas are accepted.
 
 - **The code is written with AI (Claude) and tested in game.** How it works and where its numbers come from: [TECHNICAL.md](TECHNICAL.md).
 - **Nothing of Square Enix's is added**, and no file of the game's is changed.
-- One of six: xihdui, ximap, xirange, xiperf, imguiscale, xikeys. A change that another one sees (a shared file, what they say to each other)
+- One of seven: xihdui, ximap, xirange, xiperf, xiwide, imguiscale, xikeys. A change that another one sees (a shared file, what they say to each other)
   is made in both.
 
 ## Bugs and ideas

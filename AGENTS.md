@@ -5,15 +5,15 @@ The guide for people is [CONTRIBUTING.md](CONTRIBUTING.md).
 ## What it is
 
 An [Ashita v4](https://www.ashitaxi.com/) and [Windower 4](https://www.windower.net/) addon: performance fixes for FINAL FANTASY XI: it patches the running game's code and Direct3D 8 use in memory, never a file, and every fix can be switched off. A Lua addon loads a 32-bit DLL. **No game file is changed.** Details:
-[TECHNICAL.md](TECHNICAL.md). One of a suite of six that work alone or together: xihdui, ximap, xirange, xiperf, imguiscale, xikeys.
+[TECHNICAL.md](TECHNICAL.md). One of a suite of seven that work alone or together: xihdui, ximap, xirange, xiperf, xiwide, imguiscale, xikeys.
 
 | Folder | Contents |
 |---|---|
 | `addon/` | `xiperf_core.lua` the addon on both loaders (plain Lua 5.1); Ashita's: `xiperf.lua` the entry, `xiperf_native.lua` the DLL through ffi, `xiperf_ui.lua` the settings window |
 | `windower/` | Windower 4's entry (`xiperf/xiperf.lua`) and `MANIFEST`, the files its zip takes |
 | `src/` | C: one file per fix or tool; `chain.c` the hook chain (the suite's shared `xi_chain.c`, with `xi_find.h` the shared finder of the game's code and device: synced from xihdui, never edited here), `sbguard.c` the state-block guard, `device.c` the device for the Windower build; `windower/` the Lua module the Windower DLL adds |
-| `tests/`, `tools/` | the device and code tests, unpacking the game's code, the Direct3D 8 wrappers |
-| `xireport.lua`, `xiupdate.lua`, `tests/test_xireport.lua` | shared by the six, the same file in each: change them in xihdui, then run `python tools/suite.py sync` there |
+| `tests/`, `tools/` | the device and code tests; `tools/`: `unpack.py` the game's code unpacked, `wrappers.sh` the Direct3D 8 wrappers, `sweep.py`, `cut.py` the release step; `release.sh` (top) packs the zips |
+| `addon/xireport.lua`, `addon/xiupdate.lua`, `tests/test_xireport.lua`, `tests/lua51_check.lua` | shared by the suite, the same file in each: change them in xihdui, then run `python tools/suite.py sync` there |
 
 ## Making a change
 
