@@ -228,6 +228,22 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         void* was = holder ? *holder : NULL;
         if (holder) *holder = gfx;
         GCHECK(devat && devat(base, NULL) == dev, "device: the one in the game's graphics object (+0x0C)");
+        {   // Ashita's unload, handed to the next frame: a Present hook of its own makes it there, then comes out
+            typedef int (*IntFn)(void); typedef int (*LaterFn)(void*);
+            LaterFn later = (LaterFn)GetProcAddress(m, "xiperf_unload_later"); IntFn settle = (IntFn)GetProcAddress(m, "xiperf_unload_settle");
+            IntFn pending = (IntFn)GetProcAddress(m, "xiperf_unload_pending");
+            void** vt = *(void***)dev; void* pres = vt[15];
+            int r = later ? later(dev) : -1;
+            GCHECK(r == 1 && pending() == 1 && vt[15] != pres, "unload later: waits for the next frame, a Present hook in");
+            IDirect3DDevice8_Present(dev, NULL, NULL, NULL, NULL);
+            GCHECK(pending && pending() == 0 && vt[15] == pres, "unload later: made at the Present, the hook out again");
+            r = later ? later(dev) : -1;
+            int s = settle ? settle() : -1;
+            GCHECK(r == 1 && s >= 1 && pending() == 0, "unload later: a load first settles it at once");
+            IDirect3DDevice8_Present(dev, NULL, NULL, NULL, NULL);
+            GCHECK(vt[15] == pres, "unload later: its hook out at the next Present, nothing left to do");
+            GCHECK(settle && settle() == 0, "unload later: nothing to settle when none waits");
+        }
         *(void**)(gfx + 0x0C) = gfx;   // (not a device: its "vtable" not code)
         GCHECK(devat && devat(base, NULL) == NULL, "device: something that is not a device refused");
         if (holder) *holder = was;

@@ -40,6 +40,8 @@ ffi.cdef[[
     int xiperf_env(char* out, int n);
     void xiperf_net_stats(double* out);
     double xiperf_thread_ms(void);
+    int xiperf_unload_later(void* dev);
+    int xiperf_unload_settle(void);
     void* xiperf_device(void);
     double xiperf_now(void);
 ]]
@@ -82,6 +84,8 @@ function M.load(path)
     function N.sbguard_unseen() local s = ffi.new('char[160]'); lib.xiperf_sbguard_unseen(s, 160); return ffi.string(s); end
     function N.env() local s = ffi.new('char[1024]'); lib.xiperf_env(s, 1024); return ffi.string(s); end
     function N.frame() lib.xiperf_frame(); end
+    function N.unload_later() return lib.xiperf_unload_later(device()); end
+    function N.unload_settle() return lib.xiperf_unload_settle(); end
     function N.sampler_start(p, ms) return lib.xiperf_sampler_start(p, ms); end
     function N.sampler_stop() lib.xiperf_sampler_stop(); end
     function N.profile(p, ms) return lib.xiperf_profile(p, ms, device()); end

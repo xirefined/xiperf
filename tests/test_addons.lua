@@ -31,7 +31,9 @@ local libfake = setmetatable({ xiperf_thread_ms = function () return cpu_ms; end
     xiperf_uncompressed = function () uncomp_calls = uncomp_calls + 1; return 1; end, xiperf_glare = function (_, on) glare_on = on == 1; return 1; end, xiperf_vb = function () return 1; end,
     xiperf_net = function () return 1; end, xiperf_texpool = function () return 1; end,
     xiperf_sbguard = function (_, on) sbguard_on = on == 1; return 1; end, xiperf_priority = function (l) prio = l; return held and -1 or 1; end, xiperf_priority_held = function () return held and 5 or 0; end, xiperf_sampler_start = function (_, ms) sample_ms = ms; return 1; end,
-    xiperf_profile_busy = function () return 0; end, xiperf_now = function () return clock_us / 1e6; end }, { __index = function () return function () return 0; end; end });
+    xiperf_profile_busy = function () return 0; end, xiperf_now = function () return clock_us / 1e6; end,
+    -- (the unload handed to the DLL: here made at once, as the DLL does at its next Present)
+    xiperf_unload_later = function () sbguard_on = false; prio = 0; return 1; end }, { __index = function () return function () return 0; end; end });
 package.loaded.ffi = setmetatable({ cdef = function () end, load = function () return libfake; end, C = fakeC, cast = function (_, v) return v; end },
     { __index = realffi });
 package.loaded.common = true;
@@ -64,6 +66,8 @@ os.execute('mkdir -p ' .. tmp .. '/config/addons/xiperf');
 local uf = real_open(tmp .. '/config/addons/xiperf/update.txt', 'w'); uf:write('on=0\nlast=0\nlatest=v9.0\n'); uf:close();
 dofile('addon/xiperf.lua');
 cb['load']();
+check(sbguard_on == nil, 'nothing switched at load: the fixes go on at the first frame (the thread that draws)');
+cb['d3d_present']();
 check(not exists('xiperf.dll') and not exists('xiperf-2.1.dll') and exists('xiperf-test.dll') and exists('other.dll'),
       'older builds\' DLLs removed (listed from the folder), this one and others kept');
 check(sbguard_on == true, 'the state-block guard on at load');
@@ -80,7 +84,8 @@ end
 for _ = 1, 10 do frame(); end
 local function cmd(s) local e = { command = s, blocked = false }; e.command = setmetatable({}, { __index = function (_, k)
     if (k == 'args') then return function () local a = {}; for w in s:gmatch('%S+') do a[#a + 1] = w; end return a; end; end
-    if (k == 'match') then return function (_, p) return s:match(p); end; end end }); cb['command'](e); end
+    if (k == 'match') then return function (_, p) return s:match(p); end; end end }); cb['command'](e);
+    frame(); end   -- (a command is made at the next frame, on the thread that draws)
 cmd('/xiperf addons 5');
 check(said[#said]:find('Testing 3 addons, 5 s each', 1, true) ~= nil, 'starts with the 3 addons of the script (xiperf left out): ' .. tostring(said[#said]));
 for _ = 1, 120 * 240 do frame(); end     -- (four minutes of frames: more than enough)
@@ -115,6 +120,15 @@ cmd('/xp compression');
 check(uncomp_calls == n0 and said[#said]:find('Texture compression is off', 1, true) ~= nil, 'no argument: the switch\'s state said, nothing changed: ' .. said[#said]);
 cmd('/xp compression on');
 check(uncomp_calls == n0 + 1, 'compression on');
+do  -- the command's own thread changes nothing: the switch is made at the next frame
+    local e = { blocked = false, command = setmetatable({}, { __index = function (_, k)
+        if (k == 'args') then return function () return { '/xp', 'compression', 'off' }; end; end end }) };
+    cb['command'](e);
+    check(e.blocked and uncomp_calls == n0 + 1, 'a command blocked, and nothing switched on its own thread');
+    frame();
+    check(uncomp_calls == n0 + 2, 'the command made at the next frame');
+    cmd('/xp compression on');
+end
 -- the state-block guard: off remembered in xiperf.cfg, on again
 cmd('/xp blocks off');
 local cf = io.open(tmp .. '/xiperf.cfg', 'r'); local ct = cf and cf:read('*a') or ''; if (cf) then cf:close(); end
