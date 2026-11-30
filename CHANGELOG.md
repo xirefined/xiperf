@@ -7,10 +7,10 @@
   took 0.1 to 0.4 s in one frame (it loads its XInput DLL twice and asks Windows about every input device). xiperf
   now lets the game look only after Windows says a device was plugged in or out, so a pad plugged in is still found
   as quickly. `/xp pads off` puts the game's way back.
-- On Windower, xiperf's replies name its commands as typed there (`//xp ...`), and `//xp` alone lists `priority` too.
 
 ## 2.50 (2026-11-30)
 
+- On Windower, xiperf's replies name its commands as typed there (`//xp ...`), and `//xp` alone lists `priority` too.
 - **Windower: xiperf changes the game only on the thread that draws.** Windower runs its addons on a thread of their
   own, and xiperf patched the game's code and hooked its graphics device from there while the game drew: the game
   could crash in the graphics driver as xiperf loaded. Every switch now waits for the next frame and is made on the
