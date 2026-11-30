@@ -3,7 +3,7 @@
 * every addon of the suite (xihdui, xiperf, xiwide, ximap, xirange, imguiscale, xikeys); each addon has its own Lua state, so the copies
 * never meet.
 *
-* It asks GitHub's API for the latest release at most once a day, a step per frame (never waiting on the network), and
+* It asks GitHub's API for the newest release (pre-releases too) at most once a day, a step per frame (never waiting on the network), and
 * says so in the chat once you are in game. Setting up the secure connection takes about 0.2 s (OpenSSL reading the
 * certificates, and the DNS lookup), so the check starts only where that cannot be seen: before you are in game (at
 * the game's start), or behind the next zone's loading screen (after a reload in game). It only reads a version number: nothing
@@ -100,6 +100,16 @@ local function newer(a, b)
     return false;
 end
 
+-- The newest release's tag in GitHub's answer to /releases: the highest version among them, '' when there is none.
+-- (Not /releases/latest: that one leaves out pre-releases, and the suite's releases are published as pre-releases.)
+function M.newest(body)
+    local best = '';
+    for tag in tostring(body):gmatch('"tag_name"%s*:%s*"([^"]+)"') do
+        if (best == '' or newer(tag, best)) then best = tag; end
+    end
+    return best;
+end
+
 local function in_game()
     local party = AshitaCore:GetMemoryManager():GetParty();
     return party:GetMemberIsActive(0) == 1 and party:GetMemberServerId(0) ~= 0;
@@ -154,7 +164,7 @@ local function advance(j)
             if (HOST:match(pat)) then match = true; end
         end
         if (not match) then error('certificate is not for ' .. HOST); end
-        j.out = ('GET /repos/%s/releases/latest HTTP/1.0\r\nHost: %s\r\nUser-Agent: %s/%s\r\n' ..
+        j.out = ('GET /repos/%s/releases?per_page=10 HTTP/1.0\r\nHost: %s\r\nUser-Agent: %s/%s\r\n' ..
                  'Accept: application/vnd.github+json\r\nConnection: close\r\n\r\n'):fmt(repo, HOST, addon.name, addon.version);
         j.sent = 0;
         j.stage = 'send';
@@ -184,7 +194,7 @@ local function advance(j)
         local status = tonumber(body:match('^HTTP/%d%.%d (%d+)'));
         j.stage = 'done';
         if (status == 200) then
-            j.tag = body:match('"tag_name"%s*:%s*"([^"]+)"');
+            j.tag = M.newest(body);   -- ('' when none is published yet: nothing to say)
         elseif (status == 404) then
             j.tag = '';           -- no release published yet: nothing to say
         else

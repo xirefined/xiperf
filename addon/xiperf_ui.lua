@@ -88,7 +88,7 @@ local function draw_settings(imgui, env)
         'Characters moved by their bones with the game\'s own SSE code. Its CPU check only picks it on Intel CPUs.');
     head(imgui, 'No waiting on Windows');
     switch(imgui, env, 'pads', 'Gamepad search',
-        'The gamepad looked for only when a device comes or goes. With the one set in the game settings missing, the game looks for it every 1.5 s, a hitch of about 0.1 s each time.');
+        'The gamepad looked for only when a device comes or goes. With the one set in the game settings missing, the game looks for it every 1.5 s: measured on Windower, a hitch of 0.1 to 0.4 s each time; on Ashita, under 17 ms a frame.');
     switch(imgui, env, 'net', 'Network numbers',
         'The Network window\'s numbers from a copy refreshed twice a second. Asking Windows each time can take milliseconds.');
     head(imgui, 'Stall log');

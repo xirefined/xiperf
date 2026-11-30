@@ -15,6 +15,7 @@ local X = {};
 function X.new(host, N)
     local A = {};
     local dir, say = host.dir, host.say;
+    local XP = host.cmd or '/xp';   -- (the loader's command, for replies: '/xp' on Ashita, '//xp' on Windower)
     local log = dir .. '\\stalls.log';
     local cfg = dir .. '\\xiperf.cfg';
 
@@ -117,9 +118,9 @@ function X.new(host, N)
         if (level == nil or level == '') then
             local h = held_by();
             if (h ~= nil) then return h .. '.'; end
-            return ('The game\'s CPU priority is %s (/xp priority normal, above or high).'):format(PRIORITY_SAID[st.priority or 'normal']);
+            return ('The game\'s CPU priority is %s (%s priority normal, above or high).'):format(PRIORITY_SAID[st.priority or 'normal'], XP);
         end
-        if (PRIORITY[level] == nil) then return ('/xp priority takes normal, above or high, not "%s".'):format(level); end
+        if (PRIORITY[level] == nil) then return ('%s priority takes normal, above or high, not "%s".'):format(XP, level); end
         local r = N.priority(PRIORITY[level]);
         if (r == -1) then return (held_by() or 'Windows did not change the game\'s CPU priority') .. '; nothing changed.'; end
         if (r ~= 1 and r ~= 2) then   -- (2: set past a hook in front of SetPriorityClass, 2.49)
@@ -235,7 +236,7 @@ function X.new(host, N)
     function act.profile(secs)
         local note;
         secs, note = number_arg(secs, 30, 1, 60, 's');
-        if (secs == nil) then return note .. ' (/xp profile [seconds])'; end
+        if (secs == nil) then return note .. ' (' .. XP .. ' profile [seconds])'; end
         if (prof.running) then return 'A profile is already running.'; end
         if (bench.running or at.running) then return 'Stop the benchmark or the addon test first.'; end
         local p = ('%s\\profile_%s.txt'):format(dir, os.date('%Y%m%d_%H%M%S'));
@@ -260,7 +261,7 @@ function X.new(host, N)
     end
     function at.estimate(secs, n) return (n or #at.names()) * AT_PAIRS * (2 * secs + 6); end
     function act.addons(secs, names)
-        if (at.running) then return 'The addon test is already running (/xiperf addons stop).'; end
+        if (at.running) then return 'The addon test is already running (' .. XP .. ' addons stop).'; end
         if (bench.running or prof.running) then return 'Wait for the profile or the benchmark to finish first.'; end
         local note;
         secs, note = number_arg(secs, 5, 3, 60, 's');
@@ -382,11 +383,11 @@ function X.new(host, N)
         bench.on = on; bench.t0 = now(); bench.c0 = nil;
     end
     function act.bench(secs)
-        if (bench.running) then return 'The benchmark is already running (/xiperf bench stop).'; end
+        if (bench.running) then return 'The benchmark is already running (' .. XP .. ' bench stop).'; end
         if (at.running or prof.running) then return 'Wait for the profile or the addon test to finish first.'; end
         local note;
         secs, note = number_arg(secs, 60, 20, 600, 's');
-        if (secs == nil) then return note .. ' (/xp bench [seconds] or /xp bench stop)'; end
+        if (secs == nil) then return note .. (' (%s bench [seconds] or %s bench stop)'):format(XP, XP); end
         secs = math.floor(secs / (2 * BENCH_PHASE) + 0.5) * 2 * BENCH_PHASE;
         local keep = {};
         for _, k in ipairs(BENCH_FIXES) do if (st[k] and known[k] ~= false) then keep[#keep + 1] = k; end end
@@ -609,7 +610,7 @@ function X.new(host, N)
     function act.all(on)
         if (bench.running or at.running) then return 'Stop the benchmark or the addon test first.'; end
         if (not on) then
-            if (all_was ~= nil) then return 'xiperf is off already (/xp on).'; end
+            if (all_was ~= nil) then return 'xiperf is off already (' .. XP .. ' on).'; end
             all_was = { sampler = st.sampler };
             for k, v in pairs(ALL_GAME_WAY) do
                 all_was[k] = st[k];
@@ -618,7 +619,7 @@ function X.new(host, N)
             if (st.sampler) then act.sampler(false); end
             all_was.priority = st.priority;
             if (st.priority and st.priority ~= 'normal') then N.priority(0); st.priority = nil; end   -- (as it was before xiperf)
-            return 'xiperf off: every fix off, the stall log stopped and the priority as it was, the game as without it (/xp on puts them back).';
+            return 'xiperf off: every fix off, the stall log stopped and the priority as it was, the game as without it (' .. XP .. ' on puts them back).';
         end
         local was = all_was or {};
         all_was = nil;
@@ -649,8 +650,8 @@ function X.new(host, N)
         elseif (SWITCHES[a2] ~= nil) then
             -- every switch alike: on or off after it, nothing for what it is now, anything else refused
             if (a3 == 'on' or a3 == 'off') then say(act[a2](a3 == 'on'));
-            elseif (a3 == '') then say(('%s is %s (/xp %s on or off).'):format(SWITCHES[a2], st[a2] and 'on' or 'off', a2));
-            else say(('/xp %s takes on or off, not "%s".'):format(a2, args[3])); end
+            elseif (a3 == '') then say(('%s is %s (%s %s on or off).'):format(SWITCHES[a2], st[a2] and 'on' or 'off', XP, a2));
+            else say(('%s %s takes on or off, not "%s".'):format(XP, a2, args[3])); end
         elseif (a2 == 'profile') then say(act.profile(args[3]));
         elseif (a2 == 'sample') then say(a3 == 'off' and act.sampler(false) or act.sampler(true, args[3]));
         elseif (a2 == 'addons') then
@@ -665,8 +666,8 @@ function X.new(host, N)
         elseif (a2 == 'report') then say(act.report());
         elseif (a2 == 'bench') then say(a3 == 'stop' and bench.stop() or act.bench(args[3]));
         elseif (a2 == 'mark') then mark((line or ''):match('^%S+%s+%S+%s+(.+)$') or 'unnamed');
-        else say(('/xiperf (or /xp)%s; /xp on, off, status, report, bench, priority, encoder, compression, reuse, blocks, glare, buffers, net, sse, pads, sample, profile, addons, mark%s.')
-            :format(host.name == 'ashita' and ' opens the settings' or '', host.name == 'ashita' and ', update' or '')); end
+        else say(('%s (or %s)%s; %s on, off, status, report, bench, priority, encoder, compression, reuse, blocks, glare, buffers, net, sse, pads, sample, profile, addons, mark%s.')
+            :format((XP:gsub('xp$', 'xiperf')), XP, host.name == 'ashita' and ' opens the settings' or '', XP, host.name == 'ashita' and ', update' or '')); end
         return true;
     end
 

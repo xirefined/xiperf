@@ -14,6 +14,7 @@ Nothing on disk is changed, and every fix can be switched off.
 - Steadier frame rates in towns full of street lamps
 - Smoother crowds on AMD processors
 - No hitch every second and a half while the gamepad set in the game's settings is unplugged or switched off
+  (0.1 to 0.4 s each time as measured on Windower; on Ashita the same searches cost under 17 ms a frame)
 - Fewer stutters while other programs are busy: the game runs before them (CPU priority, above normal by default)
 - A fix for a rare crash with DXVK on zone changes (the game's saved graphics states pointing at freed memory)
 - A benchmark (`/xp bench`) that shows what xiperf does on your PC: a minute of the same scene, with the fixes on and
@@ -111,8 +112,8 @@ Other addons and plugins:
 
 - **Nothing happens after `/addon load xiperf`:** check the folder is `addons\xiperf` (not `addons\xiperf\xiperf`
   or `addons\xiperf-main`).
-- **"xiperf-<version>.dll is missing" (or it won't load):** your antivirus may have removed it. Restore it and add
-  an exception for `addons\xiperf`.
+- **"xiperf-<version>.dll is missing" (on Windower, "xiperf-<version>-windower.dll is missing"), or it won't load:**
+  your antivirus may have removed it. Restore it and add an exception for `addons\xiperf`.
 - **A fix says it did not take, after a game update:** most updates don't stop xiperf, since each fix finds the game
   code it needs wherever an update moves it. When one does, that fix stays off and the game runs as it would without
   it, until a new xiperf release. Please report it (below).
