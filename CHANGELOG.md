@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Windower: xiperf changes the game only on the thread that draws.** Windower runs its addons on a thread of their
+  own, and xiperf patched the game's code and hooked its graphics device from there while the game drew: the game
+  could crash in the graphics driver as xiperf loaded. Every switch now waits for the next frame and is made on the
+  game's drawing thread, as on Ashita.
+- Windower: the addon test (`//xp addons`) and the benchmark measured the CPU time of Windower's Lua thread (about 0)
+  in place of the game thread's. They measure the game thread now.
+- For contributors: TECHNICAL.md says why the state-block guard has nothing to hold on Windower.
 - For contributors: releases are made now and then, not with every change. Between releases the version is the last
   release and one more number (2.49.1), and each change adds its lines here; `tools/cut.py` makes a release, and
   `release.sh` packs only a release (TECHNICAL.md, Releases).

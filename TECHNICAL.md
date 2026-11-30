@@ -179,7 +179,10 @@ recaptured, and lets go of them when it is deleted (all of them when the guard i
   of blocks never seen made (tokens 2, 4, 5, 7, 8, 11, 12 and 14), against about 330 all-state blocks made and
   deleted a second. So after such an apply the whole mirror is only marked not known. A slot not known is read back from the device (`GetTexture`, `GetStreamSource`, `GetIndices`) when a block
   saves it, then held like any other. The mirror starts not known when the guard is turned on. A recapture of a block
-  not seen made holds every slot. The blocks made before xiperf loaded stay unguarded: what they saved is not known. Windows' d3d8 also puts its own setters back over the slots at `EndStateBlock`:
+  not seen made holds every slot. The blocks made before xiperf loaded stay unguarded: what they saved is not known.
+  On Windower the device xiperf hooks sees no all-state blocks made at all (none in 36 zone changes, 2026-11-29,
+  against about 1,000 in a few minutes on Ashita): the blocks it applies were all made before addons loaded and are
+  never recaptured, so the guard has nothing to hold there. Windows' d3d8 also puts its own setters back over the slots at `EndStateBlock`:
   xiperf's are put back after it.
 - **The counts the game sees** are unchanged: `AddRef` and `Release` of each kind of object held (its vtable, hooked
   the first time one is held: 2D textures, vertex buffers, index buffers, at most six kinds) return the count less
@@ -419,6 +422,14 @@ the function, and check it is found once (`xi_find`; a byte-pattern search over 
 - **The Windower DLL** is the same C, plus the module, linked against Windower's `LuaCore.dll` (which exports the Lua
   5.1 API) by an import library made at build time from `src/windower/luacore.def`; nothing of Windower's is in the
   repository. Windower loads it with `package.loadlib(<dll>, 'luaopen_xiperf')`, by its versioned name.
+- **The render thread** (Windower): Windower runs its addons' Lua on a thread of its own while the game draws, and
+  the game's device is not made for two threads. So the module makes every switch (each patch of the game's code, each
+  hook into the device's vtables, each letting go of device objects), the profile's start and end, and `thread_ms` at
+  the next `Present`, on the thread that draws, while the Lua waits. A `Present` hook of its own goes on top for the
+  call and comes off after it. When another hook went over it meanwhile, it is left in, passing through, and never put
+  in twice. With no frame in 300 ms the call is made on the Lua thread: then nothing is drawing (Windower holds the game
+  while it loads or unloads an addon). `thread_ms` on the render thread is what lets the addon test and the benchmark
+  measure the game thread on Windower; on the Lua thread they read about 0.
 - **The device without a loader** (`xi_device`, the suite's shared `src/xi_find.h`, behind `src/device.c`'s export): Ashita hands its addons the Direct3D device; Windower does not.
   The game keeps its graphics object in a global, its `IDirect3DDevice8` at +0x0C (the global is read before 1595 of
   the game's device calls in 2026-11-12's FFXiMain.dll: 748 SetRenderState, 706 SetTextureStageState, 111
