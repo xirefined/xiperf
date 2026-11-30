@@ -21,8 +21,10 @@ form there too.
 - **The addon** is Lua: edit it in Ashita's folder or copy it there, then `/addon reload xiperf`.
 - **The DLL:** `bash build.sh --no-test` on Linux or WSL (needs gcc-mingw-w64-i686, python3, luajit). TECHNICAL.md says what else a full build takes.
 - **Tests:** `bash tests/run.sh` (LuaJIT). GitHub runs them and the DLL build on every pull request.
-- A pull request says what it fixes or does better, how it was checked, and the lines for the changelog. AI-written code is accepted if it is stated
-  and has been run.
+- A pull request says what it fixes or does better and how it was checked, and adds its lines at the end of `## Unreleased` in
+  CHANGELOG.md. AI-written code is accepted if it is stated and has been run.
+- **Releases** are made now and then by the maintainer, not with each change; between them the version has one more number
+  (2.49.1). How: [TECHNICAL.md](TECHNICAL.md#releases).
 
 ## Licence
 

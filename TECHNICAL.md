@@ -523,11 +523,36 @@ restarts).
   list changes xiperf cannot see, and could corrupt the game's object list.
 - **The ~53 ms waits in Clear**: DXVK synchronising with its command-stream thread. They need a change inside DXVK.
 
-## Release
+## Releases
+
+Changes land on main one at a time, each tested; players get them in releases, made now and then, so an update notice
+means something worth installing.
+
+- **A release** has two numbers: 2.50. Only `tools/cut.py` sets one.
+- **A build between releases** is the last release and one more number, which each change that lands raises: 2.49.1,
+  2.49.2. It is set in `addon/xiperf.lua` and `windower/xiperf/xiperf.lua` (`tests/test_windower.lua` checks they
+  match). The DLLs are named by it (`xiperf-2.49.1.dll`), so every build has its own file name; the addon removes
+  older ones at load, whatever their number of parts. Versions sort as numbers (2.49 < 2.49.1 < 2.50), and the update
+  check compares them so, so a build never says a release is out unless a newer one is.
+- **Each change** adds its lines at the end of `## Unreleased`, at the top of `CHANGELOG.md`: what it does for a
+  player, or `- For contributors:` for what only contributors see.
+
+Making one:
+
+```
+py -3 tools/cut.py [--major | --version X] [--dry-run]
+```
+
+It stops if the tree has changes or `## Unreleased` is empty; picks the release (2.49.x gives 2.50; `--major` 3.0;
+`--version` any newer one); renames `## Unreleased` to `## 2.50 (<date>)`; sets the version in both entry files; runs
+`bash build.sh --force` in WSL (and puts every file back if a test fails); commits `2.50: release` and tags `v2.50`
+(annotated). It pushes nothing. Then, from a fresh clone at the tag:
 
 ```
 bash release.sh [unpacked FFXiMain image]
 ```
 
-Builds and tests, then packs `build/release/xiperf-<version>.zip` (`addons/xiperf/`: the two Lua files, the DLL,
-`LICENSE`, this README), the file to attach to a GitHub release tagged `v<version>`.
+It refuses a build version, a version without its `CHANGELOG.md` section, and lines left under `## Unreleased`; then
+it builds and tests, and packs `build/release/xiperf-<version>.zip` (Ashita's: `addons/xiperf/` with the Lua files and
+the DLL) and `xiperf-<version>-windower.zip` (the files `windower/MANIFEST` lists), each with `LICENSE`, the README,
+this file, the changelog and `docs/`. Publishing the tag and the release is the maintainer's.

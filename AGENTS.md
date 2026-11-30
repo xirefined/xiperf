@@ -20,7 +20,10 @@ An [Ashita v4](https://www.ashitaxi.com/) and [Windower 4](https://www.windower.
 1. Work on a branch. Check `git status` first, and leave uncommitted work that is not yours alone.
 2. Follow the style of the code around it (comment density, names, idiom). Comments say why.
 3. Check it (below), and in the game where it can be seen. State what was checked and what could not be.
-4. `CHANGELOG.md` and the version are set by the maintainer on merging: put the lines in the pull request.
+4. Add the change's lines at the end of `## Unreleased` in `CHANGELOG.md` (what it does for a player; `- For contributors:`
+   for the rest), and raise the build number: the last number of the version in `addon/xiperf.lua` and
+   `windower/xiperf/xiperf.lua` (2.49.1 to 2.49.2; after release 2.50, 2.50.1). Releases are made only when the
+   maintainer asks (`tools/cut.py`, TECHNICAL.md "Releases").
 
 ## Checks
 
@@ -51,7 +54,7 @@ GitHub runs the checks marked anyone, and refuses game files and built files. In
 - Commit or share anything of Square Enix's, a capture, or a built file.
 - Write to the game's files, or automate play on the live servers. Game input is for a private test server only.
 - Put anyone's name, e-mail, path or chat in the repo. `/xp report` strips them.
-- Rewrite history, push, publish or make releases.
+- Rewrite history, push or publish; make a release only when the maintainer asks for one.
 - Say something works that was not run.
 
 ## Pitfalls

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- For contributors: releases are made now and then, not with every change. Between releases the version is the last
+  release and one more number (2.49.1), and each change adds its lines here; `tools/cut.py` makes a release, and
+  `release.sh` packs only a release (TECHNICAL.md, Releases).
+
 ## 2.49 (2026-11-29)
 
 - **The CPU priority takes on Ashita.** Ashita hooks Windows' SetPriorityClass in the game's process, and its hook
