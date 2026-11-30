@@ -5,7 +5,7 @@
 * vertex buffer, and textures reused instead of made anew (fewer small hitches walking). Also records where the game
 * is stuck during long frames (stalls.log in this folder) and profiles whole frames.
 * Loads xiperf-<version>.dll from this addon's folder (versioned: a running game keeps the old DLL loaded; older
-* ones are removed at load). Source and releases: https://github.com/petreman/xiperf (MIT licence).
+* ones are removed at load). Source and releases: https://github.com/xirefined/xiperf (MIT licence).
 *
 * Every command also answers to /xp (e.g. /xp, /xp profile).
 *
@@ -60,7 +60,7 @@ addon.name      = 'xiperf';
 addon.author    = 'petreman';
 addon.version   = '2.44';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU, textures reused, a stall sampler and a profiler.';
-addon.link      = 'https://github.com/petreman/xiperf';
+addon.link      = 'https://github.com/xirefined/xiperf';
 
 require 'common';
 local chat   = require 'chat';
@@ -115,7 +115,7 @@ function host.report(lines) return report.run({ name = 'xiperf', version = addon
 local A = nil;   -- (the addon, once its DLL is loaded)
 
 ashita.events.register('load', 'load_cb', function ()
-    update.start('petreman/xiperf');
+    update.start('xirefined/xiperf');
     local N, err = native.load(dir .. '\\' .. host.dll_name);
     if (N == nil) then   -- (what a player can do about it: the file missing, or there and refused by Windows)
         local f = io.open(dir .. '\\' .. host.dll_name, 'rb');

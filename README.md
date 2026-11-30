@@ -28,7 +28,7 @@ Nothing on disk is changed, and every fix can be switched off.
 
 ### Ashita
 
-1. Download `xiperf-<version>.zip` from [Releases](https://github.com/petreman/xiperf/releases) (not the green
+1. Download `xiperf-<version>.zip` from [Releases](https://github.com/xirefined/xiperf/releases) (not the green
    Code button).
 2. Extract it into your Ashita folder: the one with `ashita-cli.exe`, `addons` and `scripts` in it (on HorizonXI:
    `HorizonXI\Game`). It lands in `addons\xiperf`.
@@ -36,7 +36,7 @@ Nothing on disk is changed, and every fix can be switched off.
 
 ### Windower
 
-1. Download `xiperf-<version>-windower.zip` from [Releases](https://github.com/petreman/xiperf/releases).
+1. Download `xiperf-<version>-windower.zip` from [Releases](https://github.com/xirefined/xiperf/releases).
 2. Extract it into your Windower folder: the one with `Windower.exe` and `addons` in it. It lands in
    `addons\xiperf`.
 3. In game: `//lua load xiperf`. To load it every time, add `lua load xiperf` to `Windower\scripts\init.txt`.
@@ -117,7 +117,7 @@ Other addons and plugins:
   it, until a new xiperf release. Please report it (below).
 - **Running out of memory in crowded areas:** turn texture compression on (`/xp compression on`).
 - **Linux/Wine:** untested.
-- **A problem to report:** type `/xp report`, open a [new issue](https://github.com/petreman/xiperf/issues/new/choose)
+- **A problem to report:** type `/xp report`, open a [new issue](https://github.com/xirefined/xiperf/issues/new/choose)
   and paste it (it's on the clipboard, and in `addons\xiperf\report.txt`). It holds the versions, your graphics setup
   and each fix's state, and no paths or names.
 
@@ -128,7 +128,7 @@ Other addons and plugins:
 
 ## Contributing
 
-Reports, ideas and fixes are welcome: see CONTRIBUTING.md in the [repository](https://github.com/petreman/xiperf/blob/main/CONTRIBUTING.md).
+Reports, ideas and fixes are welcome: see CONTRIBUTING.md in the [repository](https://github.com/xirefined/xiperf/blob/main/CONTRIBUTING.md).
 
 ## Credits and licence
 

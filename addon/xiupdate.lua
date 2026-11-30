@@ -11,7 +11,7 @@
 * for the check). The answer is kept in config\addons\<addon>\update.txt with the on/off switch.
 *
 *   local update = require 'xiupdate';
-*   update.start('petreman/xihdui');      -- in the load event
+*   update.start('xirefined/xihdui');      -- in the load event
 *   update.step();                        -- in d3d_present
 *   update.command(args, say)             -- for '/<addon> update [on|off|now]'; true when it was handled
 --]]

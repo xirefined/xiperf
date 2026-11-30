@@ -281,7 +281,7 @@ function M.run(o)
     local copied = okg and imgui.SetClipboardText ~= nil and pcall(imgui.SetClipboardText, text);
     local where = copied and saved and 'copied to the clipboard and saved to report.txt in the addon\'s folder'
         or copied and 'copied to the clipboard' or saved and 'saved to report.txt in the addon\'s folder' or 'could not be saved';
-    return ('Report %s. Paste it into a new issue at github.com/petreman/%s/issues (nothing is sent by itself; it holds no paths or names).')
+    return ('Report %s. Paste it into a new issue at github.com/xirefined/%s/issues (nothing is sent by itself; it holds no paths or names).')
         :format(where, o.name);
 end
 
