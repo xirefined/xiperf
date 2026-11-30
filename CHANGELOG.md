@@ -13,12 +13,6 @@
 - The profile (`/xp profile`) and the stall log sample the thread that draws the game, whichever thread the command
   came on. On Ashita a profile could sample a thread that only waited the whole run (100% in one wait) while the
   game drew on another. Its report says which thread asked for it, and whether that one draws.
-- **Ashita: xiperf changes the game only on the thread that draws**, as on Windower since 2.50. Ashita loads, unloads
-  and runs commands on another thread than the one drawing (seen 2026-11-30: a profile asked for from thread 42716,
-  the game drawing on 35420), and each switch patches the game's code or hooks its graphics device. The fixes now go
-  on at the first frame after loading, a command is made at the next frame (its reply comes a frame later), and the
-  unload is handed to the DLL, which makes it at its next frame. A reload settles a waiting unload first, of this
-  version or another.
 - (2.50.4 was a test build only.)
 
 ## 2.50 (2026-11-30)
@@ -37,6 +31,11 @@
 - For contributors: CONTRIBUTING.md and AGENTS.md name all seven of the suite, and AGENTS.md lists the tools.
 - For contributors: a pushed release tag makes the GitHub release (`.github/workflows/release.yml`, the suite's shared
   workflow), built and packed by release.sh on GitHub's runner.
+- **Ashita: xiperf changes the game only on the thread that draws**, as on Windower. Ashita loads, unloads and runs
+  commands on another thread than the one drawing (seen 2026-11-30: a command on thread 42716, the game drawing on
+  35420), and each switch patches the game's code or hooks its graphics device. The fixes now go on at the first frame
+  after loading, a command is made at the next frame (its reply comes a frame later), and the unload is handed to the
+  DLL, which makes it at its next frame. A reload settles a waiting unload first, of this version or another.
 
 ## 2.49 (2026-11-29)
 
