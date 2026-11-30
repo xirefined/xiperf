@@ -1,0 +1,70 @@
+# The GitHub release for a pushed tag vX.Y.Z: the repo's own release script builds and packs it on GitHub's runner,
+# and the release is made from that: named "<mod> X.Y.Z", its notes the "## X.Y.Z (date)" section of CHANGELOG.md,
+# the zips and SHA256SUMS.txt attached. The same file in every xirefined repo (xihdui's tools/suite.py keeps it so:
+# change it there). The release step itself (the changelog, the version, the tag) is made locally first; see
+# CONTRIBUTING.md or TECHNICAL.md.
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+env:
+  # every release is marked a pre-release while this is true; false makes them full releases
+  PRERELEASE: 'true'
+  # tells the release script it runs on GitHub: what needs the player's game files (tests against the game's code) is
+  # skipped there; it ran at the local release step
+  XIREFINED_CI: '1'
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-i686 luajit
+      # (whether the version is a release and not a build between releases is the release script's to say: the number
+      # of parts a release has differs between repos)
+      - name: The tag is a version
+        id: ver
+        run: |
+          tag="$GITHUB_REF_NAME"; ver="${tag#v}"
+          echo "$ver" | grep -qE '^[0-9]+(\.[0-9]+)+$' || { echo "$tag: a release tag is v and the version"; exit 1; }
+          echo "ver=$ver" >> "$GITHUB_OUTPUT"
+          echo "mod=${GITHUB_REPOSITORY#*/}" >> "$GITHUB_OUTPUT"
+      - name: Build and pack (the repo's release script)
+        run: |
+          if [ -f tools/release.sh ]; then bash tools/release.sh; else bash release.sh; fi
+      - name: The zips, their SHA-256 and the notes
+        env:
+          VER: ${{ steps.ver.outputs.ver }}
+        run: |
+          cd build/release
+          ls *.zip >/dev/null 2>&1 || { echo "the release script made no zip"; exit 1; }
+          for z in *.zip; do
+            case "$z" in *-"$VER".zip|*-"$VER"-windower.zip) ;; *) echo "$z is not version $VER's"; exit 1;; esac
+          done
+          sha256sum *.zip > SHA256SUMS.txt
+          python3 - "$VER" > release-notes.md <<'EOF'
+          import re, sys
+          ver = sys.argv[1]
+          t = open('../../CHANGELOG.md', encoding='utf-8').read().replace('\r\n', '\n')
+          m = re.search(r'^## %s \([^)]*\)[ \t]*$' % re.escape(ver), t, re.M)
+          if not m: sys.exit('CHANGELOG.md has no "## %s (date)" section' % ver)
+          n = re.search(r'^## ', t[m.end():], re.M)
+          print(t[m.end():m.end() + n.start() if n else len(t)].strip())
+          print('\n**SHA-256**\n\n```\n' + open('SHA256SUMS.txt').read().strip() + '\n```')
+          EOF
+          cat release-notes.md
+      - name: The GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VER: ${{ steps.ver.outputs.ver }}
+          MOD: ${{ steps.ver.outputs.mod }}
+        run: |
+          cd build/release
+          pre=; [ "$PRERELEASE" = true ] && pre=--prerelease
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag $pre \
+            --title "$MOD $VER" --notes-file release-notes.md *.zip SHA256SUMS.txt

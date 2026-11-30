@@ -6,6 +6,8 @@
   release and one more number (2.49.1), and each change adds its lines here; `tools/cut.py` makes a release, and
   `release.sh` packs only a release (TECHNICAL.md, Releases).
 - For contributors: CONTRIBUTING.md and AGENTS.md name all seven of the suite, and AGENTS.md lists the tools.
+- For contributors: a pushed release tag makes the GitHub release (`.github/workflows/release.yml`, the suite's shared
+  workflow), built and packed by release.sh on GitHub's runner.
 
 ## 2.49 (2026-11-29)
 
