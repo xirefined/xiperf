@@ -1,7 +1,10 @@
 # xiperf
 
-Performance fixes for FINAL FANTASY XI on [Ashita v4](https://www.ashitaxi.com/) or [Windower 4](https://www.windower.net/): shorter loading freezes, fewer
-hitches, steadier frame rates in busy towns. Nothing on disk is changed, and every fix can be switched off.
+Performance fixes for FINAL FANTASY XI on [Ashita v4](https://www.ashitaxi.com/) or
+[Windower 4](https://www.windower.net/): shorter loading freezes, fewer hitches, steadier frame rates in busy towns.
+Nothing on disk is changed, and every fix can be switched off.
+
+<!-- screenshots: the maintainer adds them here (taken by hand; none generated) -->
 
 ## What you get
 
@@ -10,6 +13,7 @@ hitches, steadier frame rates in busy towns. Nothing on disk is changed, and eve
 - Sharper textures (with texture compression off, the default)
 - Steadier frame rates in towns full of street lamps
 - Smoother crowds on AMD processors
+- Fewer stutters while other programs are busy: the game runs before them (CPU priority, above normal by default)
 - A fix for a rare crash with DXVK on zone changes (the game's saved graphics states pointing at freed memory)
 - A benchmark (`/xp bench`) that shows what xiperf does on your PC: a minute of the same scene, with the fixes on and
   off in turn
@@ -39,51 +43,41 @@ hitches, steadier frame rates in busy towns. Nothing on disk is changed, and eve
 
 ## Update
 
-Extract the new zip over your `addons\xiperf` folder, then `/addon reload xiperf`. Your settings are kept (in
-`addons\xiperf\xiperf.cfg`).
+On Ashita, xiperf checks GitHub for a newer release once a day and says so in the chat when there is one (it only
+reads the version number; nothing is downloaded). `/xp update off` turns the check off.
 
-xiperf checks GitHub for a newer release once a day and says so in the chat when there is one (it only reads the
-version number; nothing is downloaded). `/xp update off` turns the check off.
+To update, extract the new zip over your `addons\xiperf` folder, then `/addon reload xiperf` (or `//lua reload xiperf`
+on Windower). Your settings are kept.
 
-## Use
+## Commands
 
 | Command | What it does |
 |---|---|
-| `/xp` | Opens the settings window |
-| `/xp status` | Says which fixes are on, in the chat log |
+| `/xiperf` or `/xp` | Opens the settings window |
+| `/xp status` | Says which fixes are on, and what each has done, in the chat log |
+| `/xp off`, `/xp on` | All of xiperf off for now (the game as without it), then back as it was |
+| `/xp priority normal`, `above` or `high` | The game's share of the CPU when other programs are busy |
 | `/xp bench` | Compares the game with xiperf's fixes on and off, for a minute |
 | `/xp compression on` or `off` | Texture compression on (fewer small hitches, softer) or off (the default: sharper) |
 | `/xp report` | Copies a bug report to the clipboard |
 
-`/xiperf` works in place of `/xp`. Every command: [docs/commands.md](docs/commands.md).
+Every command: [docs/commands.md](docs/commands.md).
 
-### On Windower
+On Windower, type `//xp` in place of `/xp`. There is no settings window there: every fix is a command
+(`//xp glare off`, `//xp status`), `//xp report` saves the bug report to `addons\xiperf\report.txt`, and there is no
+update check.
 
-Type `//xp` in place of `/xp`. There is no settings window: every fix is a command (`//xp glare off`, `//xp status`).
-`//xp report` saves the bug report to `addons\xiperf\report.txt` (attach it to the issue), and there is no update
-check. If Windower's MipmapFix plugin is loaded too, both work on textures; report anything that looks wrong with
-both on.
+## Settings
 
-## Troubleshooting
+- **Kept in** `addons\xiperf\xiperf.cfg`: texture compression (off by default), texture reuse (on), the state-block
+  guard (on) and the CPU priority (above normal). The other fixes are on at every load.
+- **The settings window** (`/xp`, Ashita only) has every fix with a short explanation, the stall log's threshold, the
+  CPU priority, a profile and the benchmark, and a live frame-rate readout.
+- **CPU priority:** above normal runs the game before other programs; high also before much of Windows, for when you
+  are playing; normal is the game's own.
 
-- **Nothing happens after `/addon load xiperf`:** check the folder is `addons\xiperf` (not `addons\xiperf\xiperf`
-  or `addons\xiperf-main`).
-- **"xiperf-<version>.dll is missing" (or it won't load):** your antivirus may have removed it. Restore it and add
-  an exception for `addons\xiperf`.
-- **A fix says it did not take, after a game update:** that fix stays off and the game runs as it would without it,
-  until a new xiperf release. Please report it (below).
-- **Running out of memory in crowded areas:** turn texture compression on (`/xp compression on`).
-- **A problem to report:** type `/xp report`, open a [new issue](https://github.com/petreman/xiperf/issues/new/choose)
-  and paste it (it's on the clipboard, and in `addons\xiperf\report.txt`). It holds the versions, your graphics setup
-  and each fix's state, and no paths or names.
+## Works with
 
-## Uninstall
-
-`/addon unload xiperf`, delete `addons\xiperf`, and remove the line from your Ashita script.
-
-## Notes
-
-- Most game updates don't stop xiperf: each fix finds the game code it needs wherever an update moves it.
 <!-- xirefined:load (the same in every xirefined README; xihdui's tools/suite.py checks it) -->
 - Works on its own, and with the rest of the suite: xihdui, ximap, xirange, xiperf, xiwide, imguiscale, xikeys. To load
   them all on Ashita, put these lines in your Ashita script in this order, xihdui first, right after `/load addons`
@@ -102,8 +96,35 @@ both on.
   On Windower, add `lua load xiperf`, `lua load xiwide`, `lua load xirange`, `lua load ximap` and `lua load xikeys`
   to `Windower\scripts\init.txt`. xihdui and imguiscale are Ashita only.
 <!-- /xirefined:load -->
-- Like every addon that changes the game, it's outside Square Enix's terms of service. Use at your own risk.
-- Linux/Wine: untested.
+
+Other addons and plugins:
+
+- **TrueFPS** (Ashita): used together with xiperf. TrueFPS sets the frame rate and keeps the game at normal speed;
+  xiperf's fixes work inside each frame. Neither changes what the other does.
+- **LimitBreak** (Ashita): raises the game's memory pool for HD texture packs, at the game's start. It changes
+  something xiperf doesn't touch; the two have not been tested together yet.
+- **MipmapFix** (Windower): both work on textures. Report anything that looks wrong with both on.
+- **FrameFix, PacketFlow, drawcull:** not tested with xiperf.
+
+## Troubleshooting
+
+- **Nothing happens after `/addon load xiperf`:** check the folder is `addons\xiperf` (not `addons\xiperf\xiperf`
+  or `addons\xiperf-main`).
+- **"xiperf-<version>.dll is missing" (or it won't load):** your antivirus may have removed it. Restore it and add
+  an exception for `addons\xiperf`.
+- **A fix says it did not take, after a game update:** most updates don't stop xiperf, since each fix finds the game
+  code it needs wherever an update moves it. When one does, that fix stays off and the game runs as it would without
+  it, until a new xiperf release. Please report it (below).
+- **Running out of memory in crowded areas:** turn texture compression on (`/xp compression on`).
+- **Linux/Wine:** untested.
+- **A problem to report:** type `/xp report`, open a [new issue](https://github.com/petreman/xiperf/issues/new/choose)
+  and paste it (it's on the clipboard, and in `addons\xiperf\report.txt`). It holds the versions, your graphics setup
+  and each fix's state, and no paths or names.
+
+## Uninstall
+
+`/addon unload xiperf`, delete `addons\xiperf`, and remove the line from your Ashita script (on Windower:
+`//lua unload xiperf`, delete `Windower\addons\xiperf`, and remove its line from `init.txt`).
 
 ## Contributing
 
@@ -111,5 +132,6 @@ Reports, ideas and fixes are welcome: see CONTRIBUTING.md in the [repository](ht
 
 ## Credits and licence
 
-MIT ([LICENSE](LICENSE)). The code is written with AI (Claude, by Anthropic) and tested in game. No third-party code. How it works and how to build it: [TECHNICAL.md](TECHNICAL.md). Changes:
-[CHANGELOG.md](CHANGELOG.md).
+MIT ([LICENSE](LICENSE)). The code is written with AI (Claude, by Anthropic) and tested in game. No third-party code.
+Like every addon that changes the game, it's outside Square Enix's terms of service; use at your own risk. How it
+works and how to build it: [TECHNICAL.md](TECHNICAL.md). Changes: [CHANGELOG.md](CHANGELOG.md).
