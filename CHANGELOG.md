@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.45 (2026-11-29)
+
+- Links, the update check and the bug report point at the xirefined organisation on GitHub
+  (github.com/xirefined/xiperf).
+
 ## 2.44 (2026-11-29)
 
 - The suite's shared code in place of xiperf's own copies: the hook chain (`xi_chain.c`) and the game-code and
