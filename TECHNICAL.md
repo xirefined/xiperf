@@ -461,6 +461,18 @@ the function, and check it is found once (`xi_find`; a byte-pattern search over 
   in twice. With no frame in 300 ms the call is made on the Lua thread: then nothing is drawing (Windower holds the game
   while it loads or unloads an addon). `thread_ms` on the render thread is what lets the addon test and the benchmark
   measure the game thread on Windower; on the Lua thread they read about 0.
+- **The render thread** (Ashita): Ashita runs an addon's load, unload and commands on the thread the command came on,
+  while another thread draws (2026-11-30: a profile asked for from thread 42716, the game drawing on 35420; the
+  profile's report says which asked and which draws). Its `d3d_present` event comes on the thread that draws, so the
+  entry file (`addon/xiperf.lua`) makes everything that switches there: `A.load` at the first frame after loading, and
+  a command queued and made at the next frame (blocked at once, its reply a frame later). The settings window is drawn
+  there already. Waiting for the frame, as Windower's module does, could hold forever: the waiting thread holds the
+  addon's Lua, and Ashita's Present runs the addon's `d3d_present` (that same Lua) before reaching the device. So the
+  unload is handed to the DLL instead (`src/later.c`, `xiperf_unload_later`): it stays loaded (pinned), puts a
+  `Present` hook of its own on the device and makes every switch off there at the next frame, with no one waiting,
+  then takes the hook out (left in, passing through, under another's hook; never put in twice). A load settles a
+  waiting unload at its first frame (`xiperf_unload_settle`), this DLL's and any other `xiperf-*.dll`'s in the game
+  (a reload to another version loads another DLL, whose fixes the old one's late unload would otherwise undo).
 - **The device without a loader** (`xi_device`, the suite's shared `src/xi_find.h`, behind `src/device.c`'s export): Ashita hands its addons the Direct3D device; Windower does not.
   The game keeps its graphics object in a global, its `IDirect3DDevice8` at +0x0C (the global is read before 1595 of
   the game's device calls in 2026-11-12's FFXiMain.dll: 748 SetRenderState, 706 SetTextureStageState, 111

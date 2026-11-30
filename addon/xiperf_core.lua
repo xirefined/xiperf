@@ -564,9 +564,12 @@ function X.new(host, N)
         say(('on: %s; stall log over 50 ms. %s'):format(table.concat(said, ', '), host.settings_hint or ''));
     end
 
-    function A.unload()
+    -- later: the DLL's switches handed to the next frame (Ashita: an unload comes on the command's thread, not the
+    -- one drawing; the DLL stays loaded and does them at its next Present)
+    function A.unload(later)
         if (at.running) then at.stop(); end   -- (the addon out is loaded back)
         if (bench.running) then bench.stop(); end
+        if (later and N.unload_later ~= nil) then N.unload_later(); return; end
         N.sampler_stop();
         N.profile_unhook();  -- (a profile under way: its hooks out; its thread ends by itself)
         N.uncompressed(false);

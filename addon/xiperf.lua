@@ -61,7 +61,7 @@
 
 addon.name      = 'xiperf';
 addon.author    = 'petreman';
-addon.version   = '2.50.3';
+addon.version   = '2.50.5';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU, textures reused, a stall sampler and a profiler.';
 addon.link      = 'https://github.com/xirefined/xiperf';
 
@@ -116,6 +116,15 @@ end
 function host.report(lines) return report.run({ name = 'xiperf', version = addon.version, dir = dir, lines = lines }); end
 
 local A = nil;   -- (the addon, once its DLL is loaded)
+local NV = nil;  -- (its DLL's functions)
+
+-- Everything that switches a fix is made on the thread that draws (d3d_present). Ashita runs load, unload and
+-- commands on the thread the command came on, while another thread draws (a profile, 2026-11-30: 42716 asking, 35420
+-- drawing), and a switch patches the game's code or hooks the device's vtables. So the fixes go on at the first frame,
+-- commands wait for the next one, and the unload is handed to the DLL (it stays loaded), which makes it at its next
+-- Present.
+local started = false;   -- (A.load made, at the first frame)
+local queued = {};       -- (commands waiting for the next frame: { args, line })
 
 ashita.events.register('load', 'load_cb', function ()
     update.start('xirefined/xiperf');
@@ -131,17 +140,28 @@ ashita.events.register('load', 'load_cb', function ()
         return;
     end
     A = core.new(host, N);
-    A.load();
+    NV = N;
 end);
 
 ashita.events.register('unload', 'unload_cb', function ()
-    if (A ~= nil) then A.unload(); end
+    if (A ~= nil and started) then A.unload(true); end
 end);
 
 local ui_env = nil;   -- (made once, the addon there)
 ashita.events.register('d3d_present', 'present_cb', function ()
     update.step();
     if (A == nil) then return; end
+    if (not started) then
+        started = true;
+        NV.unload_settle();   -- (a reload: the old unload, if its frame has not come yet, made first)
+        A.load();
+    end
+    if (#queued > 0) then
+        local q = queued; queued = {};
+        for _, c in ipairs(q) do
+            if (not A.command(c[1], c[2])) then ui.open[1] = not ui.open[1]; end
+        end
+    end
     A.frame(ui.open[1]);
     ui_env = ui_env or { st = A.st, known = A.known, act = A.act, live = A.live, prof = A.prof, at = A.at, bench = A.bench, version = addon.version };
     ui.render(imgui, ui_env);
@@ -156,5 +176,5 @@ ashita.events.register('command', 'command_cb', function (e)
     local a2 = (args[2] or ''):lower();
     if (update.command({ a2, args[3] and (args[3] or ''):lower() }, say)) then return; end   -- '/xp update [on|off|now]' (works without the DLL)
     if (A == nil) then say('xiperf\'s DLL is not loaded.'); return; end
-    if (not A.command(args, e.command)) then ui.open[1] = not ui.open[1]; end
+    queued[#queued + 1] = { args, e.command };   -- (made at the next frame, on the thread that draws)
 end);

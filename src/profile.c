@@ -27,6 +27,7 @@ int xp_looks_like_return(uint32_t v);
 
 static volatile DWORD g_prof_tid;            /* the game thread */
 DWORD xp_game_tid(void);                      /* xiperf.c: the thread that draws */
+static volatile DWORD g_prof_caller;          /* the thread the profile was asked from (a command's) */
 static volatile LONG g_prof_busy;
 static char g_prof_path[MAX_PATH]; static DWORD g_prof_ms;
 
@@ -431,7 +432,9 @@ static DWORD WINAPI prof_thread(void *unused) {
     InterlockedExchange(&g_unhook, 1);
     Sleep(20);                                      /* (a hook call under way finishes its sums) */
     double wall = (GetTickCount() - start) / 1000.0;
-    fprintf(f, "xiperf profile: %d samples of thread %lu over %.1f s (%d failed)\n\nthreads, CPU over the run:\n", n, (unsigned long)g_prof_tid, wall, nfail);
+    fprintf(f, "xiperf profile: %d samples of thread %lu over %.1f s (%d failed)\n", n, (unsigned long)g_prof_tid, wall, nfail);
+    fprintf(f, "asked for from thread %lu%s\n\nthreads, CPU over the run:\n", (unsigned long)g_prof_caller,
+            g_prof_caller == g_prof_tid ? " (the one that draws)" : " (not the one that draws)");
     for (int i = 0; i < nt; i++) {
         double pc = (cpu(ths[i]) - t0[i]) / 1e7 / wall * 100;
         if (pc >= 1) fprintf(f, "  %6lu %5.1f%%%s\n", (unsigned long)tids[i], pc, tids[i] == g_prof_tid ? "  (game)" : "");
@@ -718,6 +721,7 @@ EXPORT int xiperf_profile_busy(void) { return g_prof_busy != 0; }
 EXPORT int xiperf_profile(const char *path, int ms, void *dev) {
     if (InterlockedExchange(&g_prof_busy, 1)) return -1;
     g_prof_tid = xp_game_tid();                    /* the thread that draws, not a command's (Ashita) */
+    g_prof_caller = GetCurrentThreadId();
     tex_hooks_on(dev);                              /* (on the game thread: before any frame of the run) */
     strncpy(g_prof_path, path, MAX_PATH - 1); g_prof_ms = ms < 500 ? 500 : ms > 60000 ? 60000 : ms;
     HANDLE h = CreateThread(NULL, 0, prof_thread, NULL, 0, NULL);
