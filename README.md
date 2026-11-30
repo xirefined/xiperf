@@ -93,8 +93,8 @@ update check.
   /addon load xikeys
   ```
 
-  On Windower, add `lua load xiperf`, `lua load xiwide`, `lua load xirange`, `lua load ximap` and `lua load xikeys`
-  to `Windower\scripts\init.txt`. xihdui and imguiscale are Ashita only.
+  On Windower, add `lua load xihdui`, `lua load xiperf`, `lua load xiwide`, `lua load xirange`, `lua load ximap` and
+  `lua load xikeys` to `Windower\scripts\init.txt`, in that order. imguiscale is Ashita only.
 <!-- /xirefined:load -->
 
 Other addons and plugins:
