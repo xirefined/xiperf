@@ -25,11 +25,12 @@ local fakeC = setmetatable({
 local sample_ms, uncomp_calls = nil, 0;
 local sbguard_on = nil;   -- (the state-block guard, as the addon last set it)
 local prio = nil;         -- (the priority level the addon last asked for: 0 as it was, 1 normal, 2 above, 3 high)
+local held = false;       -- (a Windows job holds the game's priority: set, but not changed)
 local glare_on = false;   -- (the benchmark's test: the game is 1 ms slower a frame with the glare fix off)
 local libfake = setmetatable({ xiperf_thread_ms = function () return cpu_ms; end, xiperf_install = function () return 1; end,
     xiperf_uncompressed = function () uncomp_calls = uncomp_calls + 1; return 1; end, xiperf_glare = function (_, on) glare_on = on == 1; return 1; end, xiperf_vb = function () return 1; end,
     xiperf_net = function () return 1; end, xiperf_texpool = function () return 1; end,
-    xiperf_sbguard = function (_, on) sbguard_on = on == 1; return 1; end, xiperf_priority = function (l) prio = l; return 1; end, xiperf_sampler_start = function (_, ms) sample_ms = ms; return 1; end,
+    xiperf_sbguard = function (_, on) sbguard_on = on == 1; return 1; end, xiperf_priority = function (l) prio = l; return held and -1 or 1; end, xiperf_priority_held = function () return held and 5 or 0; end, xiperf_sampler_start = function (_, ms) sample_ms = ms; return 1; end,
     xiperf_profile_busy = function () return 0; end, xiperf_now = function () return clock_us / 1e6; end }, { __index = function () return function () return 0; end; end });
 package.loaded.ffi = setmetatable({ cdef = function () end, load = function () return libfake; end, C = fakeC, cast = function (_, v) return v; end },
     { __index = realffi });
@@ -128,6 +129,14 @@ cmd('/xp priority fast');
 check(prio == 3 and said[#said]:find('takes normal, above or high', 1, true) ~= nil, '/xp priority fast refused, nothing changed: ' .. said[#said]);
 cmd('/xp priority');
 check(said[#said]:find('is high', 1, true) ~= nil, '/xp priority says what it is: ' .. said[#said]);
+-- a job holding the game's priority (2.49): said so, nothing changed or remembered
+held = true;
+cmd('/xp priority above');
+pf = io.open(tmp .. '/xiperf.cfg', 'r'); pt = pf and pf:read('*a') or ''; if (pf) then pf:close(); end
+check(said[#said]:find('Windows keeps', 1, true) ~= nil and pt:find('priority=high', 1, true) ~= nil, '/xp priority above, held by a job: said, not remembered: ' .. said[#said] .. ' / ' .. pt);
+cmd('/xp priority');
+check(said[#said]:find('Windows keeps', 1, true) ~= nil, '/xp priority while held says so: ' .. said[#said]);
+held = false;
 -- /xp sample with no number keeps the threshold last set
 cmd('/xp sample 80'); cmd('/xp sample off'); cmd('/xp sample');
 check(sample_ms == 80, '/xp sample without a number keeps the last threshold: ' .. tostring(sample_ms));

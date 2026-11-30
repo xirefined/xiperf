@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.49 (2026-11-29)
+
+- **The CPU priority takes on Ashita.** Ashita hooks Windows' SetPriorityClass in the game's process, and its hook
+  takes the call without changing the priority: from 2.38 on, xiperf said "above normal" while the game ran at
+  normal, on every Ashita client. When the priority does not change, xiperf now sets it one layer down
+  (NtSetInformationProcess, which SetPriorityClass itself calls) and checks it took.
+- When nothing can change it (a game started inside a Windows job that fixes its priority), `/xp priority` says so,
+  and nothing is remembered. The report names the module of any hook in front of SetPriorityClass.
+- (2.46 to 2.48 were test builds only.)
+
 ## 2.45 (2026-11-29)
 
 - Links, the update check and the bug report point at the xirefined organisation on GitHub

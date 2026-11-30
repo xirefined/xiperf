@@ -145,6 +145,17 @@ which get what is left. High goes further: Windows' own work at normal priority 
 playing, not for leaving the game running in the background. The class the process had before xiperf first set one
 is kept: unload and `/xp off` put it back, and `/xp on` sets the remembered one again.
 
+Both loaders hook `SetPriorityClass` in the game's process (Ashita in Ashita.dll, Windower in Hook.dll). Ashita's
+hook takes the call and leaves the class as it was, so from 2.38 to 2.45 the priority never took on Ashita, while
+`/xp priority` said it had (found 2026-11-29: `/xp report`'s "Windows says normal", base priority 8 from outside).
+Since 2.49 xiperf reads the class back after each change; when it did not change, xiperf sets it again with ntdll's
+`NtSetInformationProcess` (`ProcessPriorityClass`, what `SetPriorityClass` itself calls), past any hook in kernel32
+or KernelBase, and reads it back again. A job that fixes the priority class holds it whatever is called: then
+`/xp priority` says so and nothing is remembered. `xiperf_priority_held` gives what xiperf can tell (bits: 1 its own
+job fixes the class, 2 a jump at the start of `SetPriorityClass`, 4 the last change did not take), and
+`xiperf_priority_hook` names the module a hook's jump goes into, for the report. Tests: a job that fixes the class
+(the test run again inside one), and a hook placed in KernelBase that takes the call and does nothing.
+
 ### State-block guard
 
 `src/sbguard.c`. A Direct3D 8 state block saves the textures, vertex buffers and index buffer bound when it is

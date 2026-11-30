@@ -702,6 +702,9 @@ static int DiffsOnlyAt(const uint8_t* a, const uint8_t* b, size_t len, const uin
     return any;
 }
 
+// (the priority test's hook: takes SetPriorityClass and changes nothing, as Ashita's does)
+static BOOL WINAPI SwallowPriority(HANDLE h, DWORD c) { (void)h; (void)c; return TRUE; }
+
 int main(int argc, char** argv) {
     setvbuf(stdout, NULL, _IONBF, 0);   // (all of it shown, even if it crashes)
     atexit(CleanTemp);
@@ -721,6 +724,14 @@ int main(int argc, char** argv) {
     UncompFn uncomp = (UncompFn)GetProcAddress(m, "xiperf_uncompressed");
     if (!install || !uninstall || !encode || !uncomp) { printf("cannot load %s\n", argv[2]); return 2; }
     if (argc > 4 && !strcmp(argv[4], "glare")) return GlareTest(base, m);
+    // jobprio: run in a job that fixes the priority class (the priority test starts it so): 0 when xiperf says the
+    // class is held (-1, and priority_held 1) and the class stayed normal
+    if (argc > 4 && !strcmp(argv[4], "jobprio")) {
+        int (*prio)(int) = (int (*)(int))GetProcAddress(m, "xiperf_priority");
+        int (*held)(void) = (int (*)(void))GetProcAddress(m, "xiperf_priority_held");
+        int r = prio ? prio(3) : 9;
+        return (r == -1 && held && held() == 5 && GetPriorityClass(GetCurrentProcess()) == NORMAL_PRIORITY_CLASS) ? 0 : 10 + r;
+    }
     // check: on any game build (tools/unpack.py's image of the installed FFXiMain.dll), which fixes find their code,
     // and each that does goes in and comes out leaving the code exactly as it was. Exit 0 when all do.
     if (argc > 4 && !strcmp(argv[4], "check")) {
@@ -1041,6 +1052,56 @@ int main(int argc, char** argv) {
         ok = ok && prio(1) == 1 && GetPriorityClass(GetCurrentProcess()) == NORMAL_PRIORITY_CLASS && now() == 1;
         CHECK(ok, "priority: normal, above normal and high set and read back");
         CHECK(prio && prio(0) == 1 && GetPriorityClass(GetCurrentProcess()) == was, "priority: level 0 puts back the class the process had");
+        int (*held)(void) = (int (*)(void))GetProcAddress(m, "xiperf_priority_held");
+        CHECK(held && held() == 0, "priority: not held outside a job that fixes it");
+        // (2.49) in a job that fixes the priority class, SetPriorityClass succeeds and changes nothing: xiperf says so.
+        // This test, run again in such a job ("jobprio" above), started suspended so it is in the job from its start.
+        HANDLE job = CreateJobObjectA(NULL, NULL);
+        JOBOBJECT_BASIC_LIMIT_INFORMATION li = { 0 };
+        li.LimitFlags = JOB_OBJECT_LIMIT_PRIORITY_CLASS;
+        li.PriorityClass = NORMAL_PRIORITY_CLASS;
+        char line[3 * MAX_PATH + 64];
+        _snprintf(line, sizeof line, "\"%s\" \"%s\" \"%s\" %lx jobprio", argv[0], argv[1], argv[2], want);
+        STARTUPINFOA si = { sizeof si };
+        PROCESS_INFORMATION pi;
+        DWORD code = 99;
+        if (job && SetInformationJobObject(job, JobObjectBasicLimitInformation, &li, sizeof li)
+            && CreateProcessA(NULL, line, NULL, NULL, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+            if (AssignProcessToJobObject(job, pi.hProcess)) ResumeThread(pi.hThread); else TerminateProcess(pi.hProcess, 98);
+            WaitForSingleObject(pi.hProcess, 60000);
+            GetExitCodeProcess(pi.hProcess, &code);
+            CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+        }
+        if (job) CloseHandle(job);
+        if (code) printf("  (jobprio exit %lu)\n", code);
+        CHECK(code == 0, "priority: in a job that fixes the class, xiperf says it is held, and nothing changed");
+        // (2.49) a hook in front of SetPriorityClass that takes the call and changes nothing (as Ashita's does): xiperf
+        // sets the class one layer down, and names the hook's module
+        {
+            typedef int (*HookFn)(char*, int);
+            HookFn hook = (HookFn)GetProcAddress(m, "xiperf_priority_hook");
+            BYTE* at = (BYTE*)GetProcAddress(GetModuleHandleA("kernel32.dll"), "SetPriorityClass");
+            if (at && at[0] == 0xFF && at[1] == 0x25) at = **(BYTE***)(at + 2);   // (to KernelBase's)
+            BYTE saved[5];
+            DWORD old;
+            char name[96] = "";
+            int r = -9;
+            if (at && VirtualProtect(at, 5, PAGE_EXECUTE_READWRITE, &old)) {
+                memcpy(saved, at, 5);
+                at[0] = 0xE9; *(LONG*)(at + 1) = (LONG)((BYTE*)SwallowPriority - (at + 5));
+                FlushInstructionCache(GetCurrentProcess(), at, 5);
+                r = prio(2);
+                if (hook) hook(name, sizeof name);
+                memcpy(at, saved, 5);
+                FlushInstructionCache(GetCurrentProcess(), at, 5);
+                VirtualProtect(at, 5, old, &old);
+            }
+            CHECK(r == 2 && GetPriorityClass(GetCurrentProcess()) == ABOVE_NORMAL_PRIORITY_CLASS && now() == 2,
+                  "priority: past a hook that swallows SetPriorityClass, set one layer down");
+            CHECK(!_stricmp(name, "test.exe"), "priority: the hook's module named");
+            if (strcmp(name, "test.exe")) printf("  (hook named \"%s\", r %d)\n", name, r);
+            prio(0);
+        }
     }
     // stall sampler: a 150 ms "frame" spent in one function must be reported, with this exe as the caller
     {

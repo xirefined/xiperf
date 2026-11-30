@@ -30,6 +30,8 @@ ffi.cdef[[
     int xiperf_sbguard_unseen(char* out, int n);
     int xiperf_priority(int level);
     int xiperf_priority_now(void);
+    int xiperf_priority_held(void);
+    int xiperf_priority_hook(char* out, int n);
     int xiperf_vb(void* base, int on);
     void xiperf_vb_stats(double* out);
     int xiperf_sse(void* base, int on);
@@ -62,6 +64,8 @@ function M.load(path)
     function N.sbguard(on) return lib.xiperf_sbguard(on and device() or nil, b(on)); end
     function N.priority(level) return lib.xiperf_priority(level); end
     function N.priority_now() return lib.xiperf_priority_now(); end
+    function N.priority_held() return lib.xiperf_priority_held(); end
+    function N.priority_hook() local s = ffi.new('char[96]'); lib.xiperf_priority_hook(s, 96); return ffi.string(s); end
     function N.long_frames() return lib.xiperf_long_frames(); end
     function N.profile_busy() return lib.xiperf_profile_busy(); end
     -- (each stats' buffer made once: read at once by the caller, as the ffi buffers always were)

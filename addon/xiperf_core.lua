@@ -104,12 +104,27 @@ function X.new(host, N)
     local PRIORITY = { normal = 1, above = 2, high = 3 };
     local PRIORITY_SAID = { normal = 'normal, as other programs', above = 'above normal: before other programs',
         high = 'high: before other programs and much of Windows (for playing)' };
+    -- (2.49) when the last change was taken but the class stayed (bit 4; a hook in front of SetPriorityClass alone is
+    -- gone past, below it): what holds it, as far as xiperf can tell. Bits by arithmetic: Windower's Lua has no bit library.
+    local function held_by()
+        local w = N.priority_held();
+        if (math.floor(w / 4) % 2 ~= 1) then return nil; end
+        local at = ({ [0] = 'another level', 'normal', 'above normal', 'high' })[N.priority_now()] or '?';
+        local by = (w % 2 == 1) and 'the Windows job the game was started in fixes it' or 'something outside xiperf holds it';
+        return ('Windows keeps the game\'s CPU priority at %s: %s'):format(at, by);
+    end
     function act.priority(level, nosave)
         if (level == nil or level == '') then
+            local h = held_by();
+            if (h ~= nil) then return h .. '.'; end
             return ('The game\'s CPU priority is %s (/xp priority normal, above or high).'):format(PRIORITY_SAID[st.priority or 'normal']);
         end
         if (PRIORITY[level] == nil) then return ('/xp priority takes normal, above or high, not "%s".'):format(level); end
-        if (N.priority(PRIORITY[level]) ~= 1) then return 'Windows did not let the game\'s priority be changed; nothing changed.'; end
+        local r = N.priority(PRIORITY[level]);
+        if (r == -1) then return (held_by() or 'Windows did not change the game\'s CPU priority') .. '; nothing changed.'; end
+        if (r ~= 1 and r ~= 2) then   -- (2: set past a hook in front of SetPriorityClass, 2.49)
+            return 'Windows did not let the game\'s priority be changed; nothing changed.';
+        end
         st.priority = level;
         if (nosave) then return ''; end
         local c = read_cfg(); c.priority = level; save_cfg(c);
@@ -147,7 +162,10 @@ function X.new(host, N)
             local state = known[k] == false and ('did not take: ' .. (why[k] or '?')) or (st[k] and 'on' or 'off');
             lines[#lines + 1] = ('%s: %s'):format(k, state);
         end
-        lines[#lines + 1] = ('priority: %s (Windows says %s)'):format(st.priority or 'not set', ({ [0] = 'another', 'normal', 'above normal', 'high' })[N.priority_now()] or '?');
+        lines[#lines + 1] = ('priority: %s (Windows says %s%s)'):format(st.priority or 'not set', ({ [0] = 'another', 'normal', 'above normal', 'high' })[N.priority_now()] or '?',
+            (N.priority_hook() ~= '' and ('; SetPriorityClass hooked in ' .. N.priority_hook()) or '')
+            .. (N.priority_held() % 2 == 1 and '; a job fixes it' or '')
+            .. (math.floor(N.priority_held() / 4) % 2 == 1 and '; the last change did not take' or ''));
         lines[#lines + 1] = ('address space: %.0f of %.0f MB; long frames: %d'):format(s[5], s[6], N.long_frames());
         -- what each fix has done so far (a test can see it worked: texture reuse kept and handed some back)
         local t = N.texpool_stats(10);
