@@ -376,7 +376,7 @@ Every command also answers to `/xp`, the short form: `/xp` opens the window, `/x
 | `/xiperf priority normal`, `above`, `high` | The game's CPU priority class (above normal by default); remembered in `xiperf.cfg`. No word after it: which it is (see [CPU priority](#cpu-priority)) |
 | `/xiperf blocks off`, `/xiperf blocks on` | The state-block guard off or on (the default); remembered in `xiperf.cfg` |
 | `/xiperf addons [s] [names]`, `/xiperf addons stop` | The addon test: three pairs with and without each addon, s seconds each (default 5); what it costs per frame |
-| `/xiperf profile [s]` | Where the game's time goes over `s` seconds (default 5), to `profile_<time>.txt` |
+| `/xiperf profile [s]` | Where the game's time goes over `s` seconds (default 30), to `profile_<time>.txt` |
 | `/xiperf mark <label>` | A timestamped label (with the draw distances) in `marks.log`, for settings sweeps |
 
 `tools/sweep.py <marks.log> <truefps frames folder>` matches TrueFPS frame captures (`/truefps frames save`) to the
@@ -546,7 +546,8 @@ means something worth installing.
   older ones at load, whatever their number of parts. Versions sort as numbers (2.49 < 2.49.1 < 2.50), and the update
   check compares them so, so a build never says a release is out unless a newer one is.
 - **Each change** adds its lines at the end of `## Unreleased`, at the top of `CHANGELOG.md`: what it does for a
-  player, or `- For contributors:` for what only contributors see.
+  player, or `- For contributors:` for what only contributors see. A release renames that heading, so the first
+  change after one adds `## Unreleased` again, above the release's section (`tools/cut.py` stops without it).
 
 Making one:
 
@@ -566,4 +567,17 @@ bash release.sh [unpacked FFXiMain image]
 It refuses a build version, a version without its `CHANGELOG.md` section, and lines left under `## Unreleased`; then
 it builds and tests, and packs `build/release/xiperf-<version>.zip` (Ashita's: `addons/xiperf/` with the Lua files and
 the DLL) and `xiperf-<version>-windower.zip` (the files `windower/MANIFEST` lists), each with `LICENSE`, the README,
-this file, the changelog and `docs/`. Publishing the tag and the release is the maintainer's.
+this file, the changelog and `docs/`.
+
+Pushing the tag makes the GitHub release; the maintainer pushes it, on its own:
+
+```
+git push origin v2.50
+```
+
+(GitHub starts no workflow when more than three tags are pushed at once.) The tag runs
+`.github/workflows/release.yml`, the same file in every xirefined repo, on GitHub's Ubuntu runner: it runs this
+repo's `release.sh` (what needs the game's files is skipped there; it ran at the release step), checks every zip is
+that version's, writes `SHA256SUMS.txt`, and creates the release named `xiperf 2.50`, its notes the
+`## 2.50 (<date>)` section of `CHANGELOG.md` and the zips' SHA-256, with the zips and `SHA256SUMS.txt` attached.
+It is a pre-release while `PRERELEASE` in that file is `'true'`.

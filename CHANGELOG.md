@@ -2,6 +2,7 @@
 
 ## 2.50 (2026-11-30)
 
+- On Windower, xiperf's replies name its commands as typed there (`//xp ...`), and `//xp` alone lists `priority` too.
 - **Windower: xiperf changes the game only on the thread that draws.** Windower runs its addons on a thread of their
   own, and xiperf patched the game's code and hooked its graphics device from there while the game drew: the game
   could crash in the graphics driver as xiperf loaded. Every switch now waits for the next frame and is made on the

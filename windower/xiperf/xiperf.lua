@@ -29,7 +29,7 @@ local core = require('xiperf_core');
 local dir = (windower.addon_path:gsub('[\\/]+$', ''));
 local function say(msg) windower.add_to_chat(207, '[xiperf] ' .. msg); end
 
-local host = { name = 'windower', version = _addon.version, dir = dir, say = say,
+local host = { name = 'windower', version = _addon.version, dir = dir, say = say, cmd = '//xp',
                dll_name = ('xiperf-%s-windower.dll'):format(_addon.version), list_hint = 'Windower\\scripts\\init.txt',
                settings_hint = '//xp status for what each does.' };
 -- (Windower cannot list the addons loaded: the addon test takes names, or those init.txt loads)
@@ -93,6 +93,6 @@ windower.register_event('addon command', function (...)
     local args = { 'xp', ... };
     if (A == nil) then say('xiperf\'s DLL is not loaded.'); return; end
     if (not A.command(args, table.concat(args, ' '))) then
-        say('//xp status | report | on | off | encoder | compression | reuse | blocks | glare | buffers | sse | net [on|off] | sample [ms] | profile [s] | bench [s] | addons [s] [names] | mark <label>');
+        say('//xp status | report | on | off | priority [normal|above|high] | encoder | compression | reuse | blocks | glare | buffers | sse | net [on|off] | sample [ms] | profile [s] | bench [s] | addons [s] [names] | mark <label>');
     end
 end);

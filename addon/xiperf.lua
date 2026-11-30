@@ -76,7 +76,7 @@ local function say(msg) print(chat.header(addon.name):append(chat.message(msg)))
 
 -- Ashita's part: the addons loaded (its addon manager), else those the startup script loads (its /addon load lines:
 -- script= in xiperf.cfg, else xi.txt, else default.txt); loading and unloading one; the folder's files
-local host = { name = 'ashita', version = addon.version, dir = dir, say = say, note = report.note,
+local host = { name = 'ashita', version = addon.version, dir = dir, say = say, note = report.note, cmd = '/xp',
                dll_name = ('xiperf-%s.dll'):format(addon.version), list_hint = '/addon list', settings_hint = '/xiperf for the settings.' };
 function host.addons_loaded()
     local out, seen = {}, {};

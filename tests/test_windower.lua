@@ -65,7 +65,7 @@ check((said_has('60 fps') or said_has('61 fps')) and said_has('texture reuse ON:
 cmd('glare', 'off');
 check(on.glare == false and said_has('the game\'s way'), 'glare off');
 cmd('glare');
-check(said_has('Light glare without waiting is off'), 'glare alone: says what it is');
+check(said_has('Light glare without waiting is off (//xp glare on or off)'), 'glare alone: says what it is, with Windower\'s //xp');
 cmd('glare', 'maybe');
 check(said_has('takes on or off'), 'glare maybe: refused');
 cmd('glare', 'on');
@@ -102,9 +102,9 @@ check(said_has('addon test done'), 'the addon test done');
 cmd('bench', 'stop');
 check(said_has('not running'), 'bench stop with none: said so');
 cmd('bogus');
-check(said_has('/xp on, off, status'), 'an unknown command: the list');
+check(said_has('//xiperf (or //xp); //xp on, off, status'), 'an unknown command: the list, with Windower\'s //xp');
 cmd();
-check(said_has('//xp status | report'), 'nothing: the list');
+check(said_has('//xp status | report') and said_has('| priority [normal|above|high] |'), 'nothing: the list, priority in it');
 
 events.unload();
 check(on.texpool == false and on.sbguard == false and on.glare == false, 'unload: every fix off');

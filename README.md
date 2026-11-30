@@ -110,8 +110,8 @@ Other addons and plugins:
 
 - **Nothing happens after `/addon load xiperf`:** check the folder is `addons\xiperf` (not `addons\xiperf\xiperf`
   or `addons\xiperf-main`).
-- **"xiperf-<version>.dll is missing" (or it won't load):** your antivirus may have removed it. Restore it and add
-  an exception for `addons\xiperf`.
+- **"xiperf-<version>.dll is missing" (on Windower, "xiperf-<version>-windower.dll is missing"), or it won't load:**
+  your antivirus may have removed it. Restore it and add an exception for `addons\xiperf`.
 - **A fix says it did not take, after a game update:** most updates don't stop xiperf, since each fix finds the game
   code it needs wherever an update moves it. When one does, that fix stays off and the game runs as it would without
   it, until a new xiperf release. Please report it (below).
