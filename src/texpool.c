@@ -54,10 +54,10 @@
 #include <string.h>
 
 #define EXPORT __declspec(dllexport)
-void chain_register(void* hook, void** next);                         // chain.c
-int xi_leave(void** vtbl, int slot, void* hook, void* next);
-int xi_write(void* at, const void* b, int n);                         // util.c
-int xi_looks_like_return(uint32_t v);
+void xp_chain_register(void* hook, void** next);                         // chain.c
+int xp_chain_unhook(void** vtbl, int slot, void* hook, void* next);
+int xp_write(void* at, const void* b, int n);                         // util.c
+int xp_looks_like_return(uint32_t v);
 int uncompressed_on(void);                                            // xiperf.c
 int sb_holds(void* o);                                                // sbguard.c
 #define TP_KINDS 32
@@ -119,7 +119,7 @@ static __attribute__((noinline)) int FromGame(const uint32_t* args) {
     for (; p < end; p++) {   // p[0] a return address, p[1] the object called, p[2..7] the request
         int same = 0;
         for (int i = 1; i <= 6; i++) same += p[i + 1] == args[i];
-        if (same < 6 || !xi_looks_like_return(p[0])) continue;
+        if (same < 6 || !xp_looks_like_return(p[0])) continue;
         if ((k = CodeKind(p[0])) != 1) return k == 2;
         p += 8;
     }
@@ -249,7 +249,7 @@ static HRESULT __stdcall tp_create(IDirect3DDevice8* dev, UINT w, UINT h, UINT l
         g_addref = (Ref_t)g_tvt[1];
         g_release_orig = (Ref_t)g_tvt[2];
         void* fn = (void*)tp_release;
-        if (xi_write(&g_tvt[2], &fn, sizeof fn)) chain_register((void*)tp_release, (void**)&g_release_orig);
+        if (xp_write(&g_tvt[2], &fn, sizeof fn)) xp_chain_register((void*)tp_release, (void**)&g_release_orig);
     }
     if (ki >= 0 && *(void***)*out == g_tvt) {
         Kind* k = &g_kinds[ki];
@@ -276,8 +276,8 @@ EXPORT int xiperf_texpool(void* dev, int on) {
             g_dvt = *(void***)dev;
             g_create_orig = (CreateTex_t)g_dvt[20];
             void* fn = (void*)tp_create;
-            xi_write(&g_dvt[20], &fn, sizeof fn);
-            chain_register((void*)tp_create, (void**)&g_create_orig);
+            xp_write(&g_dvt[20], &fn, sizeof fn);
+            xp_chain_register((void*)tp_create, (void**)&g_create_orig);
         }
         g_on = 1;
         return 1;
@@ -291,8 +291,8 @@ EXPORT int xiperf_texpool(void* dev, int on) {
     g_bytes = 0;
     memset(g_noted, 0, sizeof g_noted); g_nnoted = 0;
     // (out of each chain: put back, or spliced out from under a later hook; else left in, passing straight through)
-    if (g_dvt && xi_leave(g_dvt, 20, (void*)tp_create, (void*)g_create_orig)) g_dvt = NULL;
-    if (g_tvt && xi_leave(g_tvt, 2, (void*)tp_release, (void*)g_release_orig)) g_tvt = NULL;
+    if (g_dvt && xp_chain_unhook(g_dvt, 20, (void*)tp_create, (void*)g_create_orig)) g_dvt = NULL;
+    if (g_tvt && xp_chain_unhook(g_tvt, 2, (void*)tp_release, (void*)g_release_orig)) g_tvt = NULL;
     return 1;
 }
 double texpool_reused(void) { return g_reused; }   // (profile.c: was a CreateTexture handed one back?)

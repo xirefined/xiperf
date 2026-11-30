@@ -18,11 +18,11 @@ static int Add(char* out, int n, int at, const char* fmt, const char* a, const c
     return n - 1;
 }
 
-uint8_t* xi_find_encoder(uint8_t* b);   // xiperf.c
-uint8_t* xi_find_formats(uint8_t* b);
-uint8_t* xi_find_glare(uint8_t* b);     // glare.c
-uint8_t* xi_find_vb(uint8_t* b);        // vblock.c
-uint8_t* xi_find_sse(uint8_t* b);       // sse.c
+uint8_t* xp_find_encoder(uint8_t* b);   // xiperf.c
+uint8_t* xp_find_formats(uint8_t* b);
+uint8_t* xp_find_glare(uint8_t* b);     // glare.c
+uint8_t* xp_find_vb(uint8_t* b);        // vblock.c
+uint8_t* xp_find_sse(uint8_t* b);       // sse.c
 
 // Whether each fix finds its code in the image at base (NULL: the game's FFXiMain.dll), without changing anything: a
 // line a fix ("glare: found at 0x6c8e5", or "glare: not found"), into out (n bytes, ended by 0). Returns how many
@@ -31,7 +31,7 @@ uint8_t* xi_find_sse(uint8_t* b);       // sse.c
 EXPORT int xiperf_sites(void* base, char* out, int n) {
     uint8_t* b = base ? (uint8_t*)base : (uint8_t*)GetModuleHandleA("FFXiMain.dll");
     static const char* names[5] = { "encoder and bump maps", "no compression", "glare", "model buffers", "sse skinning" };
-    uint8_t* (*const find[5])(uint8_t*) = { xi_find_encoder, xi_find_formats, xi_find_glare, xi_find_vb, xi_find_sse };
+    uint8_t* (*const find[5])(uint8_t*) = { xp_find_encoder, xp_find_formats, xp_find_glare, xp_find_vb, xp_find_sse };
     int at = 0, found = 0;
     if (out && n > 0) out[0] = 0;
     for (int i = 0; i < 5; i++) {

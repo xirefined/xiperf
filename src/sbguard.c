@@ -30,9 +30,9 @@
 #include <string.h>
 
 #define EXPORT __declspec(dllexport)
-void chain_register(void* hook, void** next);                         // chain.c
-int xi_leave(void** vtbl, int slot, void* hook, void* next);
-int xi_write(void* at, const void* b, int n);                         // util.c
+void xp_chain_register(void* hook, void** next);                         // chain.c
+int xp_chain_unhook(void** vtbl, int slot, void* hook, void* next);
+int xp_write(void* at, const void* b, int n);                         // util.c
 
 #define SB_TEX 8
 #define SB_STREAMS 16
@@ -123,10 +123,10 @@ static Kind* Hooked(IUnknown* o) {
     k->addref = (Ref_t)k->vt[1];
     k->release = (Ref_t)k->vt[2];
     k->hadd = kAddRef[i]; k->hrel = kRelease[i];
-    if (!xi_write(&k->vt[1], &k->hadd, sizeof(void*))) return NULL;
-    if (!xi_write(&k->vt[2], &k->hrel, sizeof(void*))) { xi_write(&k->vt[1], (void*)&k->addref, sizeof(void*)); return NULL; }
-    chain_register(k->hadd, (void**)&k->addref);
-    chain_register(k->hrel, (void**)&k->release);
+    if (!xp_write(&k->vt[1], &k->hadd, sizeof(void*))) return NULL;
+    if (!xp_write(&k->vt[2], &k->hrel, sizeof(void*))) { xp_write(&k->vt[1], (void*)&k->addref, sizeof(void*)); return NULL; }
+    xp_chain_register(k->hadd, (void**)&k->addref);
+    xp_chain_register(k->hrel, (void**)&k->release);
     if (i == g_nkinds) g_nkinds++;
     return k;
 }
@@ -278,7 +278,7 @@ static void Forget(void) {
 static void* g_snap[H_N];   // xiperf's slots as they were before a recording
 static int g_snapped;
 static void PutBack(void) {
-    for (int i = 0; i < H_N; i++) if (g_dvt[g_slot[i]] != g_snap[i]) xi_write(&g_dvt[g_slot[i]], &g_snap[i], sizeof(void*));
+    for (int i = 0; i < H_N; i++) if (g_dvt[g_slot[i]] != g_snap[i]) xp_write(&g_dvt[g_slot[i]], &g_snap[i], sizeof(void*));
 }
 static HRESULT __stdcall sb_begin(IDirect3DDevice8* d) {
     if (g_hooked) { for (int i = 0; i < H_N; i++) g_snap[i] = g_dvt[g_slot[i]]; g_snapped = 1; }
@@ -363,8 +363,8 @@ static void Hook(void) {
     for (int i = 0; i < H_N; i++) {
         if (g_in[i]) continue;            // (left in, under another's hook)
         g_next[i] = g_dvt[g_slot[i]];
-        xi_write(&g_dvt[g_slot[i]], &g_hook[i], sizeof(void*));
-        chain_register(g_hook[i], &g_next[i]);
+        xp_write(&g_dvt[g_slot[i]], &g_hook[i], sizeof(void*));
+        xp_chain_register(g_hook[i], &g_next[i]);
         g_in[i] = 1;
     }
     g_hooked = 1;
@@ -392,13 +392,13 @@ EXPORT int xiperf_sbguard(void* dev, int on) {
     g_recording = 0;
     int left = 0;
     for (int i = 0; i < H_N; i++) {
-        if (g_in[i] && xi_leave(g_dvt, g_slot[i], g_hook[i], g_next[i])) g_in[i] = 0;
+        if (g_in[i] && xp_chain_unhook(g_dvt, g_slot[i], g_hook[i], g_next[i])) g_in[i] = 0;
         left += g_in[i];
     }
     g_hooked = left != 0;
     for (int i = 0; i < g_nkinds; i++) {   // (the kinds stay known: a hook left in still calls through them)
         Kind* k = &g_kinds[i];
-        if (k->vt && xi_leave(k->vt, 1, k->hadd, (void*)k->addref) & xi_leave(k->vt, 2, k->hrel, (void*)k->release)) k->vt = NULL;
+        if (k->vt && xp_chain_unhook(k->vt, 1, k->hadd, (void*)k->addref) & xp_chain_unhook(k->vt, 2, k->hrel, (void*)k->release)) k->vt = NULL;
     }
     return 1;
 }

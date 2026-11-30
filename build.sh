@@ -31,13 +31,15 @@ if command -v flock >/dev/null; then flock 9; fi
 stale() { local o="$1"; shift; [ $force = 1 ] || [ ! -e "$o" ] && return 0; for s in "$@"; do [ -e "$s" ] && [ "$s" -nt "$o" ] && return 0; done; return 1; }
 cc=i686-w64-mingw32-gcc
 dll="$out/xiperf-$ver.dll"
-stale "$dll" "$here"/src/*.c "$here"/src/*.h && $cc -O2 -msse2 -mfpmath=sse -Wall -shared -static-libgcc -s -o "$dll" "$here"/src/*.c -lwinmm -Wl,--kill-at
+# the sources: src/*.c but the suite's xi_chain.c, which chain.c includes (it is not built alone)
+srcs=(); for f in "$here"/src/*.c; do [ "$(basename "$f")" = xi_chain.c ] || srcs+=("$f"); done
+stale "$dll" "$here"/src/*.c "$here"/src/*.h && $cc -O2 -msse2 -mfpmath=sse -Wall -shared -static-libgcc -s -o "$dll" "${srcs[@]}" -lwinmm -Wl,--kill-at
 # Windower 4's: the same code, as a Lua C module (src/windower/lua_module.c) calling Lua through Windower's LuaCore.dll,
 # by an import library made from src/windower/luacore.def
 wdll="$out/xiperf-$ver-windower.dll"
 if stale "$wdll" "$here"/src/*.c "$here"/src/*.h "$here"/src/windower/*; then
     i686-w64-mingw32-dlltool -d "$here/src/windower/luacore.def" -l "$out/libluacore.a" -D LuaCore.dll
-    $cc -O2 -msse2 -mfpmath=sse -Wall -shared -static-libgcc -s -o "$wdll" "$here"/src/*.c "$here/src/windower/lua_module.c" "$out/libluacore.a" -lwinmm -Wl,--kill-at
+    $cc -O2 -msse2 -mfpmath=sse -Wall -shared -static-libgcc -s -o "$wdll" "${srcs[@]}" "$here/src/windower/lua_module.c" "$out/libluacore.a" -lwinmm -Wl,--kill-at
 fi
 stale "$out/test.exe" "$here/tests/test.c" && $cc -O2 -msse2 -mfpmath=sse -o "$out/test.exe" "$here/tests/test.c" -lm -lwinmm
 stale "$out/fake/d3d9.dll" "$here/tests/fake_d3d9.c" && $cc -O1 -shared -o "$out/fake/d3d9.dll" "$here/tests/fake_d3d9.c"

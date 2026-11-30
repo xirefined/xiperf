@@ -278,8 +278,10 @@ xiperf, xihdui and ximap each hook a few Direct3D vtable entries, so their hooks
 exports for its own hook functions: `int xi_chain_next(void *hook, void **next)` (1 and what the hook calls next, or 0
 if it is not one of its own) and `int xi_chain_relink(void *hook, void *next)` (1 once it calls `next` instead).
 Leaving a slot it is not on top of, xiperf walks the chain from the vtable down and has the hook above its own call
-past it (`xi_splice_out`, `src/chain.c`); a hook of a DLL without the protocol ends the walk, and xiperf's then stays
-as a pass-through.
+past it; a hook of a DLL without the protocol ends the walk, and xiperf's then stays as a pass-through. The chain code
+is the suite's shared `src/xi_chain.c` (xihdui's master copy, synced by its `tools/suite.py`; the contract is xihdui's
+`docs/PROTOCOL.md`), included once in `src/chain.c` with its registry of xiperf's hooks; the other files reach it
+through `xp_chain_register` and `xp_chain_unhook`.
 
 Every hook is put in and taken out on the game thread, so xiperf never changes a chain while another addon does. A
 profile's timing hooks are taken out at the first frame after its run.
@@ -368,7 +370,7 @@ marks and compares the settings.
 
 ## Finding the game's code
 
-Each fix finds its code with `xi_find` (`src/util.c`): a pattern of hex bytes, `?` for any byte, searched in
+Each fix finds its code with `xi_find` (the suite's shared `src/xi_find.h`): a pattern of hex bytes, `?` for any byte, searched in
 FFXiMain.dll's executable sections. Only a pattern found exactly once is used; none, or two or more, and the fix
 stays off and nothing is written. The `?` bytes are the ones that change with where the code sits: absolute
 addresses (the rects of the glare copy, the texture code's table pointer, the bump generator's constants) and a call
@@ -406,7 +408,7 @@ the function, and check it is found once (`xi_find`; a byte-pattern search over 
 - **The Windower DLL** is the same C, plus the module, linked against Windower's `LuaCore.dll` (which exports the Lua
   5.1 API) by an import library made at build time from `src/windower/luacore.def`; nothing of Windower's is in the
   repository. Windower loads it with `package.loadlib(<dll>, 'luaopen_xiperf')`, by its versioned name.
-- **The device without a loader** (`src/device.c`): Ashita hands its addons the Direct3D device; Windower does not.
+- **The device without a loader** (`xi_device`, the suite's shared `src/xi_find.h`, behind `src/device.c`'s export): Ashita hands its addons the Direct3D device; Windower does not.
   The game keeps its graphics object in a global, its `IDirect3DDevice8` at +0x0C (the global is read before 1595 of
   the game's device calls in 2026-11-12's FFXiMain.dll: 748 SetRenderState, 706 SetTextureStageState, 111
   SetTexture...). It is found by the game's code that reads it, as every fix finds its code: `SetTexture(0, NULL)` at

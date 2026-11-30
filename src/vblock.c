@@ -18,13 +18,13 @@
 #include <d3d8.h>
 #include <stdint.h>
 #include <string.h>
+#include "xi_find.h"   // (the suite's shared pattern finder: xi_find, xi_find_in, xi_device)
 
 #define EXPORT __declspec(dllexport)
-uint8_t* xi_find(uint8_t* b, const char* pat);   // util.c
 // The lock, found with the code around it: mov eax,[esi+4Ch]; lea ecx,[esp+28h]; push ebx; push ecx; mov ecx,[esi+58h]
 // before, test eax,eax; jz; push ebx; call edi after (in FFXiMain.dll 2026-10-05 from 0x2ce91; the lock at +12)
 static const char* kAround = "8b 46 4c 8d 4c 24 28 53 51 8b 4e 58 8b 10 c1 e1 03 51 53 50 ff 52 2c 85 c0 74 05 53 ff d7 eb";
-uint8_t* xi_find_vb(uint8_t* b) { uint8_t* at = xi_find(b, kAround); return at ? at + 12 : NULL; }   // (report.c)
+uint8_t* xp_find_vb(uint8_t* b) { uint8_t* at = xi_find(b, kAround); return at ? at + 12 : NULL; }   // (report.c)
 static const uint8_t kOrig[11] = { 0x8b, 0x10, 0xc1, 0xe1, 0x03, 0x51, 0x53, 0x50, 0xff, 0x52, 0x2c };
 
 static uint8_t* g_vsite;                     // the lock (when on)
@@ -56,8 +56,8 @@ EXPORT __attribute__((naked)) void xiperf_vb_lock(void) {
     __asm__ volatile ("movl %%esi, %0\n\tjmp %P1" :: "m"(g_vb_obj), "i"(vb_lock));
 }
 
-int xi_write(void* at, const void* b, int n);   // util.c
-#define Patch xi_write
+int xp_write(void* at, const void* b, int n);   // util.c
+#define Patch xp_write
 // on 1 / off 0. Returns 1 done, 0 not this FFXiMain build (nothing changed). Called on the game thread, the only one
 // that runs this function of the game's.
 EXPORT int xiperf_vb(void* base, int on) {

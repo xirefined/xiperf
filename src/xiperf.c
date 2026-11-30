@@ -30,6 +30,7 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
+#include "xi_find.h"   // (the suite's shared pattern finder: xi_find, xi_find_in, xi_device)
 
 #define EXPORT __declspec(dllexport)
 #ifndef XN_ROUNDS
@@ -386,8 +387,6 @@ static const struct { const char* pat; uint8_t orig[5]; void* fn; } kSites[XN_SI
 // the bump generator's two constants (-255 and 127, which BumpFast assumes), through the instructions that read them
 static const char* kBumpK[2] = { "d8 0d ? ? ? ? 8b f8 81 c7 80 00 00 00", "d8 3d ? ? ? ? db 44 24 3c d8 c9 e8" };
 static const float kBumpV[2] = { -255.0f, 127.0f };
-uint8_t* xi_find(uint8_t* b, const char* pat);   // util.c
-uint8_t* xi_find_in(uint8_t* at, size_t n, const char* pat);
 static uint8_t* g_at[XN_SITES];   // where each is (found by xiperf_install)
 // every site found, and the bump constants as expected: 1 (at filled), else 0
 static int FindSites(uint8_t* b, uint8_t** at) {
@@ -400,7 +399,7 @@ static int FindSites(uint8_t* b, uint8_t** at) {
     return 1;
 }
 // (report.c: where the first encoder entry is, or NULL)
-uint8_t* xi_find_encoder(uint8_t* b) { uint8_t* at[XN_SITES]; return FindSites(b, at) ? at[0] : NULL; }
+uint8_t* xp_find_encoder(uint8_t* b) { uint8_t* at[XN_SITES]; return FindSites(b, at) ? at[0] : NULL; }
 static int g_installed = 0;
 
 // Suspends every other thread; fails (and resumes) if one is executing inside any [lo[i], hi[i]).
@@ -439,9 +438,9 @@ static void ResumeOthers(void) {
     for (int i = 0; i < g_nsusp; i++) { ResumeThread(g_susp[i]); CloseHandle(g_susp[i]); }
     g_nsusp = 0;
 }
-int xi_write(void* at, const void* b, int n);   // util.c
-int xi_looks_like_return(uint32_t v);
-#define Write xi_write
+int xp_write(void* at, const void* b, int n);   // util.c
+int xp_looks_like_return(uint32_t v);
+#define Write xp_write
 
 EXPORT int xiperf_install(void* base) {
     if (g_installed) return 1;
@@ -512,7 +511,7 @@ static const struct { const char* pat; uint32_t orig, plain; } kFormatSites[2] =
 static int g_uncompressed = 0;
 static uint8_t* g_fmt[2];   // the two constants (when on)
 // (report.c: where the first constant is when both are found, or NULL)
-uint8_t* xi_find_formats(uint8_t* b) {
+uint8_t* xp_find_formats(uint8_t* b) {
     uint8_t* a = xi_find(b, kFormatSites[0].pat), *c = xi_find(b, kFormatSites[1].pat);
     return a && c ? a + 19 : NULL;
 }
@@ -642,7 +641,7 @@ static const ModRange* ModOf(uint32_t a) {
 // A value on the stack that points just past a call instruction in a loaded module.
 static int LooksLikeReturn(uint32_t v) {
     const ModRange* m = ModOf(v);
-    return m && v - m->base >= 7 && xi_looks_like_return(v);
+    return m && v - m->base >= 7 && xp_looks_like_return(v);
 }
 
 // DXVK names its threads ("dxvk-cs", "dxvk-submit", ...): watch those besides the game thread.

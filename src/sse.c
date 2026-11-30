@@ -17,11 +17,11 @@
 #include <intrin.h>
 #include <stdint.h>
 #include <string.h>
+#include "xi_find.h"   // (the suite's shared pattern finder: xi_find, xi_find_in, xi_device)
 
 #define EXPORT __declspec(dllexport)
 // the reader: mov eax,[the game's pointer to its CPU table]; mov al,[eax+9]; ret
 static const char* kReader = "a1 ? ? ? ? 8a 40 09 c3";
-uint8_t* xi_find(uint8_t* b, const char* pat);   // util.c
 
 // how many call rel32 in the image's code go to fn (counting stops at 3)
 static int CallsTo(uint8_t* b, const uint8_t* fn) {
@@ -48,7 +48,7 @@ static int cpu_has_sse(void) {
 
 // the reader, when found and exactly two calls go to it (in 2026-10-05: the skinning dispatcher, 0x2f1d3, and the
 // other vertex routine, 0x311b8); else NULL (also used by report.c)
-uint8_t* xi_find_sse(uint8_t* b) {
+uint8_t* xp_find_sse(uint8_t* b) {
     uint8_t* rd = xi_find(b, kReader);
     return rd && CallsTo(b, rd) == 2 ? rd : NULL;
 }
@@ -63,7 +63,7 @@ EXPORT int xiperf_sse(void* base, int on) {
     }
     if (g_on) return 1;
     if (!b) return 0;
-    const uint8_t* rd = xi_find_sse(b);
+    const uint8_t* rd = xp_find_sse(b);
     if (!rd) return 0;
     uint8_t* const* tp = *(uint8_t* const* const*)(rd + 1);   // (an address in the image: relocated with it)
     if (IsBadReadPtr(tp, 4)) return 0;

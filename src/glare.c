@@ -23,22 +23,22 @@
 #include <d3d8.h>
 #include <stdint.h>
 #include <string.h>
+#include "xi_find.h"   // (the suite's shared pattern finder: xi_find, xi_find_in, xi_device)
 
 #define EXPORT __declspec(dllexport)
 #define GL_LAG 3
 #define GL_MAX 160
 #define GL_LIGHTS 512
 #define GL_HASH 1024                                  // (a power of two, at least twice GL_LIGHTS)
-int xi_write(void* at, const void* b, int n);         // util.c
+int xp_write(void* at, const void* b, int n);         // util.c
 
-uint8_t* xi_find(uint8_t* b, const char* pat);        // util.c
 // The code from 0x6c8e5 to the unlock (in FFXiMain.dll 2026-10-05), found by its bytes: the copy, the lock, the loop
 // counting bright texels and the unlock ("?": the rects' addresses, which move with the image)
 static const char* kGlare = "6a 00 52 8b 80 bc 0e 00 00 8b 54 24 14 6a 01 68 ? ? ? ? 8b 08 52 50 ff 51 70 8b 44 24 0c 50 8b 08 ff 51 08 "
     "8b 7d 04 6a 10 8d 44 24 18 68 ? ? ? ? 8b 17 50 57 ff 52 24 85 c0 75 4a 8b 4c 24 14 c7 44 24 0c 08 00 00 00 53 8d 14 09 "
     "89 54 24 14 8b 54 24 1c 8d 4a 40 8b c2 3b d1 73 11 8b 18 83 c0 08 81 e3 80 00 00 00 03 f3 3b c1 72 ef 8b 4c 24 14 8b 44 "
     "24 10 03 d1 48 89 44 24 10 75 d5 8b 07 57 ff 50 28";
-uint8_t* xi_find_glare(uint8_t* b) { return xi_find(b, kGlare); }   // (report.c)
+uint8_t* xp_find_glare(uint8_t* b) { return xi_find(b, kGlare); }   // (report.c)
 typedef struct { uint32_t off, n; uint8_t orig[8]; } Site;   // (off: from where kGlare starts)
 static const Site kCopy = { 0x14, 7, { 0x8b, 0x08, 0x52, 0x50, 0xff, 0x51, 0x70 } };     // 0x6c8f9
 static const Site kLock = { 0x33, 7, { 0x8b, 0x17, 0x50, 0x57, 0xff, 0x52, 0x24 } };     // 0x6c918
@@ -167,7 +167,7 @@ void glare_frame(void) {
     g_n[k] = 0; g_slot = k; g_idx = 0;
 }
 
-#define Patch xi_write
+#define Patch xp_write
 // the call's pushes kept, the vtable load dropped, the indirect call made a direct one to fn
 static void PatchCall(uint8_t* b, const Site* s, void* fn) {
     uint8_t c[8];

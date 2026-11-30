@@ -76,8 +76,8 @@ static DWORD WINAPI nc_GetIfTable(PMIB_IFTABLE table, PULONG size, BOOL order) {
     return g_real(table, size, order);
 }
 
-int xi_write(void* at, const void* b, int n);   // util.c
-#define Write xi_write
+int xp_write(void* at, const void* b, int n);   // util.c
+#define Write xp_write
 
 // on 1 / off 0. Returns 1 done, 0 when GetIfTable is not there or not hotpatchable (nothing changed).
 EXPORT int xiperf_net(int on) {

@@ -18,12 +18,12 @@
 #include <string.h>
 
 #define EXPORT __declspec(dllexport)
-void chain_register(void *hook, void **next);                         /* chain.c */
-int xi_leave(void **vtbl, int slot, void *hook, void *next);
-int xi_write(void *at, const void *b, int n);                         /* util.c */
-int xi_looks_like_return(uint32_t v);
+void xp_chain_register(void *hook, void **next);                         /* chain.c */
+int xp_chain_unhook(void **vtbl, int slot, void *hook, void *next);
+int xp_write(void *at, const void *b, int n);                         /* util.c */
+int xp_looks_like_return(uint32_t v);
 /* a value on the stack (in a known module) that points just past a call instruction */
-#define LooksLikeReturn(v) xi_looks_like_return(v)
+#define LooksLikeReturn(v) xp_looks_like_return(v)
 
 static volatile DWORD g_prof_tid;            /* the game thread */
 static volatile LONG g_prof_busy;
@@ -173,7 +173,7 @@ static TexMade g_tm[TM_MAX]; static int g_ntm;
 static volatile int g_in_create;
 double texpool_reused(void);   /* texpool.c */
 static double qms(void) { LARGE_INTEGER t, f; QueryPerformanceCounter(&t); QueryPerformanceFrequency(&f); return t.QuadPart * 1000.0 / f.QuadPart; }
-static void slot_put(void **vt, int i, void *fn) { xi_write(&vt[i], &fn, sizeof fn); }
+static void slot_put(void **vt, int i, void *fn) { xp_write(&vt[i], &fn, sizeof fn); }
 static HRESULT __stdcall tx_lock(IDirect3DTexture8 *t, UINT lv, D3DLOCKED_RECT *lr, const RECT *r, DWORD fl) {
     if (!g_tx_on) return g_tl_orig(t, lv, lr, r, fl);
     double a = qms(); HRESULT hr = g_tl_orig(t, lv, lr, r, fl); double d = qms() - a;
@@ -212,7 +212,7 @@ static HRESULT __stdcall tx_create(IDirect3DDevice8 *dev, UINT w, UINT h, UINT l
         g_tvt = *(void ***)*out;
         g_tl_orig = (TLock_t)g_tvt[16]; g_tu_orig = (TUnlock_t)g_tvt[17];
         slot_put(g_tvt, 16, (void *)tx_lock); slot_put(g_tvt, 17, (void *)tx_unlock);
-        chain_register((void *)tx_lock, (void **)&g_tl_orig); chain_register((void *)tx_unlock, (void **)&g_tu_orig);
+        xp_chain_register((void *)tx_lock, (void **)&g_tl_orig); xp_chain_register((void *)tx_unlock, (void **)&g_tu_orig);
     }
     return hr;
 }
@@ -268,34 +268,34 @@ static HRESULT __stdcall bf_ibl(void *b, UINT off, UINT size, BYTE **data, DWORD
 static void buf_hooks_on(IDirect3DDevice8 *dev) {
     g_nbo = 0; memset(g_bk_ms, 0, sizeof g_bk_ms); memset(g_bk_max, 0, sizeof g_bk_max); memset(g_bk_n, 0, sizeof g_bk_n); memset(g_pf_bf, 0, sizeof g_pf_bf);
     if (!dev || !g_dvt) return;
-    if (!g_cvb_in) { g_cvb_orig = (CreateVB_t)g_dvt[23]; slot_put(g_dvt, 23, (void *)bf_cvb); g_cvb_in = 1; chain_register((void *)bf_cvb, (void **)&g_cvb_orig); }
-    if (!g_cib_in) { g_cib_orig = (CreateIB_t)g_dvt[24]; slot_put(g_dvt, 24, (void *)bf_cib); g_cib_in = 1; chain_register((void *)bf_cib, (void **)&g_cib_orig); }
+    if (!g_cvb_in) { g_cvb_orig = (CreateVB_t)g_dvt[23]; slot_put(g_dvt, 23, (void *)bf_cvb); g_cvb_in = 1; xp_chain_register((void *)bf_cvb, (void **)&g_cvb_orig); }
+    if (!g_cib_in) { g_cib_orig = (CreateIB_t)g_dvt[24]; slot_put(g_dvt, 24, (void *)bf_cib); g_cib_in = 1; xp_chain_register((void *)bf_cib, (void **)&g_cib_orig); }
     /* the buffers' own vtables: from a small one of each, made and let go of at once */
     IDirect3DVertexBuffer8 *vb = NULL; IDirect3DIndexBuffer8 *ib = NULL;
     if (!g_vbvt && SUCCEEDED(g_cvb_orig(dev, 64, 0, 0, D3DPOOL_MANAGED, &vb)) && vb) {
         g_vbvt = *(void ***)vb; g_vbl_orig = (BLock_t)g_vbvt[11]; slot_put(g_vbvt, 11, (void *)bf_vbl); IDirect3DVertexBuffer8_Release(vb);
-        chain_register((void *)bf_vbl, (void **)&g_vbl_orig);
+        xp_chain_register((void *)bf_vbl, (void **)&g_vbl_orig);
     }
     if (!g_ibvt && SUCCEEDED(g_cib_orig(dev, 64, 0, D3DFMT_INDEX16, D3DPOOL_MANAGED, &ib)) && ib) {
         g_ibvt = *(void ***)ib; g_ibl_orig = (BLock_t)g_ibvt[11];
-        if (g_ibvt != g_vbvt) { slot_put(g_ibvt, 11, (void *)bf_ibl); chain_register((void *)bf_ibl, (void **)&g_ibl_orig); } else g_ibvt = NULL;
+        if (g_ibvt != g_vbvt) { slot_put(g_ibvt, 11, (void *)bf_ibl); xp_chain_register((void *)bf_ibl, (void **)&g_ibl_orig); } else g_ibvt = NULL;
         IDirect3DIndexBuffer8_Release(ib);
     }
 }
 /* out of each chain: put back, or spliced out from under a later hook (else left in, passing straight through) */
 static void buf_hooks_off(void *dvt_was) {
     void **d = (void **)dvt_was;
-    if (d && g_cvb_in && xi_leave(d, 23, (void *)bf_cvb, (void *)g_cvb_orig)) g_cvb_in = 0;
-    if (d && g_cib_in && xi_leave(d, 24, (void *)bf_cib, (void *)g_cib_orig)) g_cib_in = 0;
-    if (g_vbvt && xi_leave(g_vbvt, 11, (void *)bf_vbl, (void *)g_vbl_orig)) g_vbvt = NULL;
-    if (g_ibvt && xi_leave(g_ibvt, 11, (void *)bf_ibl, (void *)g_ibl_orig)) g_ibvt = NULL;
+    if (d && g_cvb_in && xp_chain_unhook(d, 23, (void *)bf_cvb, (void *)g_cvb_orig)) g_cvb_in = 0;
+    if (d && g_cib_in && xp_chain_unhook(d, 24, (void *)bf_cib, (void *)g_cib_orig)) g_cib_in = 0;
+    if (g_vbvt && xp_chain_unhook(g_vbvt, 11, (void *)bf_vbl, (void *)g_vbl_orig)) g_vbvt = NULL;
+    if (g_ibvt && xp_chain_unhook(g_ibvt, 11, (void *)bf_ibl, (void *)g_ibl_orig)) g_ibvt = NULL;
 }
 static void tex_hooks_on(void *dev) {
     g_unhook = 0;
     g_ntm = 0; g_ntk = 0; g_ct_ms = g_ct_max = g_lk_ms = g_lk_max = g_ul_ms = g_ul_max = 0; g_ct_n = g_lk_n = g_ul_n = g_ct_fail = 0;
     memset(g_pf_ct, 0, sizeof g_pf_ct); memset(g_pf_lk, 0, sizeof g_pf_lk); memset(g_pf_cn, 0, sizeof g_pf_cn);
     if (!dev) return;
-    if (!g_dvt) { g_dvt = *(void ***)dev; g_ct_orig = (CreateTex_t)g_dvt[20]; slot_put(g_dvt, 20, (void *)tx_create); chain_register((void *)tx_create, (void **)&g_ct_orig); }
+    if (!g_dvt) { g_dvt = *(void ***)dev; g_ct_orig = (CreateTex_t)g_dvt[20]; slot_put(g_dvt, 20, (void *)tx_create); xp_chain_register((void *)tx_create, (void **)&g_ct_orig); }
     buf_hooks_on((IDirect3DDevice8 *)dev);
     g_tx_on = 1;
 }
@@ -304,9 +304,9 @@ static void tex_hooks_on(void *dev) {
 static void tex_hooks_off(void) {
     g_tx_on = 0;
     buf_hooks_off(g_dvt);
-    if (g_dvt && xi_leave(g_dvt, 20, (void *)tx_create, (void *)g_ct_orig)) g_dvt = NULL;
+    if (g_dvt && xp_chain_unhook(g_dvt, 20, (void *)tx_create, (void *)g_ct_orig)) g_dvt = NULL;
     if (g_tvt) {
-        int a = xi_leave(g_tvt, 16, (void *)tx_lock, (void *)g_tl_orig), b = xi_leave(g_tvt, 17, (void *)tx_unlock, (void *)g_tu_orig);
+        int a = xp_chain_unhook(g_tvt, 16, (void *)tx_lock, (void *)g_tl_orig), b = xp_chain_unhook(g_tvt, 17, (void *)tx_unlock, (void *)g_tu_orig);
         if (a && b) g_tvt = NULL;   /* (one left in: both kept, passing through, so they are not put in twice) */
     }
 }

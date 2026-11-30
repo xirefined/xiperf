@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.44 (2026-11-29)
+
+- The suite's shared code in place of xiperf's own copies: the hook chain (`xi_chain.c`) and the game-code and
+  device finder (`xi_find.h`), as xihdui keeps them. Every fix finds its code at the same place as before; nothing
+  changes in game.
+
 ## 2.43 (2026-11-29)
 
 - The 3D picture's shape (`/xp aspect`) has moved to an addon of its own, xiwide (`/xw`): it changes the picture, not
