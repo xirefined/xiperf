@@ -599,6 +599,10 @@ static HANDLE g_samplerThread = 0;
 static volatile LONG g_samplerRun = 0;
 static volatile LONG64 g_frameStart = 0;
 static volatile LONG g_frameId = 0;
+/* The thread that draws: the one xiperf_frame is called from (the addon's Present callback). On Ashita a command can
+ * come on another thread, so what samples "the game thread" asks for this one, not the caller's. */
+static volatile DWORD g_frameTid = 0;
+DWORD xp_game_tid(void) { return g_frameTid ? g_frameTid : GetCurrentThreadId(); }
 static volatile LONG64 g_frameLen[16];   // each frame's length (counter ticks) as the game thread measured it, by id
 static double g_thresholdMs = 50.0;
 static char g_logPath[MAX_PATH];
@@ -868,6 +872,7 @@ void glare_frame(void);   // glare.c
 void profile_frame(void); // profile.c
 // Call from the game thread (the addon's Present callback).
 EXPORT void xiperf_frame(void) {
+    g_frameTid = GetCurrentThreadId();
     glare_frame();
     profile_frame();
     LARGE_INTEGER t;
@@ -893,9 +898,9 @@ EXPORT int xiperf_sampler_start(const char* logPath, int thresholdMs) {
     }
     lstrcpynA(g_logPath, logPath, MAX_PATH);
     g_thresholdMs = thresholdMs > 5 ? thresholdMs : 50;
-    if (!DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &g_watch[0].h,
-                         THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, 0)) return 0;
-    g_watch[0].id = GetCurrentThreadId();
+    g_watch[0].id = xp_game_tid();
+    g_watch[0].h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, g_watch[0].id);
+    if (!g_watch[0].h) return 0;
     g_watch[0].n = 0;
     lstrcpynA(g_watch[0].name, "game", sizeof(g_watch[0].name));
     g_nwatch = g_nfixed = 1;

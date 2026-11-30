@@ -26,6 +26,7 @@ int xp_looks_like_return(uint32_t v);
 #define LooksLikeReturn(v) xp_looks_like_return(v)
 
 static volatile DWORD g_prof_tid;            /* the game thread */
+DWORD xp_game_tid(void);                      /* xiperf.c: the thread that draws */
 static volatile LONG g_prof_busy;
 static char g_prof_path[MAX_PATH]; static DWORD g_prof_ms;
 
@@ -716,7 +717,7 @@ EXPORT void xiperf_profile_unhook(void) { tex_hooks_off(); }
 EXPORT int xiperf_profile_busy(void) { return g_prof_busy != 0; }
 EXPORT int xiperf_profile(const char *path, int ms, void *dev) {
     if (InterlockedExchange(&g_prof_busy, 1)) return -1;
-    g_prof_tid = GetCurrentThreadId();
+    g_prof_tid = xp_game_tid();                    /* the thread that draws, not a command's (Ashita) */
     tex_hooks_on(dev);                              /* (on the game thread: before any frame of the run) */
     strncpy(g_prof_path, path, MAX_PATH - 1); g_prof_ms = ms < 500 ? 500 : ms > 60000 ? 60000 : ms;
     HANDLE h = CreateThread(NULL, 0, prof_thread, NULL, 0, NULL);

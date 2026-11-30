@@ -261,6 +261,10 @@ about once a millisecond, the same way the sampler does, and writes `profile_<ti
 module, the busiest addresses, who called into each module, and the nearest FFXiMain return address under each
 sample.
 
+"The game thread", for the profile and the stall sampler, is the thread `xiperf_frame` was last called from (the
+addon's Present callback), not the thread the command came on: on Ashita a command could come on a thread that only
+waited (a profile of one, 2026-11-30, was 100% in one wait while the game drew on another).
+
 ### Stall sampler
 
 The addon calls the DLL at every Present, which measures each frame on the game thread. Once a frame has run past
