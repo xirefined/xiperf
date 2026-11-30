@@ -221,9 +221,13 @@ the game's folder twice (0x8d90, 0x8e10, with GetProcAddress for `XInputGetState
 `XInputEnable_`), then asks DirectInput for every attached game controller (`EnumDevices`, class GAMECTRL, flags
 0x101). DirectInput walks every HID device's registry keys and properties (cfgmgr32, SetupAPI, HID). On the test
 server's Windower client, whose registry names a pad that is not plugged in, that was 115 to 135 ms in one frame
-every 1.7 s (91 polls at 54 fps), the same with every addon unloaded; the Ashita clients, whose boot profiles name
-the pad that is attached, had none (2026-11-30). The detection's other callers (start-up, 0x5946; after a pad is
-lost, 0x6152) are left alone.
+every 1.7 s (91 polls at 54 fps), the same with every addon unloaded (2026-11-30). With an XInput pad attached that
+is not the one named, it was 390 to 440 ms: for each game controller DirectInput lists, the enumeration's callback
+asks WMI whether it is an XInput device (0x8b4c on: IWbemLocator::ConnectServer, CoSetProxyBlanket,
+CreateInstanceEnum, IEnumWbemClassObject::Next with a 10 s timeout), and the game thread waits in
+MsgWaitForMultipleObjectsEx for it. An Ashita client, whose pad was not found either, searched as often, but its
+searches cost under 17 ms a frame (the worst frame of 10 s); why is not known. The detection's other callers
+(start-up, 0x5946; after a pad is lost, 0x6152) are left alone.
 
 What the search finds changes only when a device comes or goes. xiperf points the timer's call at its own gate,
 which calls the game's detection the first time and after Windows has reported a device interface arriving or being
