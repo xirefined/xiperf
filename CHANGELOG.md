@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.50 (2026-11-30)
 
 - **Windower: xiperf changes the game only on the thread that draws.** Windower runs its addons on a thread of their
   own, and xiperf patched the game's code and hooked its graphics device from there while the game drew: the game
