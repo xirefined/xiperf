@@ -50,7 +50,13 @@ jobs:
           # (a token that may push to main where main is protected; else the workflow's own)
           token: ${{ secrets.RELEASE_TOKEN || github.token }}
       - name: Tools
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-i686 luajit
+        # (tried three times: Ubuntu's archive sometimes answers 503 for a minute or two)
+        run: |
+          for i in 1 2 3; do
+            sudo apt-get update -qq && sudo apt-get install -y -qq -o Acquire::Retries=5 gcc-mingw-w64-i686 luajit && exit 0
+            echo "::warning::apt-get failed (try $i of 3): Ubuntu's archive may be busy; again in 30 s"; [ $i = 3 ] || sleep 30
+          done
+          exit 1
       - name: The maintainer's own checks passed on this code (where a repo has them)
         run: |
           if [ -f tools/gatestamp.py ]; then python3 tools/gatestamp.py check HEAD; else echo "none in this repo"; fi
