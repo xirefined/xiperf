@@ -34,6 +34,7 @@ ENTRY_DIRS = ('addon', 'windower')
 VLINE = re.compile(r"^([ \t]*_?addon\.version[ \t]*=[ \t]*')([^']*)(')", re.M)
 VERSION = re.compile(r'^\d+(\.\d+)+$')
 HEAD = '# Changelog\n\n'
+MOVED = 'changes/landed-before-change-files.md'
 
 def die(s): sys.exit('xiver: ' + s)
 def rd(p): return open(os.path.join(ROOT, p), encoding='utf-8', newline='').read()
@@ -129,7 +130,8 @@ def unreleased(s):
 
 def change_files():
     """changes/*.md but its README, oldest first: in the order they came onto main's line (a branch's when it was
-    merged), those not yet committed last"""
+    merged), those not yet committed last. The move to change files' own (MOVED: the lines that were under
+    "## Unreleased") always comes first, however often it was put back"""
     d = os.path.join(ROOT, 'changes')
     fs = sorted(f'changes/{n}' for n in os.listdir(d) if n.endswith('.md') and n.lower() != 'readme.md') if os.path.isdir(d) else []
     when, i = {}, 0
@@ -137,7 +139,7 @@ def change_files():
         for l in (git('log', '--first-parent', '-m', '--reverse', '--diff-filter=A', '--format=@@%h', '--name-only', '--', 'changes', ok=True) or '').splitlines():
             if l.startswith('@@'): i += 1
             elif l.strip(): when[l.strip()] = i          # (its last coming: a name used before, by a change released)
-    return sorted(fs, key=lambda f: (when.get(f, float('inf')), f))
+    return sorted(fs, key=lambda f: (f != MOVED, when.get(f, float('inf')), f))
 
 def change_faults(name, s):
     """what is wrong with a change file's text (a list)"""

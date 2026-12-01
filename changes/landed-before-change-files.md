@@ -1,3 +1,5 @@
+- The first release published on GitHub: a preview, for testing, and reports are what it is for. What it does is in the
+  README ("What you get"); the changes before it are in the sections below (2.50 was not published).
 - **No hitch every 1.5 s while the gamepad is missing.** When the gamepad is on in the game's settings and the pad
   they name is unplugged, switched off or replaced, the game looks for it about every 1.5 s. On Windower each look
   took 0.1 to 0.4 s in one frame (it loads its XInput DLL twice and asks Windows about every input device). xiperf

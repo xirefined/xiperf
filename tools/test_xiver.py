@@ -122,6 +122,9 @@ def main():
         put(d, 'changes/n.md', '- N again.\n'); commit(d, 'n again')
         p = xv(d, 'pending').stdout
         check(p.index('changes/q.md') < p.index('changes/n.md'), 'pending: a name used before counts from its last coming')
+        put(d, 'changes/landed-before-change-files.md', '- Moved.\n'); commit(d, 'moved, put back last')
+        p = xv(d, 'pending').stdout
+        check(p.index('landed-before-change-files') < p.index('changes/q.md'), 'pending: the lines moved from "## Unreleased" first')
         # a two-number version, CRLF files
         shutil.rmtree(d, onerror=lambda f, p, e: (os.chmod(p, 0o700), f(p)))
         d = repo(top, '2.50', crlf=True)
