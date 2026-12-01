@@ -136,7 +136,7 @@ def change_files():
     if fs and in_git():
         for l in (git('log', '--first-parent', '-m', '--reverse', '--diff-filter=A', '--format=@@%h', '--name-only', '--', 'changes', ok=True) or '').splitlines():
             if l.startswith('@@'): i += 1
-            elif l.strip(): when.setdefault(l.strip(), i)
+            elif l.strip(): when[l.strip()] = i          # (its last coming: a name used before, by a change released)
     return sorted(fs, key=lambda f: (when.get(f, float('inf')), f))
 
 def change_faults(name, s):

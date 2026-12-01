@@ -116,6 +116,12 @@ def main():
         put(d, 'changes/n.md', '- N.\n'); commit(d, 'n')
         r = xv(d, 'release', '1.4.0', '--date', '2026-03-03'); check(r.returncode == 0, 'release with old Unreleased lines')
         check(get(d, 'CHANGELOG.md').startswith('# Changelog\n\n## 1.4.0 (2026-03-03)\n\n- Old.\n- N.\n\n## 1.3.0'), 'release: the old lines first, the heading gone: ' + repr(get(d, 'CHANGELOG.md')[:120]))
+        # (a name used before, by a change released since: it counts from when it came again)
+        commit(d, '1.4.0: release')
+        put(d, 'changes/q.md', '- Q.\n'); commit(d, 'q')
+        put(d, 'changes/n.md', '- N again.\n'); commit(d, 'n again')
+        p = xv(d, 'pending').stdout
+        check(p.index('changes/q.md') < p.index('changes/n.md'), 'pending: a name used before counts from its last coming')
         # a two-number version, CRLF files
         shutil.rmtree(d, onerror=lambda f, p, e: (os.chmod(p, 0o700), f(p)))
         d = repo(top, '2.50', crlf=True)
