@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "for p in python3 python; do \"$p\" -c '' 2>/dev/null && exec \"$p\" -I \"$CLAUDE_PROJECT_DIR/tools/docscheck.py\" --hook; done; exit 0",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  }
+}

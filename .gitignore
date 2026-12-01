@@ -4,5 +4,6 @@ build/
 *.bin
 *.log
 local.env
-.claude/
+.claude/*
+!.claude/settings.json
 __pycache__/

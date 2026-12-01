@@ -73,6 +73,11 @@ sentences, "you", plain words, and no one's name, path or PC; "the maintainer" w
 Before you finish, search the docs for the old name, value or message (`git grep -n "<old>" -- "*.md"`) and fix every
 hit. Then say in your report which docs you changed, or why none needed it.
 
+`python3 tools/docscheck.py` checks what a script can: every relative link and #anchor, every command the code
+answers named in the docs and every documented command still in the code. `tools/ci.sh` runs it
+on every pull request, and `.claude/settings.json` runs it when Claude Code stops, after a change: it hands back any
+fault once. A command left out of the docs on purpose goes in its `undocumented` list, with why.
+
 ## Never
 
 - Commit or share anything of Square Enix's, a capture, or a built file.
