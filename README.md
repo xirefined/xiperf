@@ -128,6 +128,21 @@ Other addons and plugins:
 `/addon unload xiperf`, delete `addons\xiperf`, and remove the line from your Ashita script (on Windower:
 `//lua unload xiperf`, delete `Windower\addons\xiperf`, and remove its line from `init.txt`).
 
+## Build it yourself
+
+In Linux or WSL (Ubuntu: `sudo apt install gcc-mingw-w64-i686 luajit python3`), from a clone at a release tag (main
+carries a build number between releases, and the packer refuses it):
+
+```bash
+git checkout v<version>
+bash release.sh             # builds and tests, packs build/release/xiperf-<version>.zip and -windower.zip
+```
+
+`bash build.sh --no-test` builds the DLLs alone; `bash tests/run.sh` runs the Lua tests, which need no game. The tests
+on the game's code and on a real Direct3D 8 device need the game: set `XIPERF_GAME` (its folder, a WSL path) in
+`local.env`; without it they are skipped and say so. GitHub builds each release's zips the same way from its tag
+(`.github/workflows/release.yml`). More: [TECHNICAL.md](TECHNICAL.md#build-test-install).
+
 ## Contributing
 
 Reports, ideas and fixes are welcome: see CONTRIBUTING.md in the [repository](https://github.com/xirefined/xiperf/blob/main/CONTRIBUTING.md).
