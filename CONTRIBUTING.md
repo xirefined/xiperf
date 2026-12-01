@@ -16,15 +16,34 @@ form there too.
 
 ## Code
 
-**Using an AI assistant?** It reads [AGENTS.md](AGENTS.md) (Claude Code through CLAUDE.md; most others by themselves; else point it there).
+**Using an AI assistant?** It reads [AGENTS.md](AGENTS.md) (Claude Code through CLAUDE.md; most others by themselves;
+else point it there).
 
-- **The addon** is Lua: edit it in Ashita's folder or copy it there, then `/addon reload xiperf`.
-- **The DLL:** `bash build.sh --no-test` on Linux or WSL (needs gcc-mingw-w64-i686, python3, luajit). TECHNICAL.md says what else a full build takes.
-- **Tests:** `bash tests/run.sh` (LuaJIT). GitHub runs them and the DLL build on every pull request.
-- A pull request says what it fixes or does better and how it was checked, and adds its lines at the end of `## Unreleased` in
-  CHANGELOG.md. AI-written code is accepted if it is stated and has been run.
-- **Releases** are made now and then by the maintainer, not with each change; between them the version has one more number
-  (2.49.1). How: [TECHNICAL.md](TECHNICAL.md#releases).
+Open an issue before anything bigger than a fix, so no one's work is wasted. The maintainer reads every issue and pull
+request; a reply within a week is normal. How the code works, and where each part lives: [TECHNICAL.md](TECHNICAL.md).
+
+### Your first pull request
+
+1. Fork the repository on GitHub, clone your fork, and make a branch for your change.
+2. Install the tools, in Linux or WSL (Ubuntu): `sudo apt install gcc-mingw-w64-i686 luajit python3`.
+3. Run the tests: `bash tests/run.sh`. They need no game.
+4. Make your change. `bash build.sh` builds the DLLs and runs the tests on the game's code, which need the game: set
+   `XIPERF_GAME` (its folder, a WSL path) in `local.env` beside the README (not committed). `bash build.sh --no-test`
+   only builds.
+5. Try it in game: `.\install.ps1 -Ashita <your Ashita folder>` builds, tests and copies xiperf into `addons\xiperf`
+   (add `-Windower <folder>` for Windower). Then `/addon reload xiperf`. `XIPERF_ASHITA=<folder>` in `local.env` saves
+   typing the folder ([TECHNICAL.md](TECHNICAL.md#build-test-install)).
+6. Add a line for players at the end of `## Unreleased`, at the top of CHANGELOG.md (if the heading isn't there, add
+   it). Lines only contributors care about start `- For contributors:`. Leave the version as it is: the maintainer
+   sets it when merging.
+7. Open a pull request saying what it fixes or does better, and how you checked it. GitHub runs the tests on it.
+
+For a change to the Lua alone, there's a quicker loop: edit the files in your game's `addons\xiperf` folder, type
+`/addon reload xiperf` (`//lua reload xiperf` on Windower), then copy the files back to your clone.
+
+AI-written code is accepted if it is stated and has been run.
+
+Releases are made by the maintainer now and then, not with each change ([how](TECHNICAL.md#releases)).
 
 ## Licence
 
