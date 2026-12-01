@@ -8,7 +8,7 @@ player in a file of its own, changes/<name>.md, and a release gathers those file
   current                the version in the repo: every addon entry's addon.version / _addon.version (addon/ and
                          windower/), which must agree
   build                  this checkout's build: the release when HEAD is its tag (or with no git), else the release and a
-                         fourth number, how many commits along main's line HEAD is from it (0.18.1.7). Never committed:
+                         fourth number, how many commits HEAD has since it (0.18.1.7). Never committed:
                          the installers give it to the DLL's name and the copies they install, so each test build has
                          its own DLL name and sorts between the release and the next (0.18.1 < 0.18.1.7 < 0.18.2)
   stamp V FILE...        V put in the version line of FILE (installed copies of the entries; never the repo's own)
@@ -92,7 +92,9 @@ def build():
     else:            # (no tag here, a clone without tags: where the version was last set, which is the release's commit)
         base = (git('log', '-1', '--format=%H', '-G', "addon.version", '--', *entries(), ok=True) or '').strip() or None
     if not base: return v
-    n = int(git('rev-list', '--count', '--first-parent', f'{base}..HEAD').strip() or 0)
+    # (every commit since the release, not main's first-parent line: a landing merges main into its branch and main
+    # moves to it, so that line can run through the branch and count fewer; all of them only ever grows on main)
+    n = int(git('rev-list', '--count', f'{base}..HEAD').strip() or 0)
     return v if n == 0 else f'{v}.{n}'
 
 def next_version(what):

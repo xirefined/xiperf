@@ -1,0 +1,1 @@
+- For contributors: a build's fourth number counts every commit since the release, so it only grows on main (it followed main's first-parent line, which a merged branch can route around).

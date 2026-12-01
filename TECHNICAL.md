@@ -683,8 +683,8 @@ decides, so an update notice means something worth installing. A release is made
 - **The version in the repo is always a release's** (two numbers: 2.50): the last one, until the next is made. Only a
   release sets it, in `addon/xiperf.lua` and `windower/xiperf/xiperf.lua` (`tests/test_windower.lua` checks they
   match); no change and no pull request touches it or `CHANGELOG.md`.
-- **A build between releases** is the last release and one more number: how many commits along main's line it is from
-  that release (2.50.3). It comes from git when you build (`python tools/xiver.py build`), never a commit:
+- **A build between releases** is the last release and one more number: how many commits it has since
+  that release, merged branches' too (2.50.3). It comes from git when you build (`python tools/xiver.py build`), never a commit:
   `install.ps1` names the DLLs with it (`xiperf-2.50.3.dll`, so every build has its own file name) and writes it into
   the entries it installs. The addon removes older DLLs at load, whatever their number of parts. Versions sort as
   numbers (2.50 < 2.50.3 < 2.51), and the update check compares them so, so a build never says a release is out unless
