@@ -15,7 +15,7 @@ if [ -f "$here/local.env" ]; then
 fi
 img="${1:-$XIPERF_IMAGE}"
 [ -f "$img" ] || { echo "no unpacked FFXiMain image (XIPERF_IMAGE)"; exit 1; }
-ver="$(sed -n "s/^addon.version *= *'\([^']*\)'.*/\1/p" "$here/addon/xiperf.lua")"
+ver="${XI_VERSION:-$(sed -n "s/^addon.version *= *'\([^']*\)'.*/\1/p" "$here/addon/xiperf.lua")}"   # (build.sh's)
 out="$here/build"; dl="$out/wrappers/dl"
 win() { if command -v wslpath >/dev/null; then wslpath -w "$1"; else echo "$1"; fi; }
 fails=0; names=(); pids=()

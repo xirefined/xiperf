@@ -12,18 +12,20 @@ An [Ashita v4](https://www.ashitaxi.com/) and [Windower 4](https://www.windower.
 | `addon/` | `xiperf_core.lua` the addon on both loaders (plain Lua 5.1); Ashita's: `xiperf.lua` the entry, `xiperf_native.lua` the DLL through ffi, `xiperf_ui.lua` the settings window |
 | `windower/` | Windower 4's entry (`xiperf/xiperf.lua`) and `MANIFEST`, the files its zip takes |
 | `src/` | C: one file per fix or tool; `chain.c` the hook chain (the suite's shared `xi_chain.c`, with `xi_find.h` the shared finder of the game's code and device: synced from xihdui, never edited here), `sbguard.c` the state-block guard, `device.c` the device for the Windower build; `windower/` the Lua module the Windower DLL adds |
-| `tests/`, `tools/` | the device and code tests; `tools/`: `unpack.py` the game's code unpacked, `wrappers.sh` the Direct3D 8 wrappers, `sweep.py`, `cut.py` the release step; `release.sh` (top) packs the zips |
-| `addon/xireport.lua`, `addon/xiupdate.lua`, `tests/test_xireport.lua`, `tests/lua51_check.lua` | shared by the suite, the same file in each: change them in xihdui, then run `python tools/suite.py sync` there |
+| `tests/`, `tools/` | the device and code tests; `tools/`: `unpack.py` the game's code unpacked, `wrappers.sh` the Direct3D 8 wrappers, `sweep.py`, `ci.sh` what GitHub checks; `release.sh` (top) packs the zips |
+| `changes/` | one file per change waiting for the next release: its changelog lines ([changes/README.md](changes/README.md)) |
+| `addon/xireport.lua`, `addon/xiupdate.lua`, `tests/test_xireport.lua`, `tests/lua51_check.lua`, `tools/xiver.py` (the version, the change files, the changelog), `tools/test_xiver.py`, `.github/workflows/` (`checks.yml`, `prepare-release.yml`, `release.yml`) | shared by the suite, the same file in each: change them in xihdui, then run `python tools/suite.py sync` there |
 
 ## Making a change
 
 1. Work on a branch. Check `git status` first, and leave uncommitted work that is not yours alone.
 2. Follow the style of the code around it (comment density, names, idiom). Comments say why.
 3. Check it (below), and in the game where it can be seen. State what was checked and what could not be.
-4. Add the change's lines at the end of `## Unreleased` in `CHANGELOG.md` (what it does for a player; `- For contributors:`
-   for the rest), and raise the build number: the last number of the version in `addon/xiperf.lua` and
-   `windower/xiperf/xiperf.lua` (2.49.1 to 2.49.2; after release 2.50, 2.50.1). Releases are made only when the
-   maintainer asks (`tools/cut.py`, TECHNICAL.md "Releases").
+4. Describe it in `changes/<name>.md`: lines starting `- `, as they will read in the changelog (what it does for a
+   player; `- For contributors:` for the rest). Never edit `CHANGELOG.md` or the version in `addon/xiperf.lua` and
+   `windower/xiperf/xiperf.lua`: a release writes them. A build's third number (2.50.3) comes from git
+   (`tools/xiver.py build`), never a commit. Releases are made only when the maintainer asks, on GitHub (Actions,
+   "prepare release": TECHNICAL.md "Releases").
 
 ## Checks
 
@@ -32,8 +34,12 @@ An [Ashita v4](https://www.ashitaxi.com/) and [Windower 4](https://www.windower.
 | Lua tests | `bash tests/run.sh` (needs luajit; WSL on Windows) | anyone |
 | The DLL compiles | `bash build.sh --no-test` (needs gcc-mingw-w64-i686, python3, luajit) | anyone |
 | The DLL and every test it can run: with the game (`XIPERF_GAME` in `local.env`) it checks each fix still finds its code | `bash build.sh` | anyone with the game |
+| Everything GitHub runs | `bash tools/ci.sh` | anyone |
+| The version, the change files waiting, this checkout's build | `python tools/xiver.py check` (`pending`, `build`) | anyone |
 
-GitHub runs the checks marked anyone, and refuses game files and built files. Installing: `install.ps1`.
+GitHub runs `tools/ci.sh` on every push and pull request (it refuses game files and built files), and refuses a pull
+request that sets a version or edits `CHANGELOG.md`. Installing: `install.ps1` (the DLL named with this checkout's
+build).
 
 ## Rules specific to xiperf
 

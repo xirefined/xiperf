@@ -1,4 +1,8 @@
-# What can be checked without the game.
+# What can be checked without the game, on every push to main and every pull request: the repo's own tests
+# (tools/ci.sh, which "prepare release" runs too), that the version and the changelog follow the release flow
+# (tools/xiver.py), and that a pull request leaves them to the release: no version set, no CHANGELOG.md edit, its
+# changes/ file as it should be. The same file in every xirefined repo: xihdui's tools/suite.py keeps it so (change it
+# there).
 name: checks
 on:
   push:
@@ -9,20 +13,19 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          # (a pull request's merge commit and what it merges into, its first parent)
+          fetch-depth: 2
       - name: Tools
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq luajit gcc-mingw-w64-i686
-      - name: The DLL compiles
-        run: bash build.sh --no-test
-      - name: Lua tests
-        run: bash tests/run.sh
-      - name: Python parses
-        run: python3 -m compileall -q tools tests
-      - name: Nothing that must not be shared
-        run: |
-          bad=$(git ls-files | grep -iE '\.(tex|bin|dat|dll|exe|npz|bmp|log|ttf|otf|ttc)$' || true)
-          if [ -n "$bad" ]; then echo "$bad"; exit 1; fi
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-i686 luajit
+      - name: The tests that run without the game (tools/ci.sh)
+        run: bash tools/ci.sh
+      - name: The version and the changelog (tools/xiver.py)
+        run: python3 tools/xiver.py check && python3 tools/test_xiver.py
+      - name: A pull request leaves the version and the changelog to the release
+        if: github.event_name == 'pull_request'
+        run: python3 tools/xiver.py pr HEAD^1

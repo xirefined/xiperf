@@ -498,7 +498,8 @@ the function, and check it is found once (`xi_find`; a byte-pattern search over 
 bash build.sh [unpacked FFXiMain image]
 ```
 
-Builds `build/xiperf-<version>.dll` (the version is `addon/xiperf.lua`'s) and `build/xiperf-<version>-windower.dll`
+Builds `build/xiperf-<version>.dll` (the version is `XI_VERSION` when set, as `install.ps1` sets it, else
+`addon/xiperf.lua`'s) and `build/xiperf-<version>-windower.dll`
 (the same code as a Windower Lua module; `i686-w64-mingw32-dlltool` makes its import library). It needs `i686-w64-mingw32-gcc` (on
 Windows, from WSL: `sudo apt install gcc-mingw-w64-i686`), `python3`, and `luajit` for the Lua tests. The tests on
 the game's code run against an unpacked FFXiMain.dll image at both load addresses the game uses (0x10000000 and
@@ -561,7 +562,9 @@ The test checks:
 ```
 
 Builds, tests, then copies the addon's Lua and the DLL to `ashita\addons\xiperf\`, or with `-Windower` (alone) the
-files `windower/MANIFEST` lists to `Windower\addons\xiperf\` (both when both are given). Load it with
+files `windower/MANIFEST` lists to `Windower\addons\xiperf\` (both when both are given). The version is this
+checkout's build (`tools/xiver.py build`, [Releases](#releases)): the DLLs are built with it and the entries copied
+say it. Load it with
 `/addon load xiperf` (Ashita) or `//lua load xiperf` (Windower). After an update, reload it.
 
 The DLL pins itself while patched, so unloading the addon is safe. The game keeps a pinned DLL loaded, so each
@@ -579,48 +582,53 @@ restarts).
 
 ## Releases
 
-Changes land on main one at a time, each tested; players get them in releases, made now and then, so an update notice
-means something worth installing.
+Changes land on main one at a time, each tested; players get them in releases, made now and then when the maintainer
+decides, so an update notice means something worth installing. A release is made on GitHub, from main.
 
-- **A release** has two numbers: 2.50. Only `tools/cut.py` sets one.
-- **A build between releases** is the last release and one more number, which each change that lands raises: 2.49.1,
-  2.49.2. It is set in `addon/xiperf.lua` and `windower/xiperf/xiperf.lua` (`tests/test_windower.lua` checks they
-  match). The DLLs are named by it (`xiperf-2.49.1.dll`), so every build has its own file name; the addon removes
-  older ones at load, whatever their number of parts. Versions sort as numbers (2.49 < 2.49.1 < 2.50), and the update
-  check compares them so, so a build never says a release is out unless a newer one is.
-- **Each change** adds its lines at the end of `## Unreleased`, at the top of `CHANGELOG.md`: what it does for a
-  player, or `- For contributors:` for what only contributors see. A release renames that heading, so the first
-  change after one adds `## Unreleased` again, above the release's section (`tools/cut.py` stops without it).
+- **The version in the repo is always a release's** (two numbers: 2.50): the last one, until the next is made. Only a
+  release sets it, in `addon/xiperf.lua` and `windower/xiperf/xiperf.lua` (`tests/test_windower.lua` checks they
+  match); no change and no pull request touches it or `CHANGELOG.md`.
+- **A build between releases** is the last release and one more number: how many commits along main's line it is from
+  that release (2.50.3). It comes from git when you build (`python tools/xiver.py build`), never a commit:
+  `install.ps1` names the DLLs with it (`xiperf-2.50.3.dll`, so every build has its own file name) and writes it into
+  the entries it installs. The addon removes older DLLs at load, whatever their number of parts. Versions sort as
+  numbers (2.50 < 2.50.3 < 2.51), and the update check compares them so, so a build never says a release is out unless
+  a newer one is.
+- **Each change** says what it does for a player (or `- For contributors:` what only contributors see) in a file of its
+  own, `changes/<name>.md` ([how](https://github.com/xirefined/xiperf/blob/main/changes/README.md)), so two changes never touch the same lines.
+  `python tools/xiver.py pending` lists what is waiting.
 
-Making one:
+GitHub runs `tools/ci.sh` (the DLL build, the Lua tests, nothing that must not be shared) on every push to main and
+every pull request (`.github/workflows/checks.yml`), and refuses a pull request that sets a version or edits
+`CHANGELOG.md` (`tools/xiver.py pr`).
 
-```
-py -3 tools/cut.py [--major | --version X] [--dry-run]
-```
+Making one: first `bash build.sh --force` on main with the game (the tests on the game's code, which GitHub's runner
+can't run), and main pushed. Then on GitHub: Actions, **prepare release**, Run workflow on main, with patch or minor
+(both 2.50 to 2.51), major (3.0) or an exact version; "dry run" makes and tests it and pushes nothing.
 
-It stops if the tree has changes or `## Unreleased` is empty; picks the release (2.49.x gives 2.50; `--major` 3.0;
-`--version` any newer one); renames `## Unreleased` to `## 2.50 (<date>)`; sets the version in both entry files; runs
-`bash build.sh --force` in WSL (and puts every file back if a test fails); commits `2.50: release` and tags `v2.50`
-(annotated). It pushes nothing. Then, from a fresh clone at the tag:
+The workflow (`.github/workflows/prepare-release.yml`) gathers the change files into `CHANGELOG.md` as
+`## 2.51 (<date>)`, in the order they came onto main, deletes them and sets the version in both entries
+(`tools/xiver.py release`); runs `tools/ci.sh` and `release.sh` on that; commits `2.51: release`, tags `v2.51` and
+pushes both at once (nothing if main moved on meanwhile: run it again). Then `.github/workflows/release.yml` runs
+`release.sh` again from the tag and creates the release named `xiperf 2.51`, its notes that version's section of
+`CHANGELOG.md` and the zips' SHA-256, with the zips and `SHA256SUMS.txt` attached. It is a pre-release while
+`PRERELEASE` in that file is `'true'`. Afterwards, pull main: the release commit is GitHub's.
 
 ```
 bash release.sh [unpacked FFXiMain image]
 ```
 
-It refuses a build version, a version without its `CHANGELOG.md` section, and lines left under `## Unreleased`; then
-it builds and tests, and packs `build/release/xiperf-<version>.zip` (Ashita's: `addons/xiperf/` with the Lua files and
-the DLL) and `xiperf-<version>-windower.zip` (the files `windower/MANIFEST` lists), each with `LICENSE`, the README,
-this file, the changelog and `docs/`.
+packs only a release as made (`tools/xiver.py packable`: nothing waiting in `changes/`, the changelog's newest section
+this version's); it builds and tests, and packs `build/release/xiperf-<version>.zip` (Ashita's: `addons/xiperf/` with
+the Lua files and the DLL) and `xiperf-<version>-windower.zip` (the files `windower/MANIFEST` lists), each with
+`LICENSE`, the README, this file, the changelog and `docs/`. With `XIREFINED_CI` set, as on GitHub, the game's tests
+are skipped.
 
-Pushing the tag makes the GitHub release; the maintainer pushes it, on its own:
+If main is protected so that GitHub Actions may not push to it: a repository secret `RELEASE_TOKEN` (a token that
+may), or let GitHub Actions bypass the rule. A release run that failed after the tag was pushed: Actions, **release**,
+Run workflow, with the tag. A fix for a released version that can't wait: a branch from its tag, the fix and its
+change file, then `python tools/xiver.py release <version>`, a commit `<version>: release` and its tag, the tag pushed
+on its own (it runs `release.yml`), and the branch merged back into main.
 
-```
-git push origin v2.50
-```
-
-(GitHub starts no workflow when more than three tags are pushed at once.) The tag runs
-`.github/workflows/release.yml`, the same file in every xirefined repo, on GitHub's Ubuntu runner: it runs this
-repo's `release.sh` (what needs the game's files is skipped there; it ran at the release step), checks every zip is
-that version's, writes `SHA256SUMS.txt`, and creates the release named `xiperf 2.50`, its notes the
-`## 2.50 (<date>)` section of `CHANGELOG.md` and the zips' SHA-256, with the zips and `SHA256SUMS.txt` attached.
-It is a pre-release while `PRERELEASE` in that file is `'true'`.
+`tools/xiver.py`, `tools/test_xiver.py` and the three workflows are the same files in every xirefined repo: change
+them in xihdui, whose `tools/suite.py` copies them.

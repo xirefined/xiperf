@@ -1,43 +1,67 @@
-# The GitHub release for a pushed tag vX.Y.Z: the repo's own release script builds and packs it on GitHub's runner,
-# and the release is made from that: named "<mod> X.Y.Z", its notes the "## X.Y.Z (date)" section of CHANGELOG.md,
-# the zips and SHA256SUMS.txt attached. The same file in every xirefined repo (xihdui's tools/suite.py keeps it so:
-# change it there). The release step itself (the changelog, the version, the tag) is made locally first; see
-# CONTRIBUTING.md or TECHNICAL.md.
+# The GitHub release for a tag vX.Y.Z: the repo's own release script builds and packs it on GitHub's runner, and the
+# release is made from that: named "<mod> X.Y.Z", its notes the "## X.Y.Z (date)" section of CHANGELOG.md, the zips
+# and SHA256SUMS.txt attached. Called by prepare-release.yml once it has pushed the release and its tag (a tag pushed
+# by a workflow starts no workflow of its own); also run by a tag pushed by hand, and by hand (Run workflow, the tag)
+# to publish a tag again whose run failed. A tag already released is left as it is. The same file in every xirefined
+# repo (xihdui's tools/suite.py keeps it so: change it there).
 name: release
 on:
   push:
     tags: ['v*']
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The release tag to publish (vX.Y.Z), when its own run failed'
+        type: string
+        required: true
 permissions:
   contents: write
 env:
   # every release is marked a pre-release while this is true; false makes them full releases
   PRERELEASE: 'true'
   # tells the release script it runs on GitHub: what needs the player's game files (tests against the game's code) is
-  # skipped there; it ran at the local release step
+  # skipped there; the maintainer's own checks ran before the release was made
   XIREFINED_CI: '1'
+  TAG: ${{ inputs.tag || github.ref_name }}
 jobs:
   release:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    concurrency:
+      group: publish-${{ inputs.tag || github.ref_name }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
           persist-credentials: false
-      - name: Tools
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-i686 luajit
-      # (whether the version is a release and not a build between releases is the release script's to say: the number
-      # of parts a release has differs between repos)
-      - name: The tag is a version
+      # (whether the checkout is a release as made is the release script's to say: tools/xiver.py packable)
+      - name: The tag is a version, not yet released
         id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          tag="$GITHUB_REF_NAME"; ver="${tag#v}"
-          echo "$ver" | grep -qE '^[0-9]+(\.[0-9]+)+$' || { echo "$tag: a release tag is v and the version"; exit 1; }
+          ver="${TAG#v}"
+          echo "$ver" | grep -qE '^[0-9]+(\.[0-9]+)+$' && [ "$TAG" = "v$ver" ] || { echo "$TAG: a release tag is v and the version"; exit 1; }
           echo "ver=$ver" >> "$GITHUB_OUTPUT"
           echo "mod=${GITHUB_REPOSITORY#*/}" >> "$GITHUB_OUTPUT"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$TAG is released already: left as it is"; echo "done=1" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Tools
+        if: steps.ver.outputs.done != '1'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-i686 luajit
       - name: Build and pack (the repo's release script)
+        if: steps.ver.outputs.done != '1'
         run: |
           if [ -f tools/release.sh ]; then bash tools/release.sh; else bash release.sh; fi
       - name: The zips, their SHA-256 and the notes
+        if: steps.ver.outputs.done != '1'
         env:
           VER: ${{ steps.ver.outputs.ver }}
         run: |
@@ -59,6 +83,7 @@ jobs:
           EOF
           cat release-notes.md
       - name: The GitHub release
+        if: steps.ver.outputs.done != '1'
         env:
           GH_TOKEN: ${{ github.token }}
           VER: ${{ steps.ver.outputs.ver }}
@@ -66,5 +91,5 @@ jobs:
         run: |
           cd build/release
           pre=; [ "$PRERELEASE" = true ] && pre=--prerelease
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag $pre \
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag $pre \
             --title "$MOD $VER" --notes-file release-notes.md *.zip SHA256SUMS.txt

@@ -20,11 +20,13 @@ form there too.
 
 - **The addon** is Lua: edit it in Ashita's folder or copy it there, then `/addon reload xiperf`.
 - **The DLL:** `bash build.sh --no-test` on Linux or WSL (needs gcc-mingw-w64-i686, python3, luajit). TECHNICAL.md says what else a full build takes.
-- **Tests:** `bash tests/run.sh` (LuaJIT). GitHub runs them and the DLL build on every pull request.
-- A pull request says what it fixes or does better and how it was checked, and adds its lines at the end of `## Unreleased` in
-  CHANGELOG.md. AI-written code is accepted if it is stated and has been run.
-- **Releases** are made now and then by the maintainer, not with each change; between them the version has one more number
-  (2.49.1). How: [TECHNICAL.md](TECHNICAL.md#releases).
+- **Tests:** `bash tests/run.sh` (LuaJIT). `bash tools/ci.sh` runs everything GitHub runs on every pull request (them,
+  the DLL build, nothing that must not be shared).
+- A pull request says what it fixes or does better and how it was checked, and what it does for a player in a file of
+  its own, `changes/<name>.md` ([how](changes/README.md)). Leave the version and CHANGELOG.md alone: a release writes
+  them, and a pull request that touches either is refused. AI-written code is accepted if it is stated and has been run.
+- **Releases** are made now and then by the maintainer, on GitHub, not with each change; a build between them is the
+  release and one more number from git (2.50.3). How: [TECHNICAL.md](TECHNICAL.md#releases).
 
 ## Licence
 

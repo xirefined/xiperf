@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds build/xiperf-<version>.dll (32-bit, for FFXI; the version is addon/xiperf.lua's) and the test, then
+# Builds build/xiperf-<version>.dll (32-bit, for FFXI; the version is XI_VERSION, else addon/xiperf.lua's) and the test, then
 # runs the test against an unpacked FFXiMain.dll image at both load addresses the game uses.
 #   bash build.sh [--force] [unpacked image]   (default: $XIPERF_IMAGE, else the installed game's, unpacked; without
 #                                              one, only the Lua tests run). The full tests are written for
@@ -21,8 +21,14 @@ if [ -f "$here/local.env" ]; then   # KEY=value lines, read as written (values m
 fi
 force=0; notest=0
 while [ $# -gt 0 ]; do case "$1" in --force) force=1;; --no-test) notest=1;; *) break;; esac; shift; done
-ver="$(sed -n "s/^addon.version *= *'\([^']*\)'.*/\1/p" "$here/addon/xiperf.lua")"
+# on GitHub's runner (XIREFINED_CI set: tools/ci.sh, release.sh) there is no game: its tests are skipped
+[ -n "$XIREFINED_CI" ] && unset XIPERF_GAME XIPERF_IMAGE
+# the version the DLLs are named by: XI_VERSION when given (install.ps1 gives this checkout's build, from
+# tools/xiver.py build: 2.50.3 between releases), else the committed one, addon/xiperf.lua's
+ver="${XI_VERSION:-$(sed -n "s/^addon.version *= *'\([^']*\)'.*/\1/p" "$here/addon/xiperf.lua")}"
 [ -n "$ver" ] || { echo "no addon.version in addon/xiperf.lua"; exit 1; }
+[[ "$ver" =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "XI_VERSION=$ver is not a version"; exit 1; }
+export XI_VERSION="$ver"   # (tools/wrappers.sh takes the same DLL)
 out="$here/build"
 mkdir -p "$out/fake"
 exec 9>"$out/.lock"

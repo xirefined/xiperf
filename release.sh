@@ -7,19 +7,14 @@
 # folder, each lands in addons\xiperf. Every file the README links is packed (checked: the
 # packing stops on a link to a file not in the zip), so its links work in the addon folder too.
 #   bash release.sh [unpacked image]
-# Packs only a release (two numbers, as tools/cut.py makes it, with its CHANGELOG section and nothing left under
-# "## Unreleased"): a build between releases (2.49.1) is refused.
+# Packs only a release as made (by the "prepare release" workflow: TECHNICAL.md, Releases): nothing waiting in
+# changes/, and the changelog's newest section this version's (tools/xiver.py packable); main between releases is
+# refused. On GitHub's runner (XIREFINED_CI set) there is no game: build.sh skips the tests on the game's code, and says so.
 set -e
 here="$(cd "$(dirname "$0")" && pwd)"
-ver="$(sed -n "s/^addon.version *= *'\([^']*\)'.*/\1/p" "$here/addon/xiperf.lua")"
-wver="$(sed -n "s/^_addon.version *= *'\([^']*\)'.*/\1/p" "$here/windower/xiperf/xiperf.lua")"
-[ "$ver" = "$wver" ] || { echo "the versions differ: Ashita's $ver, Windower's $wver"; exit 1; }
-[[ "$ver" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "$ver is a build, not a release: make one with py -3 tools/cut.py"; exit 1; }
-grep -q "^## $ver " "$here/CHANGELOG.md" || { echo "CHANGELOG.md has no section for $ver"; exit 1; }
-if awk '/^## Unreleased/{u=1; next} /^## /{u=0} u && NF' "$here/CHANGELOG.md" | grep -q .; then
-    echo "CHANGELOG.md has lines under ## Unreleased: release them first (py -3 tools/cut.py)"; exit 1
-fi
-bash "$here/build.sh" "$@"
+ver="$(python3 "$here/tools/xiver.py" current)"
+python3 "$here/tools/xiver.py" packable || exit 1
+XI_VERSION="$ver" bash "$here/build.sh" "$@"
 mkdir -p "$here/build/release"
 python3 - "$here" "$ver" <<'EOF'
 import glob, os, re, sys, zipfile

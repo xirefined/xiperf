@@ -1,0 +1,103 @@
+# A release, made on demand from GitHub: Actions, "prepare release", Run workflow (on main). The change files
+# (changes/*.md) are gathered into CHANGELOG.md under the new version and the version is set in the addon's entries
+# (tools/xiver.py release); the tests that run without the game (tools/ci.sh) and the release script run on that; then
+# the commit "X: release" and its tag vX are pushed together and release.yml publishes the GitHub release. Where the
+# repo has checks only the maintainer's PC can run (xihdui's replay gate), their recorded pass must be for this code
+# (tools/gatestamp.py), or nothing is made. The same file in every xirefined repo: xihdui's tools/suite.py keeps it so
+# (change it there). The maintainer's guide: CONTRIBUTING.md (or docs/RELEASING.md).
+name: prepare release
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Which number goes up: patch 0.18.1 -> 0.18.2, minor -> 0.19.0, major -> 1.0.0'
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      version:
+        description: 'Or this exact version (left empty: the one above)'
+        type: string
+        required: false
+      dry_run:
+        description: 'Make and test the release, push nothing (the log shows what it would be)'
+        type: boolean
+        default: false
+permissions:
+  contents: write
+concurrency:
+  group: prepare-release
+  cancel-in-progress: false
+env:
+  # the release script runs on GitHub: what needs the player's game files is skipped there
+  XIREFINED_CI: '1'
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - name: From main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::a release is made from main (this was run on $GITHUB_REF_NAME)"; exit 1
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          # (the whole history, without old files' contents: the tags, and the order the change files came in)
+          fetch-depth: 0
+          filter: blob:none
+          # (a token that may push to main where main is protected; else the workflow's own)
+          token: ${{ secrets.RELEASE_TOKEN || github.token }}
+      - name: Tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-i686 luajit
+      - name: The maintainer's own checks passed on this code (where a repo has them)
+        run: |
+          if [ -f tools/gatestamp.py ]; then python3 tools/gatestamp.py check HEAD; else echo "none in this repo"; fi
+      - name: The release in the files
+        id: release
+        env:
+          BUMP: ${{ inputs.bump }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          python3 tools/xiver.py check
+          ver=$(python3 tools/xiver.py next "${VERSION:-$BUMP}")
+          echo "$(python3 tools/xiver.py current) -> $ver"; echo
+          python3 tools/xiver.py pending
+          python3 tools/xiver.py release "$ver"
+          python3 tools/xiver.py check
+          echo "ver=$ver" >> "$GITHUB_OUTPUT"
+          echo "tag=v$ver" >> "$GITHUB_OUTPUT"
+          echo; python3 tools/xiver.py notes "$ver"
+      - name: The tests that run without the game (tools/ci.sh)
+        run: bash tools/ci.sh
+      - name: Packed as the release will be (the repo's release script)
+        run: |
+          if [ -f tools/release.sh ]; then bash tools/release.sh; else bash release.sh; fi
+          ls -l build/release
+      - name: The release commit and its tag
+        env:
+          VER: ${{ steps.release.outputs.ver }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -u
+          other=$(git diff --cached --name-only | grep -vE '^(CHANGELOG\.md|changes/|addon/|windower/)' || true)
+          if [ -n "$other" ]; then echo "::error::the release would change more than the changelog and the version: $other"; exit 1; fi
+          git commit -q -m "$VER: release"
+          git tag -a "v$VER" -m "${GITHUB_REPOSITORY#*/} $VER"
+          git show --stat --format='%h %s' HEAD
+      - name: Pushed, main and the tag together (not on a dry run)
+        if: ${{ !inputs.dry_run }}
+        env:
+          VER: ${{ steps.release.outputs.ver }}
+        # (refused, and nothing pushed, when main moved on meanwhile: run it again)
+        run: git push --atomic origin HEAD:refs/heads/main "refs/tags/v$VER"
+  publish:
+    needs: prepare
+    if: ${{ !inputs.dry_run }}
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.prepare.outputs.tag }}
+    permissions:
+      contents: write
