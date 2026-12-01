@@ -5,3 +5,4 @@ build/
 *.log
 local.env
 .claude/
+__pycache__/
