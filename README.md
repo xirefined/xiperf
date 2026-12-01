@@ -15,7 +15,7 @@ checks GitHub once a day for a newer version
 - **Steadier frame rates** in towns full of street lamps.
 - **Smoother crowds** on AMD processors.
 - **Fewer stutters while other programs are busy:** the game gets the CPU first (above normal priority by default).
-- **No hitch every second and a half with the gamepad unplugged** (next release). While the gamepad set in the game's
+- **No hitch every second and a half with the gamepad unplugged.** While the gamepad set in the game's
   settings is unplugged or off, the game looks for it every 1.5 s. On Windower each look froze the game for 0.1 to
   0.4 s.
 - **A fix for a rare crash** with DXVK on zone changes.
