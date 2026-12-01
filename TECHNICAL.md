@@ -16,6 +16,96 @@ Every fix finds the code it patches by a pattern of that code's bytes, not at a 
 [Finding the game's code](#finding-the-games-code)), so it still applies when a game update moves the code. Where the
 pattern is not there, or is there more than once, the fix changes nothing. Addresses in this file are 2026-10-05's.
 
+## Map
+
+### Contents
+
+- [What it does](#what-it-does): each fix, its default, and how it works.
+- [Measured](#measured): the encoder's speed and quality, and frame times in the game.
+- [Leaving chains cleanly](#leaving-chains-cleanly): how xiperf's hooks share the device with the suite's.
+- [The settings window](#the-settings-window): its four tabs.
+- [The addon test](#the-addon-test): what each Lua addon costs the game's thread.
+- [The benchmark](#the-benchmark): the fixes on against off in the same scene.
+- [The report](#the-report): what `/xiperf report` holds.
+- [Commands](#commands): every command.
+- [Finding the game's code](#finding-the-games-code): the pattern each fix looks for, and how to make one.
+- [Ashita and Windower](#ashita-and-windower): one addon on two loaders, and the thread each switch is made on.
+- [Build, test, install](#build-test-install): the build, the tests on each Direct3D 8, and the install.
+- [Not shipped](#not-shipped): fixes tried and left out, and why.
+- [Releases](#releases): versions, change files and how a release is made.
+
+### Codemap
+
+| Path | What |
+|---|---|
+| `src/xiperf.c` | the faster DXT encoder and bump maps, no compression, and the stall sampler |
+| `src/texpool.c` | texture reuse |
+| `src/glare.c` | light glare without waiting |
+| `src/vblock.c` | model buffers without waiting |
+| `src/sse.c` | SSE skinning |
+| `src/padscan.c` | the gamepad search |
+| `src/netcache.c` | network numbers from a copy |
+| `src/priority.c` | the CPU priority |
+| `src/sbguard.c` | the state-block guard |
+| `src/profile.c` | `/xiperf profile`, and the game thread's CPU time (`xiperf_thread_ms`) |
+| `src/report.c` | the PC's part of the report (`xiperf_env`) |
+| `src/device.c` | what Windower does not give an addon, found by the DLL itself: the game's device, a clock, the draw distances |
+| `src/later.c` | Ashita's unload, made at the next frame on the thread that draws |
+| `src/chain.c` | xiperf's hooks in the suite's hook chain |
+| `src/util.c` | helpers the other files share (writing over code, telling a return address) |
+| `src/xi_find.h`, `src/xi_chain.c` | the suite's shared code (from xihdui, by its `tools/suite.py sync`): finding the game's code and device by pattern; the hook chain |
+| `src/windower/` | Windower's build: `lua_module.c` (the DLL as a Lua C module) and `luacore.def` (its `LuaCore.dll` import list) |
+| `addon/xiperf.lua` | Ashita's entry: it loads the DLL and wires up the events and commands |
+| `addon/xiperf_core.lua` | the addon itself, the same on both loaders (switches, settings, commands, status, the stall log, the profile, the benchmark, the addon test) |
+| `addon/xiperf_native.lua` | the DLL's exports through ffi, as `N` (Ashita) |
+| `addon/xiperf_ui.lua` | the settings window (Ashita) |
+| `addon/xiupdate.lua`, `addon/xireport.lua` | the update check (Ashita) and the report's first part; the same files in every mod of the suite (changed in xihdui) |
+| `windower/xiperf/xiperf.lua`, `windower/MANIFEST` | Windower's entry; the files its zip and install take |
+| `build.sh` | builds both DLLs and the test program, and runs the tests |
+| `install.ps1` | build, test, then copy to Ashita or Windower |
+| `release.sh` | the release zips, from a release as made |
+| `tools/ci.sh` | the checks that need no game (GitHub runs them) |
+| `tools/unpack.py` | FFXiMain.dll unpacked into the image the tests run on |
+| `tools/wrappers.sh` | the device test on d3d8to9 and dgVoodoo2 |
+| `tools/xiver.py`, `tools/test_xiver.py` | the version, the change files and the changelog (the suite's own); its tests |
+| `tools/sweep.py` | TrueFPS frame captures matched to `/xiperf mark` labels |
+| `tests/test.c` | the C test: the encoders against the game's D3DX, every fix in and out on the image, the device test |
+| `tests/fake_ashita.c`, `tests/fake_d3d9.c` | stand-ins for `Ashita.dll` and `d3d9.dll` in the test |
+| `tests/run.sh` | the Lua tests and every Lua file's syntax |
+| `tests/test_addons.lua`, `tests/test_ui.lua`, `tests/test_windower.lua` | the addon test's sequence; the settings window under a stand-in imgui; Windower's build under a stand-in Windower |
+| `tests/lua51_check.lua`, `tests/test_xireport.lua` | the Windower files are plain Lua 5.1; the shared report |
+| `changes/` | the changelog's lines of the changes waiting for the next release |
+| `.github/workflows/` | `checks.yml` (each push and pull request), `prepare-release.yml` (a release made on GitHub) and `release.yml` (its GitHub release); the suite's own |
+| `docs/commands.md` | every command and setting |
+
+### Invariants
+
+**Invariant:** patches to the game's code and hooks into the device's vtables go in and come out on the thread that
+draws, never on the thread a command came on. On Ashita the entry file makes the load and each command at a
+`d3d_present`, and hands the unload to the DLL (`src/later.c`). On Windower the module makes each fix's switch at the
+next `Present` (`src/windower/lua_module.c`). With no frame in 300 ms it makes the call where it is, since nothing is
+drawing then.
+
+**Invariant:** no fix writes at a fixed address. Each finds its code with `xi_find`, and a pattern that is missing or
+found twice leaves the fix off with nothing written. The addresses in this file are 2026-10-05's, for reading only.
+
+**Invariant:** a fix that comes out leaves the game's code as it was, byte for byte. `tests/test.c` checks this for
+the encoder, no compression, the glare and the model buffers.
+
+**Invariant:** texture reuse's `Release` hook never calls into the device. Only the game's own `CreateTexture` calls
+get a texture back; every other caller's goes straight through. The device test checks both.
+
+**Invariant:** `addon/xiperf_core.lua` names no loader. It is plain Lua 5.1, and reaches the DLL only through `N` and
+the loader only through its host. `tests/lua51_check.lua` checks the Lua 5.1 part.
+
+**Invariant:** every build's DLL has its own name (`xiperf-<version>.dll`, `xiperf-<version>-windower.dll`). The game
+keeps a pinned DLL loaded, so a reused name would run the old code. `install.ps1` names it from `tools/xiver.py build`,
+and the addon removes older DLLs when it loads.
+
+**Invariant:** the suite's shared files are changed only in xihdui. Its `tools/suite.py sync` copies them here. They
+are `src/xi_find.h`, `src/xi_chain.c`, `addon/xiupdate.lua`, `addon/xireport.lua`, `tests/lua51_check.lua`,
+`tests/test_xireport.lua`, `tools/xiver.py`, `tools/test_xiver.py` and the three workflows.
+
 ## What it does
 
 | Part | Default | What changes |
@@ -29,6 +119,8 @@ pattern is not there, or is there more than once, the fix changes nothing. Addre
 | Texture reuse | on (remembered) | A texture the game lets go of, of the kinds it makes (managed, 32x32 and up), is kept and handed back the next time it makes one of that kind, instead of DXVK making one anew |
 | State-block guard | on (remembered) | What the game's state blocks save (textures, vertex and index buffers) is held until the block is deleted, so a block applied later never binds freed memory on DXVK (see [State-block guard](#state-block-guard)) |
 | Light glare without waiting | on | The game's per-light 16x16 brightness read-back is given the sample from a few frames before instead of waiting for the GPU |
+| Gamepad search | on (`/xiperf pads off` puts the game's way back) | While the gamepad set in the game's settings is missing, the game looks for it only after Windows says a device was plugged in or out, not every 1.5 s (see [Gamepad search](#gamepad-search)) |
+| CPU priority | above normal (remembered) | The game's process runs before other programs' when the CPU is busy (see [CPU priority](#cpu-priority)) |
 | Stall sampler | on, 50 ms | Frames over the threshold are written to `stalls.log` (at most one every 2 s; past 1 MB it becomes `stalls.old.log`): where the game thread was, and what DXVK's threads and any other thread inside Direct3D were doing |
 
 ### The encoder
@@ -518,7 +610,7 @@ them and unpacks the code into `.text`, giving what the game has in memory at 0x
 against an image dumped from memory). When `XIPERF_GAME` is set, the build unpacks the installed FFXiMain.dll into
 `build/game/` (again whenever the DLL is newer) and checks it: `test.exe <image> <dll> 10000000 check` says which fixes
 find their code in that build and that each goes in and out leaving it exactly as it was, and the build fails unless
-all five do. That works on any build, so after a game update it shows at once what still works. The full tests are
+all six do. That works on any build, so after a game update it shows at once what still works. The full tests are
 written for 2026-10-05 (they call the game's functions at their addresses there); `XIPERF_IMAGE` names that image,
 and without it they use the installed game's.
 
