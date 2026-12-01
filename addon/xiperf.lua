@@ -10,7 +10,8 @@
 * Every command also answers to /xp (e.g. /xp, /xp profile).
 *
 *   /xiperf                the settings window (xiperf_ui.lua): each fix on or off, a live readout, a profile
-*   /xiperf status         status in the chat log: blocks encoded, address space, what each fix has done
+*   /xiperf status         status in the chat log: the build running and when it loaded, blocks encoded,
+*                           address space, what each fix has done
 *   /xiperf report         what a bug report needs (versions, which Direct3D 8, each fix's state; no paths or
 *                           names) to report.txt and the clipboard
 *   /xiperf off | on       all of xiperf off (every fix and the stall log: the game as without it; what is

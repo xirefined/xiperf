@@ -487,6 +487,9 @@ function X.new(host, N)
     end
 
     function A.status()
+        -- (first, the build running and since when: install.ps1 stamps the entry with this checkout's build, so a picture
+        -- or measurement of a fix can be checked against the build that has it)
+        say(('xiperf %s running, loaded at %s.'):format(host.version, st.loaded_at or '?'));
         local s = N.stats(10);
         local fps, worst = frames();
         say(('%d fps; the worst frame in the last 5 s %.0f ms.'):format(fps, worst));
@@ -537,6 +540,7 @@ function X.new(host, N)
 
     -- the DLL loaded: what is remembered switched on, and what did not take said
     function A.load()
+        st.loaded_at = os.date('%H:%M:%S');   -- (for /xp status)
         remove_old_dlls();
         local c = read_cfg();
         local said = {};

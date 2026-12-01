@@ -62,7 +62,7 @@ pattern is not there, or is there more than once, the fix changes nothing. Addre
 | `addon/xiupdate.lua`, `addon/xireport.lua` | the update check (Ashita) and the report's first part; the same files in every mod of the suite (changed in xihdui) |
 | `windower/xiperf/xiperf.lua`, `windower/MANIFEST` | Windower's entry; the files its zip and install take |
 | `build.sh` | builds both DLLs and the test program, and runs the tests |
-| `install.ps1` | build, test, then copy to Ashita or Windower |
+| `install.ps1` | build, test, then copy to Ashita, Windower or both (one run, one version) |
 | `release.sh` | the release zips, from a release as made |
 | `tools/ci.sh` | the checks that need no game (GitHub runs them) |
 | `tools/unpack.py` | FFXiMain.dll unpacked into the image the tests run on |
@@ -482,7 +482,7 @@ Every command also answers to `/xp`, the short form: `/xp` opens the window, `/x
 | Command | Effect |
 |---|---|
 | `/xiperf` | The settings window |
-| `/xiperf status` | Status: blocks encoded per format, time spent, bump-map texels, address space, long frames logged |
+| `/xiperf status` | Status: first the build running and when it loaded (`xiperf 2.51.4 running, loaded at 10:41:07.`), then blocks encoded per format, time spent, bump-map texels, address space, long frames logged |
 | `/xiperf report` | What a bug report needs, to `report.txt` and the clipboard (see [The report](#the-report)) |
 | `/xiperf bench [s]`, `/xiperf bench stop` | The fixes on against off in the same scene, every 5 s for s seconds (default 60; see [The benchmark](#the-benchmark)) |
 | `/xiperf off`, `/xiperf on` | All of xiperf off (every fix the game's way, the stall log stopped; `xiperf.cfg` untouched), or back as it was before |
@@ -621,6 +621,7 @@ Settings for your machine go in `local.env` beside `build.sh` (not committed), o
 | `XIPERF_IMAGE` | The unpacked FFXiMain.dll 2026-10-05 image the full tests are written for (a WSL path) |
 | `XIPERF_GAME` | The game's folder (a WSL path): its FFXiMain.dll is unpacked and checked, and when it has DXVK's `d3d8.dll` and `d3d9.dll`, the glare test runs on them too |
 | `XIPERF_ASHITA` | The Ashita folder (a Windows path), for `install.ps1` |
+| `XIPERF_WINDOWER` | The Windower folder (a Windows path): `install.ps1` then installs Windower's build too, from the same run |
 
 The device test (the glare read-back, texture reuse and model buffers on a real Direct3D 8 device) runs on every
 Direct3D 8 players use, each in a folder of its own beside a copy of the test program (a `d3d8.dll` beside the
@@ -650,13 +651,15 @@ The test checks:
   stand-in's own textures.
 
 ```
-.\install.ps1 [-Ashita <ashita folder>] [-Windower <Windower folder>]
+.\install.ps1 [-Ashita <ashita folder>] [-Windower <Windower folder>] [-AshitaOnly]
 ```
 
 Builds, tests, then copies the addon's Lua and the DLL to `ashita\addons\xiperf\`, or with `-Windower` (alone) the
-files `windower/MANIFEST` lists to `Windower\addons\xiperf\` (both when both are given). The version is this
-checkout's build (`tools/xiver.py build`, [Releases](#releases)): the DLLs are built with it and the entries copied
-say it. Load it with
+files `windower/MANIFEST` lists to `Windower\addons\xiperf\` (both when both are given). With `XIPERF_WINDOWER` in
+`local.env`, a plain run installs both; `-AshitaOnly` installs Ashita's alone. Install both loaders from one run,
+never two: the version comes from git, and a commit landing between two runs names the second's files with another.
+The version is this checkout's build (`tools/xiver.py build`, [Releases](#releases)): the DLLs are built with it and
+the entries copied say it, and `/xp status` says it in game. Load it with
 `/addon load xiperf` (Ashita) or `//lua load xiperf` (Windower). After an update, reload it.
 
 The DLL pins itself while patched, so unloading the addon is safe. The game keeps a pinned DLL loaded, so each

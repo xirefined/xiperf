@@ -31,8 +31,9 @@ request; a reply within a week is normal. How the code works, and where each par
    `XIPERF_GAME` (its folder, a WSL path) in `local.env` beside the README (not committed). `bash build.sh --no-test`
    only builds.
 5. Try it in game: `.\install.ps1 -Ashita <your Ashita folder>` builds, tests and copies xiperf into `addons\xiperf`
-   (add `-Windower <folder>` for Windower). Then `/addon reload xiperf`. `XIPERF_ASHITA=<folder>` in `local.env` saves
-   typing the folder ([TECHNICAL.md](TECHNICAL.md#build-test-install)).
+   (add `-Windower <folder>` for Windower too). Then `/addon reload xiperf`, and check `/xp status` names the build you
+   installed. `XIPERF_ASHITA=<folder>` in `local.env` saves typing the folder; with `XIPERF_WINDOWER=<folder>` there
+   too, one run installs both loaders (`-AshitaOnly` for Ashita's alone) ([TECHNICAL.md](TECHNICAL.md#build-test-install)).
 6. Say what changes for players in a small file of its own, `changes/<name>.md`: the changelog's lines as they should
    read ([how](changes/README.md)). Lines only contributors care about start `- For contributors:`. Leave CHANGELOG.md
    and the version alone: a release writes them, and a pull request that touches either is refused.

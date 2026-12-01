@@ -21,6 +21,14 @@ An [Ashita v4](https://www.ashitaxi.com/) and [Windower 4](https://www.windower.
 1. Work on a branch. Check `git status` first, and leave uncommitted work that is not yours alone.
 2. Follow the style of the code around it (comment density, names, idiom). Comments say why.
 3. Check it (below), and in the game where it can be seen. State what was checked and what could not be.
+   - **Facts about the game come from the game, never a guess:** patch sites and their bytes, offsets, timings, which
+     thread calls what, how a fix behaves. Read them from it (a profile, the stall log, `/xp status`, a capture,
+     `unpack.py`'s image checked by `build.sh`) before building on them, and say where each came from (the profile,
+     the log, the capture, the commit). Not measurable yet? Say so and measure first; don't ship a guess as a fact.
+   - **Performance claims are measured** (`/xp bench`, a profile), with the build and the conditions said: the scene,
+     the loader, which Direct3D 8, what else was loaded.
+   - **A picture, video or measurement of a fix is of the build that has it:** `/xp status` starts with the build
+     running and when it loaded. Reload after installing, and check that before measuring or asking anyone to look.
 4. Describe it in `changes/<name>.md`: lines starting `- `, as they will read in the changelog (what it does for a
    player; `- For contributors:` for the rest). Never edit `CHANGELOG.md` or the version in `addon/xiperf.lua` and
    `windower/xiperf/xiperf.lua`: a release writes them. A build's third number (2.50.3) comes from git
@@ -39,7 +47,9 @@ An [Ashita v4](https://www.ashitaxi.com/) and [Windower 4](https://www.windower.
 
 GitHub runs `tools/ci.sh` on every push and pull request (it refuses game files and built files), and refuses a pull
 request that sets a version or edits `CHANGELOG.md`. Installing: `install.ps1` (the DLL named with this checkout's
-build).
+build; with `XIPERF_WINDOWER` in `local.env` one run installs both loaders, `-AshitaOnly` Ashita's alone). Install
+both loaders from one run, never two: the version comes from git, and a commit in between names the second run's
+files with another.
 
 ## Rules specific to xiperf
 

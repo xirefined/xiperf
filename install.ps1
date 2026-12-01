@@ -1,19 +1,33 @@
 # Builds and tests xiperf (build.sh, through WSL), then copies the addon and its DLL into Ashita's addons\xiperf, or
 # Windower's (Windower\addons\xiperf: the files windower\MANIFEST lists). Load or reload it in game afterwards:
 # /addon reload xiperf (Ashita), //lua reload xiperf (Windower)
-#   .\install.ps1 [-Ashita <ashita folder>] [-Windower <Windower folder>] [-SkipBuild]
-# The Ashita folder defaults to XIPERF_ASHITA, from the environment or local.env (not committed); with -Windower alone,
-# only Windower's. The version installed is this checkout's build (tools\xiver.py build: 2.50.3 between releases):
-# the DLLs are built and named with it, and the entries copied say it.
-param([string]$Ashita = $env:XIPERF_ASHITA, [string]$Windower = '', [switch]$SkipBuild)
+#   .\install.ps1 [-Ashita <ashita folder>] [-Windower <Windower folder>] [-AshitaOnly] [-SkipBuild]
+# The Ashita folder defaults to XIPERF_ASHITA, the Windower folder to XIPERF_WINDOWER, each from the environment or
+# local.env (not committed). With both known, a plain run installs both loaders, from one build with one version;
+# -AshitaOnly installs Ashita's alone, -Windower <folder> alone Windower's alone. Install both from one run, never two:
+# the version comes from git, and a commit landing between two runs names the second's files with another (ximap's
+# install did, 2026-12-01). The version installed is this checkout's build (tools\xiver.py build: 2.50.3 between
+# releases): the DLLs are built and named with it, and the entries copied say it.
+param([string]$Ashita = $env:XIPERF_ASHITA, [string]$Windower = '', [switch]$AshitaOnly, [switch]$SkipBuild)
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $local = Join-Path $here 'local.env'
-if (-not $Ashita -and (Test-Path $local)) {
-    $m = Select-String -Path $local -Pattern '^XIPERF_ASHITA=(.+)$'
-    if ($m) { $Ashita = $m.Matches[0].Groups[1].Value.Trim() }
+function Get-Local([string]$key) {   # (a KEY=value line of local.env, unless the environment has it)
+    $v = [Environment]::GetEnvironmentVariable($key)
+    if (-not $v -and (Test-Path $local)) {
+        $m = Select-String -Path $local -Pattern "^$key=(.+)$"
+        if ($m) { $v = $m.Matches[0].Groups[1].Value.Trim() }
+    }
+    return $v
 }
-if (-not $Ashita -and -not $Windower) { throw 'no Ashita folder: pass -Ashita <folder>, or set XIPERF_ASHITA (in local.env or the environment)' }
+if (-not $Ashita) { $Ashita = Get-Local 'XIPERF_ASHITA' }
+if ($AshitaOnly -and $Windower) { throw '-AshitaOnly and -Windower together: leave out -AshitaOnly for both, or -Windower for Ashita''s alone' }
+$both = $false   # (XIPERF_WINDOWER and no -Windower: both loaders, from this one run)
+if (-not $Windower -and -not $AshitaOnly) {
+    $w = Get-Local 'XIPERF_WINDOWER'
+    if ($w) { $Windower = $w; $both = $true }
+}
+if (-not $Ashita -and ($AshitaOnly -or -not $Windower)) { throw 'no Ashita folder: pass -Ashita <folder>, or set XIPERF_ASHITA (in local.env or the environment)' }
 $lua = Join-Path $here 'addon\xiperf.lua'
 # this checkout's build: the release, or between releases the release and a number from git (2.50.3), never committed
 # (tools\xiver.py build). The DLLs are named by it (build.sh takes it as XI_VERSION), and the copies installed say it
@@ -38,7 +52,7 @@ function Copy-In([string]$src, [string]$dest) {
     try { Copy-Item $src $to -ErrorAction Stop }
     catch { throw "$to is in use (the game has it loaded) and differs from this build's: close the game, then install again" }
 }
-if ($Ashita -and (-not $Windower -or $PSBoundParameters.ContainsKey('Ashita'))) {
+if ($Ashita -and (-not $Windower -or $both -or $PSBoundParameters.ContainsKey('Ashita'))) {
     $dll = Join-Path $here "build\xiperf-$ver.dll"
     if (-not (Test-Path $dll)) { throw "no $dll (build first)" }
     $dest = Join-Path $Ashita 'addons\xiperf'

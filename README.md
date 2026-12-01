@@ -73,7 +73,7 @@ Type `/xiperf` or `/xp` on Ashita, `//xp` on Windower.
 | Command | What it does |
 |---|---|
 | `/xp` | Opens the settings window (Ashita) |
-| `/xp status` | Lists which fixes are on, and what each has done |
+| `/xp status` | Says the build running and when it loaded, then lists which fixes are on and what each has done |
 | `/xp off`, `/xp on` | Turns all of xiperf off for now (the game as without it), then back on as it was |
 | `/xp priority normal`, `above` or `high` | Sets the game's share of the CPU when other programs are busy |
 | `/xp bench` | Compares the game with the fixes on and off, for a minute |

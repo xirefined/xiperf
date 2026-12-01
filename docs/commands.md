@@ -12,7 +12,7 @@ isn't `on` or `off`, is refused. Back to the [README](../README.md).
 | `/xp` | Opens the settings window |
 | `/xp off` | Turns all of xiperf off for now: every fix and the stall log, so the game runs as without it. Your remembered settings stay as they are |
 | `/xp on` | Puts back what `/xp off` turned off |
-| `/xp status` | Says which fixes are on, and what each has done, in the chat log |
+| `/xp status` | Says the build running and when it loaded (`xiperf 2.51.4 running, loaded at 10:41:07.`), then which fixes are on and what each has done, in the chat log |
 | `/xp update` | Says whether the daily check for a newer release is on, and the latest release. `/xp update on` or `off` switches the check; `/xp update now` checks again at once |
 | `/xp priority normal`, `above` or `high` | The game's share of the CPU when other programs are busy (remembered; above normal by default). Above normal runs the game before other programs; high also before much of Windows, for when you are playing. `/xp priority` alone says which it is |
 | `/xp report` | Copies a bug report to the clipboard and saves it as `report.txt` in the addon folder: your versions, graphics setup, each fix's state and what each has done (no paths or names) |

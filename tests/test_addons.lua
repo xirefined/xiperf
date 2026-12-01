@@ -86,6 +86,11 @@ local function cmd(s) local e = { command = s, blocked = false }; e.command = se
     if (k == 'args') then return function () local a = {}; for w in s:gmatch('%S+') do a[#a + 1] = w; end return a; end; end
     if (k == 'match') then return function (_, p) return s:match(p); end; end end }); cb['command'](e);
     frame(); end   -- (a command is made at the next frame, on the thread that draws)
+-- /xp status starts with the build running and when it loaded (a picture of a fix is checked against the build that has it)
+said = {};
+cmd('/xp status');
+check(said[1] ~= nil and said[1]:find('^xiperf ' .. addon.version:gsub('%.', '%%.') .. ' running, loaded at %d%d:%d%d:%d%d%.$') ~= nil,
+      '/xp status: the build and when it loaded, first: ' .. tostring(said[1]));
 cmd('/xiperf addons 5');
 check(said[#said]:find('Testing 3 addons, 5 s each', 1, true) ~= nil, 'starts with the 3 addons of the script (xiperf left out): ' .. tostring(said[#said]));
 for _ = 1, 120 * 240 do frame(); end     -- (four minutes of frames: more than enough)

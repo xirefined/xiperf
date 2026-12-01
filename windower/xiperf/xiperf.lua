@@ -6,7 +6,8 @@
 * this file is Windower's: the DLL (xiperf-<version>-windower.dll, a Lua module: Windower's Lua has no ffi) loaded,
 * Windower's events and commands. Windower has no settings window: every switch is a command.
 *
-*   //xp status                 what each fix has done; the frame rate and the worst frame
+*   //xp status                 the build running and when it loaded; what each fix has done; the frame rate
+*                               and the worst frame
 *   //xp report                 what a bug report needs, in report.txt in this folder
 *   //xp off | on               every fix off (the game as without xiperf) / back as it was
 *   //xp priority [normal | above | high]   the game's CPU priority (remembered; above normal by default)

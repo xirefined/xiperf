@@ -62,6 +62,8 @@ local fc = 0; for _, c in ipairs(calls) do if (c == 'frame') then fc = fc + 1; e
 check(fc == 120, 'each frame told to the DLL (' .. fc .. ')');
 cmd('status');
 check((said_has('60 fps') or said_has('61 fps')) and said_has('texture reuse ON: 7 made'), 'status: the frame rate and each fix (' .. tostring(said[1]) .. ')');
+check(said[1] ~= nil and said[1]:find('^%[xiperf%] xiperf ' .. _addon.version:gsub('%.', '%%.') .. ' running, loaded at %d%d:%d%d:%d%d%.$') ~= nil,
+      'status: the build and when it loaded, first (' .. tostring(said[1]) .. ')');
 cmd('glare', 'off');
 check(on.glare == false and said_has('the game\'s way'), 'glare off');
 cmd('glare');
