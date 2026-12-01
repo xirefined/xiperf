@@ -11,4 +11,3 @@
 - The profile (`/xp profile`) and the stall log sample the thread that draws the game, whichever thread the command
   came on. On Ashita a profile could sample a thread that only waited the whole run (100% in one wait) while the
   game drew on another. Its report says which thread asked for it, and whether that one draws.
-- (2.50.4 was a test build only.)
