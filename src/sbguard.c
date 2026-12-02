@@ -7,7 +7,7 @@
 // DXVK's SetIndices inside an ApplyStateBlock, the block's index buffer long freed (a test server, 2026-10-29).
 //
 // So xiperf holds a reference on each texture, vertex buffer and index buffer a block saves, swaps them when the block
-// is recaptured, and lets go of them when it is deleted (or the guard is turned off). The game must see the counts it
+// is recaptured, and lets go of them when it is deleted. The game must see the counts it
 // always saw: AddRef and Release of every such object's kind (its vtable, hooked the first time one is held) return
 // the count less xiperf's holds, so the game's last Release says 0 as before (the object stays alive until the block
 // lets go of it).
@@ -22,6 +22,17 @@
 // recording). A slot not known is read back from the device (GetTexture, GetStreamSource, GetIndices) only when a
 // block saves it: a few hundred blocks a second, not every apply. Windows' d3d8 also puts its own setters back over
 // the slots at EndStateBlock: xiperf's are put back after it.
+//
+// Turned off (or xiperf unloaded or reloaded: the DLL stays loaded), no block is held from then on, but what the blocks
+// alive hold is not let go of at once: some of those objects the game has let go of already, and a block applied
+// after they were freed is the crash this is for. Each block lets go of its own when it is deleted, as when on; the
+// hooks that needs (DeleteStateBlock, Reset, the kinds' AddRef and Release) come out after the last one. Turned on
+// again before that, the blocks still held go on as blocks whose content is not known (what was recaptured while off
+// was not seen).
+//
+// Reset fails while a default-pool resource is alive, and a hold keeps one alive after the game's last Release. So
+// before a Reset the holds on default-pool objects are let go of (the game must have let go of its own for the Reset
+// to work), and those slots of their blocks are not known from then on.
 #include <windows.h>
 #include <d3d8.h>
 #include <stddef.h>
@@ -31,6 +42,7 @@
 
 #define EXPORT __declspec(dllexport)
 void xp_chain_register(void* hook, void** next);                         // chain.c
+void xp_chain_place(void** vtbl, int slot, void* hook, void** next);
 int xp_chain_unhook(void** vtbl, int slot, void* hook, void* next);
 int xp_write(void* at, const void* b, int n);                         // util.c
 
@@ -52,6 +64,7 @@ static Block g_rec;                       // a block being recorded
 static int g_recording, g_rec_blind;
 static IUnknown* g_bound[SB_SLOTS];       // the mirror: what each slot binds (UNKNOWN if not known)
 static int g_on;
+static int g_drain;                       // off, with blocks still holding: each let go of at its delete
 static double g_taken, g_queried, g_unknown_slots, g_made_all, g_made_other, g_recorded, g_deleted, g_unseen, g_inexact;
 #define SB_UNSEEN 8                       // the tokens applied that were never seen made (for the report)
 static struct { DWORD tok; double n; } g_unseen_tok[SB_UNSEEN];
@@ -210,6 +223,7 @@ static void Save(IDirect3DDevice8* d, Block* b, uint32_t mask) {
 }
 
 // --- the device's hooks ---
+static void Finish(void);
 typedef HRESULT(__stdcall* SetTex_t)(IDirect3DDevice8*, DWORD, IDirect3DBaseTexture8*);
 typedef HRESULT(__stdcall* GetTex_t)(IDirect3DDevice8*, DWORD, IDirect3DBaseTexture8**);
 typedef HRESULT(__stdcall* SetSS_t)(IDirect3DDevice8*, UINT, IDirect3DVertexBuffer8*, UINT);
@@ -243,7 +257,12 @@ static void Bind(int s, IUnknown* o) {
     }
     g_bound[s] = o;
 }
+// the thread last seen setting a texture: the one that draws (for /xp status: is that the thread the stall log and
+// the profile watch?)
+static volatile DWORD g_draw_tid;
+DWORD sb_draw_tid(void) { return g_draw_tid; }
 static HRESULT __stdcall sb_settex(IDirect3DDevice8* d, DWORD st, IDirect3DBaseTexture8* t) {
+    g_draw_tid = GetCurrentThreadId();
     HRESULT hr = NEXT(SetTex_t, H_SETTEX)(d, st, t);
     if (g_on && SUCCEEDED(hr) && st < SB_TEX) Bind(st, (IUnknown*)t);
     return hr;
@@ -331,6 +350,7 @@ static HRESULT __stdcall sb_delete(IDirect3DDevice8* d, DWORD tok) {
     HRESULT hr = NEXT(Tok_t, H_DELETE)(d, tok);
     Block* b = FindBlock(tok);
     if (b && SUCCEEDED(hr)) { Remove(b); g_deleted++; }
+    if (g_drain && !g_nheld) Finish();   // (off, and the last block that held anything gone)
     return hr;
 }
 static HRESULT __stdcall sb_create(IDirect3DDevice8* d, D3DSTATEBLOCKTYPE type, DWORD* tok) {
@@ -341,9 +361,30 @@ static HRESULT __stdcall sb_create(IDirect3DDevice8* d, D3DSTATEBLOCKTYPE type, 
     if (type == D3DSBT_ALL) g_made_all++; else g_made_other++;
     return hr;
 }
+// o (a texture, vertex or index buffer) is in the default pool
+static int DefaultPool(IUnknown* o) {
+    switch (IDirect3DResource8_GetType((IDirect3DResource8*)o)) {
+    case D3DRTYPE_TEXTURE: { D3DSURFACE_DESC d; return SUCCEEDED(IDirect3DTexture8_GetLevelDesc((IDirect3DTexture8*)o, 0, &d)) && d.Pool == D3DPOOL_DEFAULT; }
+    case D3DRTYPE_CUBETEXTURE: { D3DSURFACE_DESC d; return SUCCEEDED(IDirect3DCubeTexture8_GetLevelDesc((IDirect3DCubeTexture8*)o, 0, &d)) && d.Pool == D3DPOOL_DEFAULT; }
+    case D3DRTYPE_VOLUMETEXTURE: { D3DVOLUME_DESC d; return SUCCEEDED(IDirect3DVolumeTexture8_GetLevelDesc((IDirect3DVolumeTexture8*)o, 0, &d)) && d.Pool == D3DPOOL_DEFAULT; }
+    case D3DRTYPE_VERTEXBUFFER: { D3DVERTEXBUFFER_DESC d; return SUCCEEDED(IDirect3DVertexBuffer8_GetDesc((IDirect3DVertexBuffer8*)o, &d)) && d.Pool == D3DPOOL_DEFAULT; }
+    case D3DRTYPE_INDEXBUFFER: { D3DINDEXBUFFER_DESC d; return SUCCEEDED(IDirect3DIndexBuffer8_GetDesc((IDirect3DIndexBuffer8*)o, &d)) && d.Pool == D3DPOOL_DEFAULT; }
+    default: return 0;
+    }
+}
+// the holds on default-pool objects let go of, those slots not known from now on
+static void LetGoDefault(Block* b) {
+    for (int s = 0; s < SB_SLOTS; s++)
+        if (b->held[s] && DefaultPool(b->held[s])) { Unhold(b->held[s]); b->held[s] = NULL; b->unk |= 1u << s; }
+}
 static HRESULT __stdcall sb_reset(IDirect3DDevice8* d, D3DPRESENT_PARAMETERS* pp) {
+    if (g_nheld) {   // (a hold on one would make the Reset fail)
+        for (int i = 0; i < g_nblocks; i++) LetGoDefault(&g_blocks[i]);
+        LetGoDefault(&g_rec);
+    }
     HRESULT hr = NEXT(Reset_t, H_RESET)(d, pp);
     if (g_on) Forget();
+    if (g_drain && !g_nheld) Finish();
     return hr;
 }
 
@@ -361,18 +402,39 @@ static void Hook(void) {
     g_slot[H_CREATE] = SLOT(CreateStateBlock);    g_hook[H_CREATE] = (void*)sb_create;
     g_slot[H_RESET] = SLOT(Reset);                g_hook[H_RESET] = (void*)sb_reset;
     for (int i = 0; i < H_N; i++) {
-        if (g_in[i]) continue;            // (left in, under another's hook)
-        g_next[i] = g_dvt[g_slot[i]];
-        xp_write(&g_dvt[g_slot[i]], &g_hook[i], sizeof(void*));
+        if (g_in[i]) continue;            // (still in: left under another's hook, or kept for blocks still held)
+        // (by the suite's rules: under the hooks there that are to be called first, such as ximap's draws)
         xp_chain_register(g_hook[i], &g_next[i]);
+        xp_chain_place(g_dvt, g_slot[i], g_hook[i], &g_next[i]);
         g_in[i] = 1;
     }
     g_hooked = 1;
 }
+// the device's hooks out of their chains (put back, or spliced out from under a later hook; else left in, passing
+// straight through), but for DeleteStateBlock and Reset while blocks still hold (drain); with them, the kinds' AddRef
+// and Release (the kinds stay known while a hook left in still calls through them)
+static void Unhook(int drain) {
+    int left = 0;
+    for (int i = 0; i < H_N; i++) {
+        if (g_in[i] && !(drain && (i == H_DELETE || i == H_RESET)) && xp_chain_unhook(g_dvt, g_slot[i], g_hook[i], g_next[i])) g_in[i] = 0;
+        left += g_in[i];
+    }
+    g_hooked = left != 0;
+    if (drain) return;
+    for (int i = 0; i < g_nkinds; i++) {
+        Kind* k = &g_kinds[i];
+        if (k->vt && xp_chain_unhook(k->vt, 1, k->hadd, (void*)k->addref) & xp_chain_unhook(k->vt, 2, k->hrel, (void*)k->release)) k->vt = NULL;
+    }
+}
+// off, and nothing held any more: the blocks left (holding nothing) forgotten, the rest of the hooks out
+static void Finish(void) {
+    g_drain = 0;
+    while (g_nblocks) Remove(&g_blocks[g_nblocks - 1]);
+    Unhook(0);
+}
 
-// on 1 / off 0, for the game's device. Off lets go of every reference held (the blocks hold plain pointers again on
-// DXVK); the hooks come out of the vtables when still on top (else they stay, passing straight through; the kinds'
-// AddRef and Release then take nothing off). Returns 1, or 0 without a device.
+// on 1 / off 0, for the game's device. Off: no block held from now on; each block alive lets go of what it holds when
+// it is deleted, and the hooks come out after the last (above). Returns 1, or 0 without a device.
 EXPORT int xiperf_sbguard(void* dev, int on) {
     if (on) {
         if (g_on) return 1;
@@ -382,27 +444,25 @@ EXPORT int xiperf_sbguard(void* dev, int on) {
         if (!g_hooked) g_dvt = *(void***)dev;
         Hook();
         g_on = 1;
+        g_drain = 0;
+        for (int i = 0; i < g_nblocks; i++) g_blocks[i].exact = 0;   // (held through an off: recaptures not seen)
         Forget();                         // (what is bound now not known: read back when a block saves it)
         return 1;
     }
     if (!g_on) return 1;
     g_on = 0;
-    while (g_nblocks) Remove(&g_blocks[g_nblocks - 1]);
     Drop(&g_rec);
     g_recording = 0;
-    int left = 0;
-    for (int i = 0; i < H_N; i++) {
-        if (g_in[i] && xp_chain_unhook(g_dvt, g_slot[i], g_hook[i], g_next[i])) g_in[i] = 0;
-        left += g_in[i];
+    for (int i = g_nblocks - 1; i >= 0; i--) {   // (a block holding nothing has nothing to let go of)
+        int holds = 0;
+        for (int s = 0; s < SB_SLOTS; s++) holds |= g_blocks[i].held[s] != NULL;
+        if (!holds) Remove(&g_blocks[i]);
     }
-    g_hooked = left != 0;
-    for (int i = 0; i < g_nkinds; i++) {   // (the kinds stay known: a hook left in still calls through them)
-        Kind* k = &g_kinds[i];
-        if (k->vt && xp_chain_unhook(k->vt, 1, k->hadd, (void*)k->addref) & xp_chain_unhook(k->vt, 2, k->hrel, (void*)k->release)) k->vt = NULL;
-    }
+    g_drain = g_nheld != 0;
+    Unhook(g_drain);
     return 1;
 }
-// out[0] on, [1] blocks known, [2] objects held now, [3] references taken in all, [4] slots read back from the device,
+// out[0] on, [1] blocks known (off: those still holding), [2] objects held now, [3] references taken in all, [4] slots read back from the device,
 // [5] slots saved while not known even so (not held), [6] blocks made with D3DSBT_ALL,
 // [7] made of another kind, [8] recorded, [9] deleted, [10] applies of a block never seen made, [11] applies of one
 // seen but whose content is not known (pass at least 12 doubles)
