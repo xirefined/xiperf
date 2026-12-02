@@ -46,6 +46,7 @@ static volatile LONG g_each;         // 1: the frame's own work made at each Pre
 static void** g_vt; static void* g_orig;
 static int g_in;                     // the hook is in (in the chain, or left under another's and passing through)
 static rc_job_t g_each_job;          // (Windower's frame work started: below)
+static volatile DWORD g_draw_tid;    // (the thread the frame work last ran on: the one that draws)
 
 // every switch off, as the addon's unload did it on the caller's thread before
 static void unload_now(void) {
@@ -68,7 +69,7 @@ static HRESULT __stdcall later_present(void* self, const RECT* a, const RECT* b,
     Present_t orig = (Present_t)g_orig;
     if (InterlockedExchange(&g_pending, 0)) unload_now();   // (first: a reload's switches come after its unload)
     render_run();                                           // (Windower's calls waiting for this frame)
-    if (g_each) xiperf_frame();
+    if (g_each) { g_draw_tid = GetCurrentThreadId(); xiperf_frame(); }
     // out again by the suite's chain when there is nothing more for it (put back when on top, spliced out from under a
     // hook of the suite above it); under another's hook that cannot be asked it stays, passing through, and is used
     // again rather than put in twice (it would call itself)
@@ -128,6 +129,8 @@ EXPORT int xiperf_unload_settle(void) {
         if (me.hModule == self || _strnicmp(me.szModule, "xiperf-", 7)) continue;
         int (*other)(void) = (int (*)(void))GetProcAddress(me.hModule, "xiperf_unload_settle_own");
         if (other) n += other();
+        int (*posts)(void) = (int (*)(void))GetProcAddress(me.hModule, "xiperf_posts_settle");   // (Windower's unload: posted)
+        if (posts) n += posts();
     }
     CloseHandle(sn);
     return n;
@@ -136,19 +139,38 @@ EXPORT int xiperf_unload_settle(void) {
 EXPORT int xiperf_unload_pending(void) { return g_pending != 0; }
 
 // --- Windower's (src/windower/lua_module.c)
-// run(ctx) made on the thread that draws, at the next frame, the caller waiting: 1 once made, 0 if the game drew no
-// frame in ms (then never made). An unload still waiting, this DLL's, is made first there; the first call also settles
-// any other xiperf DLL's (a reload to another version).
-typedef struct { void (*run)(void*); void* ctx; } Settled;
-static void settled_run(void* p) {
+// Its Lua thread never waits for a frame: Windower's render thread may be waiting, in Windower's own hook, for that
+// thread to take an event, and a wait for the frame held both until it ran out (frames of exactly 5 s at zone changes,
+// 2026-12-01). So its calls are posted (render_post): made at the next frame after every call posted before it, the
+// caller polling (keep) or not. The first one made in this DLL settles any other xiperf DLL's unload still waiting (a
+// reload to another version), so the old one's unload never comes after the new one's switches.
+typedef struct { void (*run)(void*); double data[1]; } Posted;
+static void posted_run(void* p) {
     static int others;
-    Settled* s = (Settled*)p;
-    if (!others) { others = 1; xiperf_unload_settle(); } else xiperf_unload_settle_own();
-    s->run(s->ctx);
+    if (!others) { others = 1; xiperf_unload_settle(); }
+    Posted* q = (Posted*)p;
+    q->run(q->data);
 }
-int xp_render_call(void* dev, void (*run)(void*), void* ctx, int ms) {
-    Settled s = { run, ctx };
-    return render_call(dev, settled_run, &s, ms);
+void* xp_post_new(size_t n) { return render_post_new(offsetof(Posted, data) + n); }
+void* xp_post_data(void* p) { return ((Posted*)render_post_data((rc_post_t*)p))->data; }
+int xp_post(void* dev, void* p, void (*run)(void*), int keep) {
+    ((Posted*)render_post_data((rc_post_t*)p))->run = run;
+    return render_post(dev, (rc_post_t*)p, posted_run, keep);
+}
+int xp_post_done(void* p) { return render_post_done((rc_post_t*)p); }
+void xp_post_free(void* p) { render_post_free((rc_post_t*)p); }
+// this DLL's posted calls made now, on the thread that draws (asked by another xiperf DLL's first: see above)
+EXPORT int xiperf_posts_settle(void) { rc_take(); return 1; }
+// the CPU time of the thread that draws, ms (the benchmark's and the addon test's): read here, nothing posted; 0 until
+// the frame work has run on it once
+double xp_draw_thread_ms(void) {
+    static HANDLE h; static DWORD of;
+    DWORD tid = g_draw_tid;
+    if (!tid) return 0;
+    if (tid != of) { if (h) CloseHandle(h); h = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, tid); of = tid; }
+    FILETIME c, e, k, u;
+    if (!h || !GetThreadTimes(h, &c, &e, &k, &u)) return 0;
+    return (double)(((ULONGLONG)k.dwHighDateTime << 32 | k.dwLowDateTime) + ((ULONGLONG)u.dwHighDateTime << 32 | u.dwLowDateTime)) / 1e4;
 }
 // the frame's own work made by the hook at each Present from now on (asked at each of Windower's frames; the first
 // puts the hook in, at the next frame, no one waiting): 1 once asked, 0 if it could not be
@@ -161,10 +183,14 @@ int xp_frames(void* dev) {
     return render_later(dev, &g_each_job);
 }
 // Windower's unload: every switch off at the next frame, no one waiting (Windower may hold the game while it unloads
-// an addon). 1 once asked; 0 with no device (on Windower nothing was switched on then: every switch needs a frame)
+// an addon), posted after every call the addon posted before it. 1 once asked; 0 with no device (on Windower nothing
+// was switched on then: every switch needs a frame)
+static void unload_run(void* unused) { (void)unused; unload_now(); }
 int xp_unload_later_w(void* dev) {
     if (!dev) return 0;
-    return xiperf_unload_later(dev);
+    if (rc_cancel(&g_each_job)) InterlockedExchange(&g_each_job.state, RC_DONE);   // (a start of the frame work waiting)
+    rc_post_t* p = render_post_new(1);
+    return p && render_post(dev, p, unload_run, 0);
 }
 // (for the tests: Windower's frame work asked from another thread, and the thread it last ran on)
 DWORD xp_game_tid(void);   // xiperf.c

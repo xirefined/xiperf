@@ -83,8 +83,8 @@ pattern is not there, or is there more than once, the fix changes nothing. Addre
 **Invariant:** patches to the game's code and hooks into the device's vtables go in and come out on the thread that
 draws, never on the thread a command came on. On Ashita the entry file makes the load and each command at a
 `d3d_present`, and hands the unload to the DLL (`src/later.c`). On Windower the module makes each fix's switch at the
-next `Present` (`src/windower/lua_module.c`, `src/render_call.h`), never on the Lua thread: with no frame in 5 s the
-switch is not made and the Lua is told. The frame's own work (the glare read-back, the profile's end, the frame clock)
+next `Present` (`src/windower/lua_module.c`, `src/render_call.h`), never on the Lua thread, and the Lua never waits
+for it (Windower's render thread may be waiting for the Lua thread). The frame's own work (the glare read-back, the profile's end, the frame clock)
 is made by xiperf's own `Present` hook on both loaders' thread that draws (Ashita's `d3d_present`; Windower's
 `src/later.c`), so the stall log and the profile sample that thread.
 
@@ -588,19 +588,24 @@ the function, and check it is found once (`xi_find`; a byte-pattern search over 
 - **The render thread** (Windower): Windower runs its addons' Lua on a thread of its own while the game draws, and
   the game's device is not made for two threads. So the module makes every switch (each patch of the game's code, each
   hook into the device's vtables, each letting go of device objects), the stall log's and the profile's start (so they
-  sample the thread that draws), the profile's end, and `thread_ms` at the next `Present`, on the thread that draws,
-  while the Lua waits (`src/render_call.h`, the suite's shared copy: through xiperf's own `Present` hook once it is in,
-  through the header's boot hook before, which is never put in twice). Nothing is made on the Lua thread: with no frame
-  in 5 seconds (a minimised window, a loading screen that stalls, Windower holding the game) or no device found, the
-  call is not made, the module raises a Lua error starting "no frame" (or "no device"), and the entry
-  (`windower/xiperf/xiperf.lua`) says the command was not done (or, at the start, to reload). The frame's own work
+  sample the thread that draws) and the profile's end at the next `Present`, on the thread that draws: posted
+  (`render_post` of `src/render_call.h`, the suite's shared copy, through `xp_post` in `src/later.c`: by xiperf's own
+  `Present` hook once it is in, by the header's boot hook before, which is never put in twice), each made after every
+  call posted before it. Nothing is made on the Lua thread, and the Lua never waits for a frame: Windower's render
+  thread may be waiting, in Windower's own hook, for the Lua thread to take an event, and a wait held both until it ran
+  out (frames of exactly 5 s at zone changes, 2026-12-01). A switch's result suspends the coroutine that asked for it
+  (the module yields): the entry (`windower/xiperf/xiperf.lua`) runs xiperf's work as tasks, one at a time (each
+  frame's own, the start in the first, each command), and goes on with a suspended one at a later prerender once its
+  switch is made (`collect`). With no frame, a task simply waits. With no device found, the module raises a Lua error
+  starting "no device". `thread_ms` is read from the Lua thread: the CPU time of the thread the frame work last ran on
+  (the one that draws). The first call made in a DLL settles another xiperf DLL's unload still waiting (a reload to
+  another version: `xiperf_posts_settle`). The frame's own work
   (`xiperf_frame`: the glare read-back, which locks the device's surfaces; the profile's end, which takes its hooks out;
   the frame clock and which thread draws) is not made from `prerender`, which comes on the Lua thread: the first
   `prerender` asks for it (`xp_frames`), and xiperf's own `Present` hook (`src/later.c`, chain-registered and placed
-  like the others) makes it at every `Present` from then on. The unload hands every switch off to that hook at the next
-  frame, no one waiting (`unload_now` in the module: `xiperf_unload_later`), as on Ashita. `thread_ms` on the render
-  thread is what lets the addon test and the benchmark measure the game thread on Windower; on the Lua thread they read
-  about 0. So loading switches nothing in the load event: the fixes go on at the first `prerender` after it
+  like the others) makes it at every `Present` from then on. The unload posts every switch off to the next frame, no
+  one waiting, after every call posted before it (`unload_now` in the module). `thread_ms` of the drawing thread is what
+  lets the addon test and the benchmark measure the game thread on Windower; the Lua thread's own reads about 0. So loading switches nothing in the load event: the fixes go on at the first `prerender` after it
   (`A.load(true)`), when the game draws again.
 - **Not ready at load:** a switch that needs something the game makes at start-up and does not have yet says "not
   ready" rather than "not found": texture reuse and the state-block guard without a Direct3D device, SSE skinning

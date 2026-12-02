@@ -19,11 +19,14 @@ local function exists(n) local f = real_open(addon_dir .. n, 'r'); if (f) then f
 -- the DLL as its Lua module: each switch's calls noted; the clock and CPU time moved by the test
 local clock, cpu = 0, 0;
 local calls, on = {}, {};
+local waiting, held = nil, false;   -- (a switch a task waits on, and whether its frame is held back)
 local N = setmetatable({
     now = function () return clock; end, thread_ms = function () return cpu; end,
     profile_busy = function () return 0; end, long_frames = function () return 0; end, profile = function () return 0; end,   -- (0: started)
     env = function () return 'Windows 10, test'; end, sbguard_unseen = function () return ''; end,
     draw_distance = function () return 1.5, 2.0; end,
+    -- (the switch a task waits on, as the module's: made once held is false)
+    collect = function () if (waiting == nil or held) then return false; end local r = waiting; waiting = nil; return true, r; end,
 }, { __index = function (_, k)
     if (k == 'unload_later') then return nil; end   -- (not in Windower's module: its unload_now hands the switches to the next frame)
     if (k == 'unload_now') then return function () calls[#calls + 1] = k; return 1; end; end
@@ -45,7 +48,8 @@ windower = {
 };
 package.loadlib = function (p, fn) loadlib_path = p; check(fn == 'luaopen_xiperf', 'the module opened by luaopen_xiperf'); return function () return N; end; end
 local function said_has(p) for _, m in ipairs(said) do if (m:find(p, 1, true)) then return true; end end return false; end
-local function cmd(...) said = {}; events['addon command'](...); end
+-- (a command: taken at the event, made at the next frame, in its turn)
+local function cmd(...) said = {}; events['addon command'](...); clock = clock + 1 / 60; cpu = cpu + 4; events.prerender(); end
 
 dofile('windower/xiperf/xiperf.lua');
 check(_addon.name == 'xiperf' and _addon.commands[2] == 'xp', 'loads: name and the //xp command');
@@ -88,12 +92,18 @@ check(said_has('Light glare without waiting is off (//xp glare on or off)'), 'gl
 cmd('glare', 'maybe');
 check(said_has('takes on or off'), 'glare maybe: refused');
 cmd('glare', 'on');
--- no frame for 5 seconds: the module raises "no frame" and the switch is not made; said, and the next one is made
-rawset(N, 'glare', function () error('no frame: glare not made (the game drew no frame for 5 seconds)'); end);
+-- a switch whose frame does not come: nothing here waits; the command goes on once the switch is made, the next after it
+rawset(N, 'glare', function (v) calls[#calls + 1] = 'glare'; on.glare = v; waiting = 1; return coroutine.yield(); end);
+held = true;
 cmd('glare', 'off');
-check(on.glare == true and said_has('drew no frame for 5 seconds, so that was not done'), 'no frame: the command not made, and said');
-rawset(N, 'glare', nil);
+events['addon command']('glare', 'on');
+frames(5);
+check(on.glare == false and not said_has('the game\'s way'), 'a switch waiting for its frame: not answered yet, the next command waits its turn');
+held = false; said = {};
 frames(1);
+rawset(N, 'glare', nil);
+frames(2);
+check(said_has('the game\'s way') and on.glare == true, 'its frame came: answered, then the next command made');
 cmd('reuse', 'off');
 local cf = real_open(addon_dir .. 'xiperf.cfg', 'r'); local ct = cf and cf:read('*a') or ''; if (cf) then cf:close(); end
 check(on.texpool == false and ct:find('reuse=off', 1, true), 'reuse off: remembered in xiperf.cfg');

@@ -10,6 +10,7 @@
 #include <windows.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 // --- the Lua 5.1 API this uses (lua.h and lauxlib.h's declarations, as LuaCore.dll exports them)
 typedef struct lua_State lua_State;
@@ -32,6 +33,10 @@ extern void luaL_register(lua_State* L, const char* libname, const luaL_Reg* l);
 extern lua_Integer luaL_optinteger(lua_State* L, int narg, lua_Integer def);
 extern const char* luaL_checklstring(lua_State* L, int narg, size_t* l);
 extern int luaL_error(lua_State* L, const char* fmt, ...);
+extern int lua_yield(lua_State* L, int nresults);
+extern int lua_pushthread(lua_State* L);
+extern void lua_settop(lua_State* L, int idx);
+extern void lua_pushboolean(lua_State* L, int b);
 #define LUA_TNONE (-1)
 #define LUA_TNIL 0
 
@@ -72,7 +77,12 @@ void* xiperf_device(void);
 double xiperf_now(void);
 int xiperf_draw_distance(double* out);
 
-int xp_render_call(void* dev, void (*run)(void*), void* ctx, int ms);   // later.c (the suite's render_call.h)
+void* xp_post_new(size_t n);                                            // later.c (the suite's render_call.h)
+void* xp_post_data(void* p);
+int xp_post(void* dev, void* p, void (*run)(void*), int keep);
+int xp_post_done(void* p);
+void xp_post_free(void* p);
+double xp_draw_thread_ms(void);
 int xp_frames(void* dev);
 int xp_unload_later_w(void* dev);
 
@@ -82,24 +92,23 @@ static int ret(lua_State* L, int v) { lua_pushinteger(L, v); return 1; }
 // --- a call run on the game's render thread. Windower runs its addons' Lua on a thread of its own while the game
 // draws, and the game's device is not made for two threads (xihdui's textures made from Windower's thread broke DXVK's
 // state, and the game crashed a few frames later). Each switch below patches the game's code or the device's vtables,
-// or lets go of device objects, so it is handed to the next Present and made there while the caller waits
-// (xp_render_call, later.c: the suite's render_call.h, through xiperf's own Present hook once the frame work runs). It
-// is never made here: with no frame in CALL_MS (a minimised window, a loading screen that stalls, Windower holding the
-// game), or no device found, the Lua gets an error that starts "no frame" (or "no device"), and Windower's entry
-// (windower/xiperf/xiperf.lua) says the command was not done.
-#define CALL_MS 5000
-static void render_call(lua_State* L, const char* what, void (*run)(void*), void* ctx) {
-    void* dev = xiperf_device();
-    if (!dev) luaL_error(L, "no device: %s not made (the game's graphics device was not found)", what);
-    if (!xp_render_call(dev, run, ctx, CALL_MS)) luaL_error(L, "no frame: %s not made (the game drew no frame for %d seconds)", what, CALL_MS / 1000);
-}
+// or lets go of device objects, so it is posted to the next Present and made there (xp_post, later.c: the suite's
+// render_call.h, through xiperf's own Present hook once the frame work runs), never here. This thread never waits for
+// it: Windower's render thread may be waiting, in Windower's own hook, for this thread to take an event, and a wait for
+// the frame held both until it ran out (frames of exactly 5 s at zone changes, 2026-12-01). A switch's result is needed,
+// so it suspends the coroutine that called it (lua_yield: windower/xiperf/xiperf.lua runs xiperf's work in coroutines),
+// which goes on at a later prerender with the result (collect). With no device found, the Lua gets an error that
+// starts "no device".
+static void* g_await;                // the call the coroutine waits on
+// op's call posted (s: a string it takes, copied); keep: its result waited on (the coroutine suspended)
+static int post_op(lua_State* L, int op, int on, int ms, const char* s, int keep);
 
 // a switch: the export called on the render thread, with on (true or false); the export's result
 enum { OP_INSTALL, OP_UNINSTALL, OP_UNCOMPRESSED, OP_GLARE, OP_VB, OP_SSE, OP_NET, OP_TEXPOOL, OP_SBGUARD, OP_PROFILE,
        OP_PROFILE_UNHOOK, OP_THREAD_MS, OP_PADS, OP_SAMPLER };
 static const char* const OP_NAME[] = { "install", "uninstall", "uncompressed", "glare", "vb", "sse", "net", "texpool",
                                        "sbguard", "profile", "profile_unhook", "thread_ms", "pads", "sampler_start" };
-typedef struct { int op, on, ms, r; const char* s; double d; } Call;
+typedef struct { int op, on, ms, r; char s[1]; } Call;   // s: its string, copied
 static void run_op(void* p) {
     Call* c = (Call*)p;
     switch (c->op) {
@@ -115,12 +124,41 @@ static void run_op(void* p) {
     case OP_SBGUARD: c->r = xiperf_sbguard(c->on ? xiperf_device() : NULL, c->on); break;
     case OP_PROFILE: c->r = xiperf_profile(c->s, c->ms, xiperf_device()); break;
     case OP_PROFILE_UNHOOK: xiperf_profile_unhook(); break;
-    case OP_THREAD_MS: c->d = xiperf_thread_ms(); break;   // (the render thread's CPU time: the game thread's)
     case OP_SAMPLER: c->r = xiperf_sampler_start(c->s, c->ms); break;   // (on the thread that draws: the one it samples)
     }
 }
-static Call on_render(lua_State* L, int op, int on) { Call c = { op, on, 0, 0, NULL, 0 }; render_call(L, OP_NAME[op], run_op, &c); return c; }
-#define RSWITCH(name, op) static int l_##name(lua_State* L) { return ret(L, on_render(L, op, on_arg(L)).r); }
+static int post_op(lua_State* L, int op, int on, int ms, const char* s, int keep) {
+    void* dev = xiperf_device();
+    if (!dev) return luaL_error(L, "no device: %s not made (the game's graphics device was not found)", OP_NAME[op]);
+    if (keep) {                      // (the main thread cannot be suspended)
+        int main = lua_pushthread(L); lua_settop(L, -2);
+        if (main) return luaL_error(L, "%s: called outside a coroutine (windower/xiperf/xiperf.lua's tasks)", OP_NAME[op]);
+    }
+    size_t sl = s ? strlen(s) + 1 : 1;
+    void* p = xp_post_new(offsetof(Call, s) + sl);
+    if (!p) return luaL_error(L, "out of memory");
+    Call* c = (Call*)xp_post_data(p);
+    c->op = op; c->on = on; c->ms = ms; c->r = 0;
+    memcpy(c->s, s ? s : "", sl);
+    if (!xp_post(dev, p, run_op, keep)) {
+        if (keep) xp_post_free(p);
+        return luaL_error(L, "no device: %s not made (the game's graphics device was not found)", OP_NAME[op]);
+    }
+    if (!keep) return 0;
+    if (g_await) xp_post_free(g_await);   // (one left by a coroutine that is gone)
+    g_await = p;
+    return lua_yield(L, 0);
+}
+// false while the call the coroutine waits on is not made; then true and its result
+static int l_collect(lua_State* L) {
+    if (!g_await || !xp_post_done(g_await)) { lua_pushboolean(L, 0); return 1; }
+    void* p = g_await; g_await = NULL;
+    lua_pushboolean(L, 1);
+    lua_pushinteger(L, ((Call*)xp_post_data(p))->r);
+    xp_post_free(p);
+    return 2;
+}
+#define RSWITCH(name, op) static int l_##name(lua_State* L) { return post_op(L, op, on_arg(L), 0, NULL, 1); }
 RSWITCH(install, OP_INSTALL)
 RSWITCH(uninstall, OP_UNINSTALL)
 RSWITCH(uncompressed, OP_UNCOMPRESSED)
@@ -161,21 +199,14 @@ static int l_env(lua_State* L) { char b[1024] = { 0 }; xiperf_env(b, sizeof b); 
 // the profile's end, the frame clock) is made by xiperf's Present hook at each Present, on the thread that draws; the
 // first asks for it (later.c: put in at the next frame, no one waiting)
 static int l_frame(lua_State* L) { (void)L; xp_frames(xiperf_device()); return 0; }
-static int l_sampler_start(lua_State* L) {
-    Call c = { OP_SAMPLER, 0, (int)luaL_optinteger(L, 2, 50), 0, luaL_checklstring(L, 1, NULL), 0 };
-    render_call(L, OP_NAME[OP_SAMPLER], run_op, &c);
-    return ret(L, c.r);
-}
+static int l_sampler_start(lua_State* L) { return post_op(L, OP_SAMPLER, 0, (int)luaL_optinteger(L, 2, 50), luaL_checklstring(L, 1, NULL), 1); }
 // the unload: every switch off at the next frame, no one waiting (later.c); 0 with no device (nothing was on)
 static int l_unload_now(lua_State* L) { return ret(L, xp_unload_later_w(xiperf_device())); }
 static int l_sampler_stop(lua_State* L) { (void)L; xiperf_sampler_stop(); return 0; }
-static int l_profile(lua_State* L) {
-    Call c = { OP_PROFILE, 0, (int)luaL_optinteger(L, 2, 30000), 0, luaL_checklstring(L, 1, NULL), 0 };
-    render_call(L, OP_NAME[OP_PROFILE], run_op, &c);
-    return ret(L, c.r);
-}
-static int l_profile_unhook(lua_State* L) { on_render(L, OP_PROFILE_UNHOOK, 0); return 0; }
-static int l_thread_ms(lua_State* L) { lua_pushnumber(L, on_render(L, OP_THREAD_MS, 0).d); return 1; }
+static int l_profile(lua_State* L) { return post_op(L, OP_PROFILE, 0, (int)luaL_optinteger(L, 2, 30000), luaL_checklstring(L, 1, NULL), 1); }
+static int l_profile_unhook(lua_State* L) { return post_op(L, OP_PROFILE_UNHOOK, 0, 0, NULL, 0); }   // (nothing to give back)
+// the CPU time of the thread that draws (the benchmark's and the addon test's): read from here, nothing waits
+static int l_thread_ms(lua_State* L) { lua_pushnumber(L, xp_draw_thread_ms()); return 1; }
 static int l_now(lua_State* L) { lua_pushnumber(L, xiperf_now()); return 1; }
 static int l_device(lua_State* L) { void* d = xiperf_device(); if (d) lua_pushlightuserdata(L, d); else lua_pushnil(L); return 1; }
 static int l_draw_distance(lua_State* L) {
@@ -194,7 +225,7 @@ static const luaL_Reg FUNCS[] = {
     { "sbguard_unseen", l_sbguard_unseen }, { "env", l_env }, { "frame", l_frame },
     { "sampler_start", l_sampler_start }, { "sampler_stop", l_sampler_stop }, { "unload_now", l_unload_now },
     { "profile", l_profile }, { "profile_unhook", l_profile_unhook }, { "thread_ms", l_thread_ms },
-    { "now", l_now }, { "device", l_device }, { "draw_distance", l_draw_distance },
+    { "now", l_now }, { "device", l_device }, { "draw_distance", l_draw_distance }, { "collect", l_collect },
     { NULL, NULL },
 };
 

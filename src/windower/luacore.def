@@ -18,3 +18,7 @@ luaL_register
 luaL_optinteger
 luaL_checklstring
 luaL_error
+lua_yield
+lua_pushthread
+lua_settop
+lua_pushboolean

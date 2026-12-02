@@ -9,10 +9,17 @@
  * drawing (xihdui's textures made from Windower's thread broke DXVK's list of mapped textures, and the game crashed a
  * few frames later in D3D9DeviceEx::UnmapTextures). So such a call is handed to the render thread and made there:
  *
+ *   render_post(dev, p, run, keep)  run(p's data) made at the next frame, after every call posted before it, no one
+ *                                   waiting: Windower's. Its Lua thread must never wait for a frame: the render thread
+ *                                   may itself be waiting for that thread, in Windower's own hook, to take an event (a
+ *                                   packet, a key), and then neither moves (2026-12-01: frames of exactly the wait's 5 s
+ *                                   at zone changes, the call not made). keep: the caller asks render_post_done(p)
+ *                                   (polled at a later frame of its own) and lets go with render_post_free(p); else let
+ *                                   go of once made. p from render_post_new(size). 1 once posted, 0 if it could not be.
  *   render_call(dev, run, ctx, ms)  run(ctx) made at the next frame, the caller waiting: 1 once made; 0 if the game drew
- *                                   no frame in ms, and then it is never made (nothing is ever run on the caller's
- *                                   thread: the caller says so, or tries again at a frame). Made at once on the render
- *                                   thread itself.
+ *                                   no frame in ms, and then it is never made. Only from a thread the render thread
+ *                                   never waits for (a test's; not Windower's Lua thread: render_post). Made at once on
+ *                                   the render thread itself.
  *   render_later(dev, &job)         job (a static rc_job_t, RC_JOB(run, ctx)) made at the next frame, no one waiting:
  *                                   Ashita's unload (its Present runs the addon's Lua, which a waiting thread would hold:
  *                                   the wait would never end), and work done once a frame. 1 once set (or already
@@ -31,8 +38,8 @@
  * Windower crashed at boot, boot_present -> ximap -> portfix -> boot_present -> ..., a stack overflow).
  * But a hook of ours can also leave the chain without knowing it: a hook placed without compare-and-swap (one that read
  * the slot before ours went in and wrote it after; another program's), or one over ours that stops calling down,
- * leaves ours marked in and never called, and every call after waited out its time (Windower, ximap reloaded every
- * 1.2 s: 3 of 64 failed after a zone change, 2026-12-01). So there are RC_HOOKS of them, each its own function with its
+ * leaves ours marked in and never called, and every call after would wait out its time (possible by the code; not what
+ * failed in game on 2026-12-01: that was the standoff above). So there are RC_HOOKS of them, each its own function with its
  * own place for what it calls: a call not taken in RC_LOST_MS while the top of the slot is not one of ours puts a fresh
  * one on top (one a call). One placed fresh calls the chain as it is, ours left in it included, which only pass calls
  * through; none is ever put in twice. One that was cut out stays marked in: a lost one, of RC_HOOKS.
@@ -45,6 +52,8 @@
  * made, and the job is on the caller's stack: given up, the render thread would run what that stack holds next). */
 #ifndef XI_RENDER_CALL_H
 #define XI_RENDER_CALL_H
+#include <stddef.h>
+#include <stdlib.h>
 #ifndef RC_STATIC
 #if defined(__GNUC__)
 #define RC_STATIC static __attribute__((unused))   /* (a DLL need not use every one) */
@@ -76,6 +85,12 @@ static volatile LONG g_rc_depth[RC_HOOKS];        /* (calls of it under way: mor
 static volatile LONG g_rc_lock;                   /* (putting them in or taking them out from a caller: one at a time) */
 static volatile DWORD g_rc_tid;                   /* the render thread (the last that made what waits) */
 static volatile DWORD g_rc_own_at;                /* when the DLL's own hook last ran render_run (0 never) */
+typedef struct rc_post {                          /* (render_post's: a call and its data, made in the order posted) */
+    struct rc_post *next; void (*run)(void *); volatile LONG state, refs; DWORD at; void **vt; LONG fresh;
+    double data[1];                               /* (the caller's: what the call takes and gives back) */
+} rc_post_t;
+static rc_post_t *g_rc_head, *g_rc_tail;          /* posted, not made yet */
+static volatile LONG g_rc_qlock;                  /* (the posted list: held only to add or take, never across a wait) */
 static unsigned g_rc_loops, g_rc_fresh;           /* (loops found; fresh hooks put in over one lost: for the test and status) */
 
 /* the slot from expect to val, if it still holds expect */
@@ -121,6 +136,17 @@ static void rc_take(void) {
         if (InterlockedCompareExchange(&j->state, RC_RUNNING, RC_WAITING) != RC_WAITING) continue;
         j->run(j->ctx);
         InterlockedExchange(&j->state, RC_DONE);   /* (j not touched after: a waiting caller returns, its stack reused) */
+    }
+    /* what was posted, in its order */
+    while (InterlockedCompareExchange(&g_rc_qlock, 1, 0)) Sleep(0);
+    rc_post_t *p = g_rc_head; g_rc_head = g_rc_tail = NULL;
+    InterlockedExchange(&g_rc_qlock, 0);
+    while (p) {
+        rc_post_t *n = p->next;
+        p->run(p->data);
+        InterlockedExchange(&p->state, RC_DONE);
+        if (!InterlockedDecrement(&p->refs)) free(p);
+        p = n;
     }
 }
 static HRESULT rc_boot(int k, void *self, const RECT *a, const RECT *b, HWND w, const void *r);
@@ -239,6 +265,50 @@ RC_STATIC int render_settle(rc_job_t *job) {
     InterlockedExchange(&job->state, RC_DONE);
     return 1;
 }
+/* --- posted calls (Windower's: see the top) */
+RC_STATIC rc_post_t *render_post_new(size_t n) {
+    rc_post_t *p = (rc_post_t *)calloc(1, offsetof(rc_post_t, data) + (n ? n : 1));
+    return p;
+}
+RC_STATIC void *render_post_data(rc_post_t *p) { return p->data; }
+/* p out of the posted list, if it is still there: 1 if it was */
+static int rc_unpost(rc_post_t *p) {
+    int out = 0;
+    while (InterlockedCompareExchange(&g_rc_qlock, 1, 0)) Sleep(0);
+    for (rc_post_t **q = &g_rc_head, *prev = NULL; *q; prev = *q, q = &(*q)->next)
+        if (*q == p) { *q = p->next; if (g_rc_tail == p) g_rc_tail = prev; out = 1; break; }
+    InterlockedExchange(&g_rc_qlock, 0);
+    return out;
+}
+/* ours in the chain for p's frame (the DLL's own hook running: none needed); a fresh one over the top once p has waited
+ * RC_LOST_MS with none of ours on top (cut out, or under a hook that does not call down) */
+static int rc_post_hook(rc_post_t *p) {
+    DWORD now = GetTickCount();
+    if (g_rc_own_at && now - g_rc_own_at < RC_OWN_MS) return 1;
+    int in = rc_put_in(p->vt, 0);
+    if (in && !p->fresh && now - p->at >= RC_LOST_MS) { unsigned f0 = g_rc_fresh; rc_put_in(p->vt, 1); p->fresh = g_rc_fresh != f0; }
+    return in;
+}
+RC_STATIC int render_post(void *dev, rc_post_t *p, void (*run)(void *), int keep) {
+    if (!dev || !p) return 0;
+    p->run = run; p->state = RC_WAITING; p->refs = keep ? 2 : 1; p->at = GetTickCount(); p->vt = *(void ***)dev; p->next = NULL;
+    while (InterlockedCompareExchange(&g_rc_qlock, 1, 0)) Sleep(0);
+    if (g_rc_tail) g_rc_tail->next = p; else g_rc_head = p;
+    g_rc_tail = p;
+    InterlockedExchange(&g_rc_qlock, 0);
+    if (rc_post_hook(p)) return 1;
+    if (!rc_unpost(p)) return 1;                 /* (taken meanwhile, at a frame of our hook left in a chain) */
+    if (!keep) free(p);
+    return 0;
+}
+/* 1 once made (keep's); else 0, and ours put in again if it came out at a frame that took nothing of p's */
+RC_STATIC int render_post_done(rc_post_t *p) {
+    if (p->state == RC_DONE) return 1;
+    rc_post_hook(p);
+    return 0;
+}
+/* the caller lets go of p (keep's): now, or by the render thread once it is made */
+RC_STATIC void render_post_free(rc_post_t *p) { if (p && !InterlockedDecrement(&p->refs)) free(p); }
 /* (for a status line: how many times a fresh hook of ours went in over one cut out of the chain) */
 RC_STATIC unsigned render_fresh(void) { return g_rc_fresh; }
 #endif
