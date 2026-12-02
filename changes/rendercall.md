@@ -1,5 +1,5 @@
 - Windower: the light glare's read-back, the profile's end and the frame clock now run on the thread that draws, as on Ashita. Before, they ran on Windower's own thread beside the game's drawing (the read-back locked the graphics card's surfaces there, which can crash the game with DXVK).
 - Windower: the stall log and the profile sample the thread that draws the game, not Windower's own thread.
-- Windower: a fix is never switched from Windower's own thread when a frame is slow. Before, a switch that waited more than 0.3 seconds for a frame was made there anyway. Now, if the game draws no frame for 5 seconds the command is not done and xiperf says so (type it again).
+- Windower: a fix is never switched from Windower's own thread when a frame is slow. Before, a switch that waited more than 0.3 seconds for a frame was made there anyway. Now it is always made on the thread that draws.
 - Windower: unloading xiperf turns every fix off at the next frame, as on Ashita, rather than waiting a frame for each.
 - For contributors: the render-thread calls are the suite's shared `src/render_call.h` with its test `tests/test_render_call.c` (from xihdui's `tools/suite.py sync`); `build.sh` runs the test, and the device test checks that Windower's frame work runs on the thread that draws.

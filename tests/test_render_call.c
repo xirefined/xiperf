@@ -9,8 +9,11 @@
  * its time ran out (it ran from the caller's stack after the caller had given up); no frame at all; the unload made
  * later, with no one waiting; the DLL's own Present hook; two callers at once while frames come; and our hook cut out
  * of the chain while marked in (a hook placed without compare-and-swap, which read the slot before ours went in and
- * wrote it after: every call after waited out its time; Windower, ximap reloaded every 1.2 s, 3 of 64 after a zone
- * change, 2026-12-01), or under a hook that stops calling down.
+ * wrote it after: every call after would wait out its time), or under a hook that stops calling down; and the standoff
+ * that failed in game (Windower, ximap reloaded every 1.2 s: 3 of 64 after a zone change, 2026-12-01): the render
+ * thread waiting, in a hook over ours (Windower's), for the caller's thread to take an event, while that thread waits in
+ * render_call for the frame (frames of exactly the wait's 5 s at zone changes). render_post never waits: posted calls
+ * made in their order at the next frame, polled, let go of.
  * Checked: each Present reaches the device's own once, nothing loops, every call is made on the render thread (here the
  * main thread) and never on the caller's, and a call with no frame drawn gives up in its time and is never made.
  * Prints "PASS ..." lines and "render_call: all passed" (exit 0), or "FAIL ..." lines (exit 1). */
@@ -46,15 +49,27 @@ static HRESULT __stdcall mute(void *d, const RECT *a, const RECT *b, HWND w, con
     if (g_mute) { g_muted++; return S_OK; }
     return ((rc_present_t)g_mute_next)(d, a, b, w, r);
 }
+/* Windower's own hook, stood in: over ours, it waits for the caller's thread to take an event (a packet, a key) before
+ * it calls down; at most 3 s here, so the test reports instead of hanging */
+static void *g_win_next; static HANDLE g_taken; static DWORD g_win_waited;
+static HRESULT __stdcall win(void *d, const RECT *a, const RECT *b, HWND w, const void *r) {
+    DWORD t0 = GetTickCount();
+    WaitForSingleObject(g_taken, 3000);
+    g_win_waited = GetTickCount() - t0;
+    return ((rc_present_t)g_win_next)(d, a, b, w, r);
+}
 /* a DLL's own Present hook that runs what waits (xihdui's) */
 static void *g_own_next;
 static HRESULT __stdcall own(void *d, const RECT *a, const RECT *b, HWND w, const void *r) { render_run(); return ((rc_present_t)g_own_next)(d, a, b, w, r); }
 
 static DWORD g_main;                          /* the render thread: this one */
-static int g_ran[16]; static volatile LONG g_wrong;   /* each job's runs; runs off the render thread */
+static int g_ran[32]; static volatile LONG g_wrong;   /* each job's runs; runs off the render thread */
 static void note(int n) { g_ran[n]++; if (GetCurrentThreadId() != g_main) InterlockedIncrement(&g_wrong); }
 static void job_install(void *p) { note((int)(INT_PTR)p); g_xm_next = TOP; TOP = (void *)xm; }
 static void job_nothing(void *p) { note((int)(INT_PTR)p); }
+static void post_job(void *d) { note(*(int *)d); }
+static int g_order[16], g_order_n;
+static void post_order(void *d) { if (g_order_n < 16) g_order[g_order_n++] = *(int *)d; note(*(int *)d + 0); }
 
 /* the Lua thread: one render call */
 typedef struct { void (*run)(void *); int n, timeout, r; volatile LONG done; DWORD took; } call_t;
@@ -262,7 +277,57 @@ int main(void) {
     CHECK(before15 == 0 && g_ran[15] == 1 && g_rc_fresh == f0 + 1, "later cut out: made once asked again, through a fresh hook");
     fresh();
 
-    /* 14. on the render thread itself: made at once */
+    /* 14. the standoff: render_call from the thread the render thread waits on. The frame waits in Windower's hook for
+     * the event the caller would take, the caller waits in render_call for the frame: neither moves until the call's
+     * time runs out (in game: 5 s frames at zone changes, the call not made) */
+    fresh();
+    g_taken = CreateEventA(NULL, FALSE, FALSE, NULL);
+    call_t c15 = { job_nothing, 16, 1000 }; t = start(&c15);
+    while (!rc_ours(TOP) && !c15.done) Sleep(1);
+    for (;;) { void *top = TOP; g_win_next = top; if (InterlockedCompareExchangePointer(&TOP, (void *)win, top) == top) break; }
+    present();                                  /* (the event is set only once the call is back: the standoff) */
+    WaitForSingleObject(t, 5000); CloseHandle(t);
+    CHECK(c15.r == 0 && g_win_waited >= 900 && g_ran[16] == 0,
+          "standoff with render_call: the frame held %lu ms, the call not made (reproduced; render_call is not for this thread)", (unsigned long)g_win_waited);
+
+    /* 15. the same with render_post: posted at once, the event taken, the frame goes on, the call made in it */
+    fresh();
+    rc_post_t *pp = render_post_new(sizeof(int));
+    *(int *)render_post_data(pp) = 17;
+    CHECK(render_post(dev(), pp, post_job, 1) == 1 && g_ran[17] == 0 && !render_post_done(pp), "post: at once, nothing made yet, nothing waits");
+    for (;;) { void *top = TOP; g_win_next = top; if (InterlockedCompareExchangePointer(&TOP, (void *)win, top) == top) break; }
+    SetEvent(g_taken);                           /* (the caller's thread free: it takes the event) */
+    present();
+    CHECK(render_post_done(pp) && g_ran[17] == 1 && g_win_waited < 100 && !g_wrong, "post: no standoff (the frame held %lu ms), made at that frame", (unsigned long)g_win_waited);
+    render_post_free(pp);
+    CloseHandle(g_taken);
+
+    /* 16. posts made in the order posted, with a job of render_later's; one let go of before it is made is still made,
+     * once, and freed by the render thread; one with no frame waits, nothing waiting on it, until frames come */
+    fresh(); g_order_n = 0;
+    for (int i = 0; i < 5; i++) { rc_post_t *q = render_post_new(sizeof(int)); *(int *)render_post_data(q) = i; render_post(dev(), q, post_order, 0); }
+    rc_post_t *kept = render_post_new(sizeof(int)); *(int *)render_post_data(kept) = 5;
+    render_post(dev(), kept, post_order, 1);
+    render_post_free(kept);                      /* (let go of before it is made) */
+    for (int i = 0; i < 20; i++) Sleep(1);       /* (no frame: nothing made, nothing waits) */
+    int none = g_order_n;
+    present();
+    int inorder = g_order_n == 6;
+    for (int i = 0; i < 6; i++) inorder &= g_order[i] == i;
+    CHECK(none == 0 && inorder && TOP == (void *)bottom, "posts: none made without a frame, then all at the next, in their order, the hook out");
+
+    /* 17. a post cut out of the chain: polled, a fresh hook makes it */
+    fresh(); f0 = g_rc_fresh;
+    rc_post_t *cut = render_post_new(sizeof(int)); *(int *)render_post_data(cut) = 18;
+    render_post(dev(), cut, post_job, 1);
+    TOP = (void *)stale;
+    int polls = 0;
+    while (!render_post_done(cut) && polls < 200) { present(); Sleep(5); polls++; }
+    CHECK(render_post_done(cut) && g_ran[18] == 1 && g_rc_fresh == f0 + 1, "post cut out: made through a fresh hook, polled");
+    render_post_free(cut);
+    fresh();
+
+    /* 18. on the render thread itself: made at once */
     int before = g_ran[10];
     CHECK(render_call(dev(), job_nothing, (void *)10, 0) == 1 && g_ran[10] == before + 1, "on the render thread: made at once");
 
