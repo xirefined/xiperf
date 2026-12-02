@@ -17,3 +17,4 @@ lua_rawseti
 luaL_register
 luaL_optinteger
 luaL_checklstring
+luaL_error

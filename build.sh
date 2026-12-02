@@ -48,6 +48,8 @@ if stale "$wdll" "$here"/src/*.c "$here"/src/*.h "$here"/src/windower/*; then
     $cc -O2 -msse2 -mfpmath=sse -Wall -shared -static-libgcc -s -o "$wdll" "${srcs[@]}" "$here/src/windower/lua_module.c" "$out/libluacore.a" -lwinmm -Wl,--kill-at
 fi
 stale "$out/test.exe" "$here/tests/test.c" && $cc -O2 -msse2 -mfpmath=sse -o "$out/test.exe" "$here/tests/test.c" -lm -lwinmm
+# the suite's render-thread calls (src/render_call.h, shared) on a vtable of their own: no game, no device
+stale "$out/test_render_call.exe" "$here/tests/test_render_call.c" "$here/src/render_call.h" && $cc -O1 -Wall -I"$here/src" -o "$out/test_render_call.exe" "$here/tests/test_render_call.c"
 stale "$out/fake/d3d9.dll" "$here/tests/fake_d3d9.c" && $cc -O1 -shared -o "$out/fake/d3d9.dll" "$here/tests/fake_d3d9.c"
 stale "$out/fake/Ashita.dll" "$here/tests/fake_ashita.c" && $cc -O1 -shared -o "$out/fake/Ashita.dll" "$here/tests/fake_ashita.c" -Wl,--kill-at
 echo "built build/xiperf-$ver.dll and xiperf-$ver-windower.dll"
@@ -66,7 +68,7 @@ dxvk=0; [ -n "$img" ] && [ -n "$game" ] && [ -f "$game/d3d8.dll" ] && [ -f "$gam
 wrap=0; [ -n "$img" ] && [ -d "$out/wrappers/dl" ] && wrap=1
 # nothing the tests use changed since they last all passed: not run again
 stamp="$out/.passed-$ver"
-if ! stale "$stamp" "$dll" "$out/test.exe" "$out"/fake/*.dll "$here"/addon/*.lua "$here"/tests/*.lua "$here/build.sh" \
+if ! stale "$stamp" "$dll" "$out/test.exe" "$out/test_render_call.exe" "$out"/fake/*.dll "$here"/addon/*.lua "$here"/tests/*.lua "$here/build.sh" \
         "$here/tools/wrappers.sh" "$here"/windower/xiperf/*.lua "$img" "$gimg" "$game/d3d8.dll" "$game/d3d9.dll" "$out"/wrappers/dl/*; then
     echo "the tests all passed on this build before, and nothing they use has changed (--force to run them again)"
     exit 0
@@ -80,6 +82,8 @@ rm -f "$stamp"
 #   search); on the other Direct3D 8s players use (tools/wrappers.sh, when their files are in build/wrappers/dl); the
 #   Lua tests (the settings window with a stand-in imgui, the addon test, the benchmark)
 pids=()
+oswin=0; { command -v wslpath >/dev/null || [ "$OS" = Windows_NT ]; } && oswin=1   # (the test programs are Windows')
+[ $oswin = 1 ] && { "$out/test_render_call.exe" > "$out/test_render_call.log" 2>&1 & pids+=($!); }
 [ -n "$gimg" ] && { "$out/test.exe" "$(win "$gimg")" "$(win "$dll")" 10000000 check > "$out/test_check.log" 2>&1 & pids+=($!); }
 if [ -n "$img" ]; then
     # (the two full runs one after the other: their speed checks time the encoders, and two at once slow each other)
@@ -98,6 +102,7 @@ for p in "${pids[@]}"; do wait "$p" || true; done
 # the results, in a fixed order
 bad=0
 passed() { grep -q "^0 failed" "$1"; }
+if [ $oswin = 1 ]; then grep -E "FAIL|all passed" "$out/test_render_call.log" || true; grep -q "all passed" "$out/test_render_call.log" || bad=1; fi
 if [ -n "$gimg" ]; then
     sed 's/^/installed game: /' "$out/test_check.log"
     tr -d '\r' < "$out/test_check.log" | grep -qx "6 of 6 fixes find their code in this build" || bad=1   # (the whole line: a fix that left the code changed adds "; FAIL: ...")

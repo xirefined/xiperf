@@ -62,6 +62,18 @@ function host.report(lines)
 end
 
 local A = nil;   -- (the addon, once its DLL is loaded)
+-- Every switch is made on the thread that draws, at the game's next frame, while this Lua waits (src/windower/
+-- lua_module.c); never on Windower's own thread. A switch the game draws no frame for in 5 seconds (or with no device
+-- found) is not made, and the module raises "no frame" (or "no device"): said here (a command: type it again; the
+-- start: reload); a frame's own work waits for the next frame.
+local starting = false;   -- (the fixes not switched on yet: the first frame does it)
+local function no_frame(err) return type(err) == 'string' and (err:find('no frame', 1, true) or err:find('no device', 1, true)) ~= nil; end
+local function guarded(f, ...)   -- (false and the error: a call not made for want of a frame; other errors raised as they were)
+    local ok, err = pcall(f, ...);
+    if (ok) then return true; end
+    if (not no_frame(err)) then error(err, 0); end
+    return false, err;
+end
 
 windower.register_event('load', function ()
     local path = windower.addon_path .. host.dll_name;
@@ -80,6 +92,7 @@ windower.register_event('load', function ()
     N_env = N.env;
     A = core.new(host, N);
     A.load(true);   -- (the fixes switched on at the first frame: Windower holds the game while this event runs)
+    starting = true;
 end);
 
 windower.register_event('unload', function ()
@@ -87,13 +100,27 @@ windower.register_event('unload', function ()
 end);
 
 windower.register_event('prerender', function ()
-    if (A ~= nil) then A.frame(false); end
+    if (A == nil) then return; end
+    local ok, err = guarded(A.frame, false);
+    if (starting) then
+        starting = false;
+        if (not ok) then
+            say(err:find('no device', 1, true) and 'Could not finish starting: the game\'s graphics device was not found (a game update may have moved it). //lua reload xiperf at the title screen.'
+                or 'Could not finish starting: the game drew no frame for 5 seconds. //lua reload xiperf.');
+        end
+    end
 end);
 
 windower.register_event('addon command', function (...)
     local args = { 'xp', ... };
     if (A == nil) then say('xiperf\'s DLL is not loaded.'); return; end
-    if (not A.command(args, table.concat(args, ' '))) then
+    local ok, done = pcall(A.command, args, table.concat(args, ' '));
+    if (not ok) then
+        if (not no_frame(done)) then error(done, 0); end
+        say('The game drew no frame for 5 seconds, so that was not done (or only in part). Type it again.');
+        return;
+    end
+    if (not done) then
         say('//xp status | report | on | off | priority [normal|above|high] | encoder | compression | reuse | blocks | glare | buffers | sse | net | pads [on|off] | sample [ms] | profile [s] | bench [s] | addons [s] [names] | mark <label>');
     end
 end);

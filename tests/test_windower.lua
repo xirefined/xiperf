@@ -25,7 +25,8 @@ local N = setmetatable({
     env = function () return 'Windows 10, test'; end, sbguard_unseen = function () return ''; end,
     draw_distance = function () return 1.5, 2.0; end,
 }, { __index = function (_, k)
-    if (k == 'unload_later' or k == 'unload_now') then return nil; end   -- (not in Windower's module)
+    if (k == 'unload_later') then return nil; end   -- (not in Windower's module: its unload_now hands the switches to the next frame)
+    if (k == 'unload_now') then return function () calls[#calls + 1] = k; return 1; end; end
     if (k:find('_stats$') or k == 'stats') then
         return function (n) local t = {}; for i = 0, (n or 10) - 1 do t[i] = 0; end if (k == 'texpool_stats') then t[0] = on.texpool and 1 or 0; t[1] = 7; end return t; end;
     end
@@ -87,6 +88,12 @@ check(said_has('Light glare without waiting is off (//xp glare on or off)'), 'gl
 cmd('glare', 'maybe');
 check(said_has('takes on or off'), 'glare maybe: refused');
 cmd('glare', 'on');
+-- no frame for 5 seconds: the module raises "no frame" and the switch is not made; said, and the next one is made
+rawset(N, 'glare', function () error('no frame: glare not made (the game drew no frame for 5 seconds)'); end);
+cmd('glare', 'off');
+check(on.glare == true and said_has('drew no frame for 5 seconds, so that was not done'), 'no frame: the command not made, and said');
+rawset(N, 'glare', nil);
+frames(1);
 cmd('reuse', 'off');
 local cf = real_open(addon_dir .. 'xiperf.cfg', 'r'); local ct = cf and cf:read('*a') or ''; if (cf) then cf:close(); end
 check(on.texpool == false and ct:find('reuse=off', 1, true), 'reuse off: remembered in xiperf.cfg');
@@ -124,8 +131,10 @@ check(said_has('//xiperf (or //xp); //xp on, off, status'), 'an unknown command:
 cmd();
 check(said_has('//xp status | report') and said_has('| priority [normal|above|high] |'), 'nothing: the list, priority in it');
 
+calls = {};
 events.unload();
-check(on.texpool == false and on.sbguard == false and on.glare == false, 'unload: every fix off');
+check(calls[#calls] == 'unload_now' and #calls == 1 and on.texpool == true,
+      'unload: every fix handed to the DLL, off at its next frame (unload_now), nothing switched here');
 
 io.write(('test_windower.lua: %d checks, %d failed\n'):format(checks, fails));
 os.exit(fails == 0 and 0 or 1);
