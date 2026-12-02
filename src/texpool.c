@@ -55,6 +55,7 @@
 
 #define EXPORT __declspec(dllexport)
 void xp_chain_register(void* hook, void** next);                         // chain.c
+void xp_chain_place(void** vtbl, int slot, void* hook, void** next);
 int xp_chain_unhook(void** vtbl, int slot, void* hook, void* next);
 int xp_write(void* at, const void* b, int n);                         // util.c
 int xp_looks_like_return(uint32_t v);
@@ -80,7 +81,8 @@ static int g_nnoted;
 static void** g_dvt;   // the device's vtable, and the textures'
 static void** g_tvt;
 static CreateTex_t g_create_orig;
-static Ref_t g_release_orig, g_addref;
+static Ref_t g_release_orig;
+static IDirect3DDevice8* g_pool_dev;   // the device the kept textures were made by
 static int g_on;
 static uint32_t g_bytes;
 static double g_made, g_reused, g_kept, g_let_go, g_others;
@@ -193,7 +195,10 @@ static int Matches(IDirect3DTexture8* t, const Kind* k) {
 static ULONG __stdcall tp_release(IDirect3DTexture8* t) {
     Noted* n;
     if (g_on && t && (n = FindNoted(t, 0)) != NULL) {
-        ULONG c = g_addref(t);                       // (the count after: 2 when this Release is the last)
+        // (the count after: 2 when this Release is the last). Through the texture's own vtable, not a copy of its
+        // AddRef taken when the hook went in: that may be the state-block guard's hook for a kind it has since let go
+        // of, and given to vertex buffers after /xp blocks off and on.
+        ULONG c = IDirect3DTexture8_AddRef(t);
         g_release_orig(t);
         if (c == 2) {
             Kind* k = &g_kinds[n->kind];
@@ -224,8 +229,13 @@ static HRESULT __stdcall tp_create(IDirect3DDevice8* dev, UINT w, UINT h, UINT l
     if (KindOf(w, h, lv, usage, fmt, pool, 0) != -2) {   // a kind kept: the game's call, or straight through
         if (FromGame((const uint32_t*)__builtin_frame_address(0) + 2)) ki = KindOf(w, h, lv, usage, fmt, pool, 1); else g_others++;
     }
-    if (g_bytes && (SpaceLow() || g_bytes > Budget())) LetGoTo(SpaceLow() ? 0 : Budget());
     if (ki >= 0) {
+        // another device than the one the kept textures were made by (the game made its device again): they are the
+        // old device's, let go of, never handed to this one
+        if (dev != g_pool_dev) { LetGoTo(0); g_pool_dev = dev; }
+        // the pool trimmed only on the game's own calls: on its thread, as the pops below and tp_release are (there
+        // is no lock, and another caller may be on another thread)
+        if (g_bytes && (SpaceLow() || g_bytes > Budget())) LetGoTo(SpaceLow() ? 0 : Budget());
         Kind* k = &g_kinds[ki];
         while (k->n > 0) {
             IDirect3DTexture8* t = k->t[--k->n];
@@ -246,7 +256,6 @@ static HRESULT __stdcall tp_create(IDirect3DDevice8* dev, UINT w, UINT h, UINT l
     g_made++;
     if (!g_tvt) {                                    // the textures' Release: hooked once the first is seen
         g_tvt = *(void***)*out;
-        g_addref = (Ref_t)g_tvt[1];
         g_release_orig = (Ref_t)g_tvt[2];
         void* fn = (void*)tp_release;
         if (xp_write(&g_tvt[2], &fn, sizeof fn)) xp_chain_register((void*)tp_release, (void**)&g_release_orig);
@@ -274,10 +283,9 @@ EXPORT int xiperf_texpool(void* dev, int on) {
         }
         if (!g_dvt) {
             g_dvt = *(void***)dev;
-            g_create_orig = (CreateTex_t)g_dvt[20];
-            void* fn = (void*)tp_create;
-            xp_write(&g_dvt[20], &fn, sizeof fn);
+            // (by the suite's rules: under the hooks there that are to be called first)
             xp_chain_register((void*)tp_create, (void**)&g_create_orig);
+            xp_chain_place(g_dvt, 20, (void*)tp_create, (void**)&g_create_orig);
         }
         g_on = 1;
         return 1;
@@ -289,6 +297,7 @@ EXPORT int xiperf_texpool(void* dev, int on) {
         while (k->n > 0) { IDirect3DTexture8* t = k->t[--k->n]; Forget(t); g_release_orig(t); }
     }
     g_bytes = 0;
+    g_pool_dev = NULL;
     memset(g_noted, 0, sizeof g_noted); g_nnoted = 0;
     // (out of each chain: put back, or spliced out from under a later hook; else left in, passing straight through)
     if (g_dvt && xp_chain_unhook(g_dvt, 20, (void*)tp_create, (void*)g_create_orig)) g_dvt = NULL;
