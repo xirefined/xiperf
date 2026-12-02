@@ -10,8 +10,11 @@
 * Every command also answers to /xp (e.g. /xp, /xp profile).
 *
 *   /xiperf                the settings window (xiperf_ui.lua): each fix on or off, a live readout, a profile
-*   /xiperf status         status in the chat log: the build running and when it loaded, blocks encoded,
-*                           address space, what each fix has done
+*   /xiperf status         status in the chat log: the build running and when it loaded, the frame rate, which
+*                           fixes are on and off, the priority and the stall log, what isn't working
+*   /xiperf status all     the same first line, then everything for a diagnosis: blocks encoded, address space,
+*                           what each fix has done, which thread the stall log samples (the report has it too)
+*   /xiperf help           the main commands in one line (an unknown word says it too)
 *   /xiperf report         what a bug report needs (versions, which Direct3D 8, each fix's state; no paths or
 *                           names) to report.txt and the clipboard
 *   /xiperf off | on       all of xiperf off (every fix and the stall log: the game as without it; what is
@@ -61,7 +64,7 @@
 --]]
 
 addon.name      = 'xiperf';
-addon.author    = 'petreman';
+addon.author    = 'xirefined';
 addon.version   = '2.50';
 addon.desc      = 'Performance fixes for FFXI: faster texture loading, no waiting on the GPU, textures reused, a stall sampler and a profiler.';
 addon.link      = 'https://github.com/xirefined/xiperf';
@@ -81,7 +84,7 @@ local function say(msg) print(chat.header(addon.name):append(chat.message(msg)))
 -- Ashita's part: the addons loaded (its addon manager), else those the startup script loads (its /addon load lines:
 -- script= in xiperf.cfg, else xi.txt, else default.txt); loading and unloading one; the folder's files
 local host = { name = 'ashita', version = addon.version, dir = dir, say = say, note = report.note, cmd = '/xp',
-               dll_name = ('xiperf-%s.dll'):format(addon.version), list_hint = '/addon list', settings_hint = '/xiperf for the settings.' };
+               dll_name = ('xiperf-%s.dll'):format(addon.version), list_hint = 'Type /addon list to see them.', settings_hint = '/xp for settings.' };
 function host.addons_loaded()
     local out, seen = {}, {};
     local ok = pcall(function ()
@@ -133,10 +136,10 @@ ashita.events.register('load', 'load_cb', function ()
     if (N == nil) then   -- (what a player can do about it: the file missing, or there and refused by Windows)
         local f = io.open(dir .. '\\' .. host.dll_name, 'rb');
         if (f == nil) then
-            say(host.dll_name .. ' is missing. Extract the whole release zip into the Ashita folder (it puts the DLL in addons\\xiperf, beside xiperf.lua), then /addon reload xiperf.');
+            say(host.dll_name .. ' is missing. Extract the whole release zip into the Ashita folder, then type /addon reload xiperf.');
         else
             f:close();
-            say(host.dll_name .. ' could not be loaded (' .. tostring(err) .. '). If your antivirus quarantined or blocked it, allow it, then /addon reload xiperf.');
+            say(host.dll_name .. ' couldn\'t be loaded: ' .. tostring(err) .. '. If your antivirus blocked it, allow it, then type /addon reload xiperf.');
         end
         return;
     end
@@ -176,6 +179,6 @@ ashita.events.register('command', 'command_cb', function (e)
     e.blocked = true;
     local a2 = (args[2] or ''):lower();
     if (update.command({ a2, args[3] and (args[3] or ''):lower() }, say)) then return; end   -- '/xp update [on|off|now]' (works without the DLL)
-    if (A == nil) then say('xiperf\'s DLL is not loaded.'); return; end
+    if (A == nil) then say('xiperf isn\'t running: its DLL didn\'t load. Type /addon reload xiperf.'); return; end
     queued[#queued + 1] = { args, e.command };   -- (made at the next frame, on the thread that draws)
 end);

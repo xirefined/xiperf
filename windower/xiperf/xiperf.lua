@@ -6,8 +6,10 @@
 * this file is Windower's: the DLL (xiperf-<version>-windower.dll, a Lua module: Windower's Lua has no ffi) loaded,
 * Windower's events and commands. Windower has no settings window: every switch is a command.
 *
-*   //xp status                 the build running and when it loaded; what each fix has done; the frame rate
-*                               and the worst frame
+*   //xp status                 the build running and when it loaded; the frame rate and the worst frame; which
+*                               fixes are on; what isn't working
+*   //xp status all             the same first line, then each fix's counters and the threads sampled
+*   //xp, //xp help             the main commands in one line
 *   //xp report                 what a bug report needs, in report.txt in this folder
 *   //xp off | on               every fix off (the game as without xiperf) / back as it was
 *   //xp priority [normal | above | high]   the game's CPU priority (remembered; above normal by default)
@@ -20,7 +22,7 @@
 --]]
 
 _addon.name     = 'xiperf';
-_addon.author   = 'petreman';
+_addon.author   = 'xirefined';
 _addon.version  = '2.50';
 _addon.commands = { 'xiperf', 'xp' };
 
@@ -31,8 +33,8 @@ local dir = (windower.addon_path:gsub('[\\/]+$', ''));
 local function say(msg) windower.add_to_chat(207, '[xiperf] ' .. msg); end
 
 local host = { name = 'windower', version = _addon.version, dir = dir, say = say, cmd = '//xp',
-               dll_name = ('xiperf-%s-windower.dll'):format(_addon.version), list_hint = 'Windower\\scripts\\init.txt',
-               settings_hint = '//xp status for what each does.' };
+               dll_name = ('xiperf-%s-windower.dll'):format(_addon.version), list_hint = 'Name one that scripts\\init.txt loads.',
+               settings_hint = '//xp for commands.' };
 -- (Windower cannot list the addons loaded: the addon test takes names, or those init.txt loads)
 function host.addons_loaded() return {}; end
 function host.script_addons(c)
@@ -54,11 +56,11 @@ local N_env = nil;   -- (the DLL's environment line, once it is loaded: for the 
 function host.report(lines)
     local p = dir .. '\\report.txt';
     local f = io.open(p, 'w');
-    if (f == nil) then return 'Could not write report.txt.'; end
+    if (f == nil) then return 'Couldn\'t write report.txt.'; end
     f:write(('xiperf %s on Windower 4\n%s\n'):format(_addon.version, N_env and N_env() or ''));
     for _, l in ipairs(lines) do f:write(l, '\n'); end
     f:close();
-    return 'What a bug report needs is in Windower\\addons\\xiperf\\report.txt (no names in it). Attach it to the issue.';
+    return 'Report saved to addons\\xiperf\\report.txt, with no names in it. Attach it to a GitHub issue.';
 end
 
 local A = nil;   -- (the addon, once its DLL is loaded)
@@ -96,10 +98,10 @@ windower.register_event('load', function ()
     if (open == nil) then
         local f = io.open(path, 'rb');
         if (f == nil) then
-            say(host.dll_name .. ' is missing. Extract the whole release zip into the Windower folder (it puts the DLL in addons\\xiperf, beside xiperf.lua), then //lua reload xiperf.');
+            say(host.dll_name .. ' is missing. Extract the whole release zip into the Windower folder, then type //lua reload xiperf.');
         else
             f:close();
-            say(host.dll_name .. ' could not be loaded (' .. tostring(err) .. '). If your antivirus quarantined or blocked it, allow it, then //lua reload xiperf.');
+            say(host.dll_name .. ' couldn\'t be loaded: ' .. tostring(err) .. '. If your antivirus blocked it, allow it, then type //lua reload xiperf.');
         end
         return;
     end
@@ -122,9 +124,9 @@ end);
 
 windower.register_event('addon command', function (...)
     local args = { 'xp', ... };
-    if (A == nil) then say('xiperf\'s DLL is not loaded.'); return; end
+    if (A == nil) then say('xiperf isn\'t running: its DLL didn\'t load. Type //lua reload xiperf.'); return; end
     add(function ()                          -- (made at the next frame, in its turn)
         if (A.command(args, table.concat(args, ' '))) then return; end
-        say('//xp status | report | on | off | priority [normal|above|high] | encoder | compression | reuse | blocks | glare | buffers | sse | net | pads [on|off] | sample [ms] | profile [s] | bench [s] | addons [s] [names] | mark <label>');
+        say(A.help());
     end);
 end);

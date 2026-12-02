@@ -217,7 +217,7 @@ came from FFXiMain.dll's code. The game's calls reach the hook through Ashita's 
 the real one), and maybe through other hooks above xiperf's (its own profile's, or a DLL of the chain protocol below).
 So when the call's return address is in such code, xiperf looks up the stack for the call that reached it: a return
 address after a call instruction with all six of the request's arguments (size, levels, usage, format, pool) above
-it, as a hook passing the call on gives them. Any other caller's call goes straight through (`/xiperf status` counts
+it, as a hook passing the call on gives them. Any other caller's call goes straight through (`/xiperf status all` counts
 them: "not the game's"). The device test checks this with a stand-in `Ashita.dll` (`tests/fake_ashita.c`): the game's
 call through it under a 3 KB frame is served, and a texture it makes itself is not.
 
@@ -384,7 +384,7 @@ sample.
 addon's Present callback), not the thread the command came on: on Ashita a command could come on a thread that only
 waited (a profile of one, 2026-11-30, was 100% in one wait while the game drew on another).
 
-`/xp status` and the report say which thread the stall log and a running profile sample, and whether it is the one
+`/xp status all` and the report say which thread the stall log and a running profile sample, and whether it is the one
 seen drawing: the thread that last called `SetTexture`, as the state-block guard's hook sees it (not known while the
 guard is off). `xiperf_stats` gives the three (`out[10]` to `out[12]`).
 
@@ -408,7 +408,9 @@ moved to `stalls.old.log` (replacing the one before) and begun anew.
 
 Synthetic blocks against the game's own D3DX, on the mapped FFXiMain image (`tests/test.c`; the speeds as `bash
 build.sh` measured them on the 2026-11-02 game on 2026-12-01, over its runs at both load addresses: they vary with
-the PC and what else runs, and the test asks for at least 3x for DXT1 and DXT3, 2x for DXT5 and bump maps):
+the PC and what else runs, and the test asks for at least 3x for DXT1 and DXT3, 2x for DXT5 and bump maps; a run
+under its bar is timed again, up to 3 runs, the best kept and the output saying so, as a busy PC slows one run more
+than another):
 
 | | Speed vs the game's | Quality |
 |---|---|---|
@@ -496,8 +498,8 @@ The first second after each switch is not counted (switching the encoder suspend
 Each half's frames give its average frame rate, median frame, 1% low (the 99th percentile frame time as a rate),
 worst frame, frames over 50 ms, and the game thread's CPU time per frame: with a frame-rate cap the frame times stay at
 the cap, and the CPU time is what shows the saving (the result says so when the rates are within 1%). Compression is
-left as it is, since it changes only the textures made from then on. The result goes to the chat log, the window and
-`bench_<time>.txt` (with the report's lines about the PC). Doing the same thing throughout matters more than where:
+left as it is, since it changes only the textures made from then on. The result goes to the window and
+`bench_<time>.txt` (with the report's lines about the PC); the chat log gets its difference in one line. Doing the same thing throughout matters more than where:
 standing in a busy town is best. `/xiperf bench stop` stops it, the fixes on again.
 
 ## The report
@@ -512,7 +514,8 @@ CPU's brand string; which Direct3D 8 the game runs on (Windows' own or a replace
 Vulkan and DXGI it has loaded); each fix's state (on, off, or did not take and why); the address space; the long
 frames logged; what the fixes have done so far (texture reuse's made, handed back, kept and let go of, and what
 it holds now; the lights the glare fix read; the model buffer locks without waiting; the encoder's blocks and bump
-map texels), so a test, or a report, shows a fix that is on is also doing something. It has no paths and no names. `xiperf_env` in `src/report.c` still gives the PC's part for the
+map texels), so a test, or a report, shows a fix that is on is also doing something; then what `/xp status all` says.
+It has no paths and no names. `xiperf_env` in `src/report.c` still gives the PC's part for the
 benchmark's file (the tests check it has no backslash and not the user's name).
 
 ## Commands
@@ -522,7 +525,9 @@ Every command also answers to `/xp`, the short form: `/xp` opens the window, `/x
 | Command | Effect |
 |---|---|
 | `/xiperf` | The settings window |
-| `/xiperf status` | Status: first the build running and when it loaded (`xiperf 2.50 running, loaded at 10:41:07.`), then blocks encoded per format, time spent, bump-map texels, address space, long frames logged, and which thread the stall log (and a profile running) samples, and whether it is the one that draws |
+| `/xiperf status` | Status: first the build running and when it loaded (`xiperf 2.50 running, loaded at 10:41:07.`), then at most five short lines: the frame rate and worst frame, the fixes on and off, the priority and stall log, what isn't working and why (a fix whose code was not found, one still waiting for the game, the priority held, the address space nearly full), and a profile, benchmark or addon test running |
+| `/xiperf status all` | The same first line, then the lines for a diagnosis: blocks encoded per format, time spent, bump-map texels, address space, long frames logged, which thread the stall log (and a profile running) samples and whether it is the one that draws, each fix's counts, and why each fix that did not take didn't. The report ends with these lines too |
+| `/xiperf help` | The main commands in one line, and where the full list is; an unknown word is refused with the same line |
 | `/xiperf report` | What a bug report needs, to `report.txt` and the clipboard (see [The report](#the-report)) |
 | `/xiperf bench [s]`, `/xiperf bench stop` | The fixes on against off in the same scene, every 5 s for s seconds (default 60, 20 to 600, rounded to a multiple of 10; see [The benchmark](#the-benchmark)) |
 | `/xiperf off`, `/xiperf on` | All of xiperf off (every fix the game's way, the stall log stopped; `xiperf.cfg` untouched), or back as it was before |
@@ -610,8 +615,9 @@ the function, and check it is found once (`xi_find`; a byte-pattern search over 
 - **Not ready at load:** a switch that needs something the game makes at start-up and does not have yet says "not
   ready" rather than "not found": texture reuse and the state-block guard without a Direct3D device, SSE skinning
   before the game has made its CPU table (`xiperf_sse` returns -2). Loading tries those again 1 s later, then after
-  2, 4 ... 64 s more, says each that goes on, and says what is still not ready after that. Using that switch (its
-  command, `/xp off` or `on`) drops its retry.
+  2, 4 ... 64 s more, says nothing of one that goes on (the load line said "on"; `/xp status` lists it as waiting
+  meanwhile), and says in one line what is still not ready after that. Using that switch (its command, `/xp off` or
+  `on`) drops its retry.
 - **The render thread** (Ashita): Ashita runs an addon's load, unload and commands on the thread the command came on,
   while another thread draws (2026-11-30: a profile asked for from thread 42716, the game drawing on 35420; the
   profile's report says which asked and which draws). Its `d3d_present` event comes on the thread that draws, so the
@@ -753,8 +759,9 @@ decides, so an update notice means something worth installing. A release is made
   `python tools/xiver.py pending` lists what is waiting.
 
 GitHub runs `tools/ci.sh` (the DLL build, the Lua tests, nothing that must not be shared) on every push to main and
-every pull request (`.github/workflows/checks.yml`), and refuses a pull request that sets a version or edits
-`CHANGELOG.md` (`tools/xiver.py pr`).
+every pull request (`.github/workflows/checks.yml`). The last check needs git to read the checkout: where it can't (a
+worktree made on Windows, run from WSL), `ci.sh` says it skipped it, and on GitHub fails. GitHub also refuses a pull
+request that sets a version or edits `CHANGELOG.md` (`tools/xiver.py pr`).
 
 Making one: first `bash build.sh --force` on main with the game (the tests on the game's code, which GitHub's runner
 can't run), and main pushed. Then on GitHub: Actions, **prepare release**, Run workflow on main, with patch or minor

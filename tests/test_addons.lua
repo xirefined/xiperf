@@ -67,7 +67,12 @@ local uf = real_open(tmp .. '/config/addons/xiperf/update.txt', 'w'); uf:write('
 dofile('addon/xiperf.lua');
 cb['load']();
 check(sbguard_on == nil, 'nothing switched at load: the fixes go on at the first frame (the thread that draws)');
+said = {};
 cb['d3d_present']();
+-- the load: one line, the build and where the settings are (MESSAGES.md: nothing else unless something is wrong);
+-- here SSE skinning and the gamepad search find no code in the stand-in DLL (0): one more line, what and what to do
+check(#said == 2 and said[1] == addon.version .. ' on. /xp for settings.'
+      and said[2] == 'Not working: SSE skinning, gamepad search. Type /xp status for why.', 'load: one line, and one for what did not take: ' .. table.concat(said, ' | '));
 check(not exists('xiperf.dll') and not exists('xiperf-2.1.dll') and exists('xiperf-test.dll') and exists('other.dll'),
       'older builds\' DLLs removed (listed from the folder), this one and others kept');
 check(sbguard_on == true, 'the state-block guard on at load');
@@ -97,10 +102,20 @@ for _ = 1, 120 * 240 do frame(); end     -- (four minutes of frames: more than e
 check(#queued == 18 and queued[1] == '/addon unload alpha' and queued[2] == '/addon load alpha' and queued[6] == '/addon load alpha'
       and queued[7] == '/addon unload beta' and queued[18] == '/addon load gamma', 'three pairs each, in turn: ' .. table.concat(queued, '; '));
 check(loaded.alpha and loaded.beta and loaded.gamma, 'every addon loaded again at the end');
-local res = nil; for _, l in ipairs(said) do if (l:find('^gamma')) then res = l; end end
-local order = {}; for _, l in ipairs(said) do local n = l:match('^(%a+)%s+[%+%-]'); if (n) then order[#order + 1] = n; end end
+-- the file has every addon's row as before; the chat one line, the costliest first
+local function newest(pattern)   -- (the file a test made: its name has the time in it)
+    local p = io.popen('ls -t ' .. tmp .. '/' .. pattern .. ' 2>/dev/null'); local n = p:read('*l'); p:close();
+    local f = n and real_open(n, 'r'); local t = f and f:read('*a') or ''; if (f) then f:close(); end
+    return t;
+end
+local at_file = newest('addons_*.txt');
+local res = at_file:match('\ngamma[^\n]*');
+local order = {}; for n in at_file:gmatch('\n(%a+)%s+[%+%-]') do order[#order + 1] = n; end
 check(table.concat(order, ',') == 'gamma,alpha,beta', 'ranked by what they cost: ' .. table.concat(order, ','));
 check(res ~= nil and res:find('-1.20 ms', 1, true) ~= nil, 'gamma saves its 1.2 ms a frame: ' .. tostring(res));
+local done = nil; for _, l in ipairs(said) do if (l:find('^Addon test done')) then done = l; end end
+check(done ~= nil and done:find('The most a frame: gamma 1.20 ms, alpha 0.50 ms, beta 0.05 ms. In full: addons_', 1, true) ~= nil,
+      'the chat: one line, the costliest first, the file named: ' .. tostring(done));
 -- a name not among them (Ashita cannot list its addons here: the startup script's are the ones) refused, nothing queued
 queued = {};
 cmd('/xiperf addons 5 zzz');
@@ -122,7 +137,7 @@ check(prio == 0, 'unloading xiperf puts the game\'s priority back as it was: ' .
 -- a switch with no on or off says what it is, and changes nothing
 local n0 = uncomp_calls;
 cmd('/xp compression');
-check(uncomp_calls == n0 and said[#said]:find('Texture compression is off', 1, true) ~= nil, 'no argument: the switch\'s state said, nothing changed: ' .. said[#said]);
+check(uncomp_calls == n0 and said[#said]:find('Texture compression: off.', 1, true) ~= nil, 'no argument: the switch\'s state said, nothing changed: ' .. said[#said]);
 cmd('/xp compression on');
 check(uncomp_calls == n0 + 1, 'compression on');
 do  -- the command's own thread changes nothing: the switch is made at the next frame
@@ -147,7 +162,7 @@ check(prio == 3 and pt:find('priority=high', 1, true) ~= nil and said[#said]:fin
 cmd('/xp priority fast');
 check(prio == 3 and said[#said]:find('takes normal, above or high', 1, true) ~= nil, '/xp priority fast refused, nothing changed: ' .. said[#said]);
 cmd('/xp priority');
-check(said[#said]:find('is high', 1, true) ~= nil, '/xp priority says what it is: ' .. said[#said]);
+check(said[#said]:find('CPU priority: high.', 1, true) ~= nil, '/xp priority says what it is: ' .. said[#said]);
 -- a job holding the game's priority (2.49): said so, nothing changed or remembered
 held = true;
 cmd('/xp priority above');
@@ -163,15 +178,15 @@ check(sample_ms == 80, '/xp sample without a number keeps the last threshold: ' 
 cmd('/xp sample 2');
 check(sample_ms == 5 and said[#said]:find('(5 ms is the least)', 1, true) ~= nil, '/xp sample 2: 5 ms, said: ' .. said[#said]);
 cmd('/xp sample x');
-check(sample_ms == 5 and said[#said]:find('not a number', 1, true) ~= nil, '/xp sample x refused: ' .. said[#said]);
+check(sample_ms == 5 and said[#said]:find('takes 5 to 10000 ms, or off', 1, true) ~= nil, '/xp sample x refused: ' .. said[#said]);
 cmd('/xp sample 80');
 cmd('/xp glare on');
 cmd('/xp glare maybe');
 check(glare_on and said[#said]:find('takes on or off', 1, true) ~= nil, '/xp glare maybe refused, nothing changed: ' .. said[#said]);
 cmd('/xp profile x');
-check(said[#said]:find('not a number', 1, true) ~= nil, '/xp profile x refused: ' .. said[#said]);
+check(said[#said]:find('takes 1 to 60 s', 1, true) ~= nil, '/xp profile x refused: ' .. said[#said]);
 cmd('/xp bench x');
-check(said[#said]:find('not a number', 1, true) ~= nil and glare_on, '/xp bench x refused, no benchmark: ' .. said[#said]);
+check(said[#said]:find('takes 20 to 600 s, or stop', 1, true) ~= nil and glare_on, '/xp bench x refused, no benchmark: ' .. said[#said]);
 -- /xp off: every fix off, the game as without xiperf, what is remembered kept; /xp on: back as it was
 cmd('/xp off');
 local cf0 = io.open(tmp .. '/xiperf.cfg', 'r'); local ct0 = cf0 and cf0:read('*a') or ''; if (cf0) then cf0:close(); end
@@ -186,13 +201,16 @@ cmd('/xp bench 40');
 check(said[1] ~= nil and said[1]:find('Benchmark for 40 s', 1, true) ~= nil, 'the benchmark starts: ' .. tostring(said[1]));
 local offs = 0;
 for _ = 1, 120 * 45 do frame(); if (not glare_on) then offs = offs + 1; end end
-local verdict, onrow = nil, nil;
-for _, l in ipairs(said) do if (l:find('^With them on')) then verdict = l; end if (l:find('^fixes on')) then onrow = l; end end
+local bench_file = newest('bench_*.txt');
+local verdict, onrow = bench_file:match('\n(With them on[^\n]*)'), bench_file:match('\n(fixes on[^\n]*)');
+local bench_said = nil; for _, l in ipairs(said) do if (l:find('^Benchmark done')) then bench_said = l; end end
 check(offs > 120 * 15 and offs < 120 * 25, 'off about half the time: ' .. offs .. ' frames');
 check(glare_on, 'the fixes on again at the end');
 check(verdict ~= nil and verdict:find('-1.00 ms game thread', 1, true) ~= nil and verdict:find('+12.0% frame rate', 1, true) ~= nil,
       'the saving measured: ' .. tostring(verdict));
 check(onrow ~= nil and onrow:find('120.0 fps', 1, true) ~= nil, 'the on half at 120 fps: ' .. tostring(onrow));
+check(bench_said ~= nil and bench_said:find('frame rate +12.0%', 1, true) ~= nil and bench_said:find('-1.00 ms a frame', 1, true) ~= nil
+      and bench_said:find('In full: bench_', 1, true) ~= nil, 'the chat: the verdict in one line, the file named: ' .. tostring(bench_said));
 cmd('/xp bench 40');
 for _ = 1, 120 * 7 do frame(); end
 local wasoff = not glare_on;
@@ -216,9 +234,32 @@ libfake.xiperf_texpool_stats = function (t) t[0] = 1; t[1] = 40; t[2] = 25; t[3]
 -- which thread the stall log samples, against the one seen drawing: said in status and the report
 libfake.xiperf_stats = function (t) for i = 0, 15 do t[i] = 0; end t[10] = 5; t[12] = 7; end
 said = {};
-cmd('/xp status');
+cmd('/xp status all');
 local wl = nil; for _, l in ipairs(said) do if (l:find('samples thread', 1, true)) then wl = l; end end
-check(wl == 'Stall log samples thread 5, NOT the one that draws (7).', 'status: the stall log\'s thread against the one drawing: ' .. tostring(wl));
+check(wl == 'Stall log samples thread 5, NOT the one that draws (7).', 'status all: the stall log\'s thread against the one drawing: ' .. tostring(wl));
+check(said[1]:find(' running, loaded at ', 1, true) ~= nil and #said > 6, 'status all: the first line, then everything: ' .. #said .. ' lines');
+-- /xp status: the first line and at most five short ones (MESSAGES.md); no counters, no threads
+said = {};
+cmd('/xp status');
+check(#said >= 4 and #said <= 6, '/xp status: at most 6 lines: ' .. table.concat(said, ' | '));
+local long = 0; for _, l in ipairs(said) do if (#l > 110) then long = long + 1; end end
+check(long == 0, '/xp status: short lines: ' .. table.concat(said, ' | '));
+check(said[2]:find('^Frames: %d+ fps') ~= nil and said[3]:find('^Fixes on: encoder, ') ~= nil and said[4]:find('^Priority: high. Stall log: frames over 80 ms.') ~= nil,
+      '/xp status: the frames, the fixes, the priority and stall log: ' .. table.concat(said, ' | '));
+check(not table.concat(said, ' '):find('thread', 1, true), '/xp status: no thread line (status all has it)');
+check(said[5] == 'Problems: sse, its code isn\'t in this game version; pads, its code isn\'t in this game version.',
+      '/xp status: what did not take, and why, in one line: ' .. tostring(said[5]));
+said = {};
+cmd('/xp status foo');
+check(#said == 1 and said[1]:find('takes all, or nothing', 1, true) ~= nil, '/xp status foo refused: ' .. said[#said]);
+-- help: one line of the main commands and where the rest are; an unknown word says so, then the same
+said = {};
+cmd('/xp help');
+check(#said == 1 and said[1] == '/xp opens the settings; /xp on, off, status, report, priority, bench, profile. All commands: the README, under Commands.',
+      '/xp help: one line: ' .. tostring(said[1]));
+said = {};
+cmd('/xp bogus');
+check(#said == 1 and said[1]:find('^"bogus" isn\'t a command. /xp opens the settings') ~= nil, '/xp bogus: refused, then the help: ' .. tostring(said[1]));
 libfake.xiperf_stats = function (t) for i = 0, 15 do t[i] = 0; end t[10] = 7; t[11] = 7; t[12] = 7; end
 cmd('/xp report');
 local rf = io.open(tmp .. '/report.txt', 'r');
@@ -227,6 +268,8 @@ check(rt:find('reuse: on', 1, true) ~= nil and rt:find('reuse counts: 40 made, 2
       'the report has texture reuse\'s counts: ' .. rt);
 check(rt:find('threads: stall log samples thread 7, the one that draws; profile samples thread 7, the one that draws', 1, true) ~= nil,
       'the report: the threads sampled, and whether they draw');
+check(rt:find('\nstatus all:\n', 1, true) ~= nil and rt:find('texture reuse ON: 40 made', 1, true) ~= nil and rt:find('gamepad search ', 1, true) ~= nil,
+      'the report: what /xp status all says, too');
 check(rt:find('^xiperf %d') ~= nil and rt:find('\nashita: ', 1, true) ~= nil and rt:find('\nd3d8: ', 1, true) ~= nil
       and said[#said]:find('issues', 1, true) ~= nil, 'the report: the suite\'s part (xireport) first, and where to paste it said');
 -- the addons Ashita has loaded, when it can list them (a fresh load of the addon)
@@ -250,7 +293,7 @@ dofile('addon/xiperf.lua');
 local dllname = ('xiperf-%s.dll'):format(addon.version);
 local df = io.open(tmp .. '/' .. dllname, 'w'); df:write('x'); df:close();
 cb['load']();
-check(said[#said]:find(dllname .. ' could not be loaded', 1, true) ~= nil and said[#said]:find('antivirus', 1, true) ~= nil,
+check(said[#said]:find(dllname .. ' couldn\'t be loaded', 1, true) ~= nil and said[#said]:find('antivirus', 1, true) ~= nil,
       'the DLL there but refused: the antivirus said: ' .. said[#said]);
 os.remove(tmp .. '/' .. dllname);
 dofile('addon/xiperf.lua'); cb['load']();
