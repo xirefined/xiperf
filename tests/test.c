@@ -179,6 +179,18 @@ static DWORD WINAPI FramesAsk(LPVOID p) {
     a->seen = a->tid ? a->tid() : 0;
     return 0;
 }
+// A profile's run, as the tests drive it, by its own state rather than by the clock: its frames are counted only once
+// its thread has started sampling (ProfStarted waits for that: on a busy PC it took longer than the test's frames, and
+// none were counted), and it takes its hooks out at the first frame after it is over (ProfDone waits until its report
+// is written, calling no frame). At most 20 s each.
+static void ProfStarted(HMODULE m) {
+    int (*running)(void) = (int (*)(void))GetProcAddress(m, "xiperf_profile_running");
+    for (int i = 0; running && !running() && i < 4000; i++) Sleep(5);
+}
+static void ProfDone(HMODULE m) {
+    int (*busy)(void) = (int (*)(void))GetProcAddress(m, "xiperf_profile_busy");
+    for (int i = 0; busy && busy() && i < 4000; i++) Sleep(5);
+}
 typedef struct { const void* light; void* dev; void* src; const RECT* r; void* dst; void* fn; } CopyArgs;
 static HRESULT CopyAs(const CopyArgs* a) {
     HRESULT h;
@@ -410,8 +422,9 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         int off = pool(dev, 0) == 1;
         void* nx2 = NULL;
         int spliced = cnext(top, &nx2) && nx2 == ct0 && dvt[20] == top;
+        ProfStarted(m);
         for (int k = 0; k < 30; k++) { Sleep(16); frame(); }
-        Sleep(600);
+        ProfDone(m);
         frame();                                  // (the profile's hooks come out at a frame, on this thread)
         GCHECK(ok2 && under && off && spliced, "chain: reuse turned off under a profile's hook is spliced out (the hook above calls the original)");
         GCHECK(dvt[20] == ct0, "chain: after the profile, CreateTexture as it was");
@@ -567,8 +580,9 @@ static int GlareTest(unsigned char* base, HMODULE m) {
             HRESULT he = MK(128, 128, &e);           // through the profile's hook, then reuse's
             pst(ps);
             int handed = e == d2;
+            ProfStarted(m);
             for (int k = 0; k < 40; k++) { Sleep(16); frame(); }
-            Sleep(700);
+            ProfDone(m);
             frame();
             GCHECK(pr && SUCCEEDED(he) && handed && dvt[20] == pooled_ct, "reuse: under a profile too (the game's call found past the profile's hook), and that hook off again after");
             if (e) IDirect3DTexture8_Release(e);
@@ -780,7 +794,9 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         void** dvt = *(void***)dev; void* ct0 = dvt[20];
         char pp[MAX_PATH]; GetTempPathA(MAX_PATH, pp); strcat(pp, TempTag()); strcat(pp, "texprofile.txt"); DeleteFileA(pp);
         void* cvb0 = dvt[23]; void* cib0 = dvt[24];
-        int ok = prof && prof(pp, 800, dev) == 0;
+        // (3 s: room for the 30 frames below on a busy PC; what is checked is counted only inside the run)
+        int ok = prof && prof(pp, 3000, dev) == 0;
+        ProfStarted(m);
         {   // a vertex and an index buffer made and locked during the run
             IDirect3DVertexBuffer8* vb = NULL; IDirect3DIndexBuffer8* ib = NULL; BYTE* p8 = NULL;
             if (SUCCEEDED(IDirect3DDevice8_CreateVertexBuffer(dev, 4096, D3DUSAGE_WRITEONLY, 0, D3DPOOL_MANAGED, &vb)) && vb) {
@@ -804,7 +820,7 @@ static int GlareTest(unsigned char* base, HMODULE m) {
             Sleep(16);
             frame();
         }
-        Sleep(1200);
+        ProfDone(m);
         GCHECK(dvt[20] != ct0, "profile: its hooks still in until a frame (they come out on the game thread)");
         frame();
         char txt[16384] = { 0 };
@@ -1320,7 +1336,8 @@ int main(int argc, char** argv) {
             prio(0);
         }
     }
-    // stall sampler: a 150 ms "frame" spent in one function must be reported, with this exe as the caller
+    // stall sampler: a 400 ms "frame" spent in one function must be reported, with this exe as the caller (over 250 ms
+    // a long frame: on a busy PC the short frames below took up to 94 ms, and one was reported instead)
     {
         typedef int (*StartFn)(const char*, int);
         typedef void (*VoidFn)(void);
@@ -1349,7 +1366,7 @@ int main(int argc, char** argv) {
         g_spin = spin; g_holderRun = &holderRun;
         HANDLE holder = spin ? CreateThread(0, 0, HolderMain, 0, 0, 0) : 0;   // started here, calling into "d3d9": counts
         HANDLE own = spin ? CreateThread(0, 0, (LPTHREAD_START_ROUTINE)(void*)spin, (LPVOID)&holderRun, 0, 0) : 0;   // started in "d3d9": does not
-        int started = sstart && sstart(logp, 50);
+        int started = sstart && sstart(logp, 250);
         for (int k = 0; k < 5; k++) { Sleep(8); sframe(); }      // short frames: nothing logged
         LARGE_INTEGER a, b;
         QueryPerformanceCounter(&a);
@@ -1357,7 +1374,7 @@ int main(int argc, char** argv) {
         do {   // a long frame inside the game's own DXT3 encoder
             for (int i = 0; i < 200; i++) ((EncFn)(base + 0x2f37b4))((uint8_t*)out, blocks + 64 * i);
             QueryPerformanceCounter(&b);
-        } while (Ms(a, b) < 150);
+        } while (Ms(a, b) < 400);
         sframe();
         Sleep(30);
         sframe();
@@ -1377,8 +1394,10 @@ int main(int argc, char** argv) {
         printf("      %s", txt);
         char want[32];
         sprintf(want, "0x%08x", (unsigned)(uintptr_t)(base + 0x2f3000));   // the image is not a loaded module: raw addresses
-        CHECK(started && slong() == 1 && strstr(txt, "long frame 1") && strstr(txt, "test.exe+"),
-              "stall sampler: one long frame reported, with samples and this program among the callers");
+        const char* lfr = strstr(txt, "long frame ");
+        int lfms = lfr ? atoi(lfr + 11) : 0;
+        CHECK(started && slong() == 1 && lfms >= 400 && strstr(txt, "test.exe+"),
+              "stall sampler: one long frame reported (%d ms), with samples and this program among the callers", lfms);
         CHECK(strstr(txt, "0x102f") || strstr(txt, "0x0e8f") || strstr(txt, "0x0eb") , "stall sampler: the hot code is in the game's DXT3 encoder range");
         CHECK(setDesc && strstr(txt, "dxvk-cs-test ("), "stall sampler: the named worker thread is sampled and reported too");
         CHECK(holder && strstr(txt, "(started at test.exe+"), "stall sampler: a thread calling into d3d9.dll is found and named by its start address");
