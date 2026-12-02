@@ -79,7 +79,7 @@ windower.register_event('load', function ()
     local N = open();
     N_env = N.env;
     A = core.new(host, N);
-    A.load();
+    A.load(true);   -- (the fixes switched on at the first frame: Windower holds the game while this event runs)
 end);
 
 windower.register_event('unload', function ()

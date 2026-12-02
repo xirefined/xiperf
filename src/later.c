@@ -25,12 +25,15 @@ int xiperf_vb(void* base, int on);
 int xiperf_sse(void* base, int on);
 int xiperf_pads(void* base, int on);
 int xiperf_net(int on);
+void xp_chain_register(void* hook, void** next);                         // chain.c
+void xp_chain_place(void** vtbl, int slot, void* hook, void** next);
+int xp_chain_unhook(void** vtbl, int slot, void* hook, void* next);
 
 typedef HRESULT(__stdcall* Present_t)(void*, const RECT*, const RECT*, HWND, const void*);
 #define V_PRESENT 15
 static volatile LONG g_pending;      // 1: an unload waits for the next frame
 static void** g_vt; static void* g_orig;
-static int g_in;                     // the hook is in (on top, or under another's and passing through)
+static int g_in;                     // the hook is in (in the chain, or left under another's and passing through)
 
 // every switch off, as the addon's unload did it on the caller's thread before
 static void unload_now(void) {
@@ -48,18 +51,13 @@ static void unload_now(void) {
     xiperf_uninstall();
 }
 
-static void put(void* fn) {
-    DWORD old;
-    VirtualProtect(&g_vt[V_PRESENT], sizeof(void*), PAGE_EXECUTE_READWRITE, &old);
-    g_vt[V_PRESENT] = fn;
-    VirtualProtect(&g_vt[V_PRESENT], sizeof(void*), old, &old);
-}
 static HRESULT __stdcall later_present(void* self, const RECT* a, const RECT* b, HWND w, const void* r) {
     Present_t orig = (Present_t)g_orig;
     if (InterlockedExchange(&g_pending, 0)) unload_now();
-    // out again when still on top; under another's hook it stays, passing through (taking it out would cut that
-    // hook's chain), and is used again by the next unload rather than put in twice (it would call itself)
-    if (g_vt[V_PRESENT] == (void*)later_present) { put(g_orig); g_in = 0; }
+    // out again by the suite's chain (put back when on top, spliced out from under a hook of the suite above it); under
+    // another's hook that cannot be asked it stays, passing through, and is used again by the next unload rather than
+    // put in twice (it would call itself)
+    if (xp_chain_unhook(g_vt, V_PRESENT, (void*)later_present, g_orig)) g_in = 0;
     return orig(self, a, b, w, r);
 }
 
@@ -68,13 +66,26 @@ static HRESULT __stdcall later_present(void* self, const RECT* a, const RECT* b,
 EXPORT int xiperf_unload_later(void* dev) {
     if (!dev) dev = xiperf_device();
     if (!dev) { unload_now(); return 0; }
+    // (the hook calls into this DLL after the addon's Lua has let go of it: kept loaded for the life of the process,
+    // whatever the fixes that pin it did)
+    HMODULE self;
+    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)&xiperf_unload_later, &self);
     void** vt = *(void***)dev;
     if (!g_in) {
-        if (vt[V_PRESENT] == (void*)later_present) { g_in = 1; }   // (left under another's hook before)
-        else { g_vt = vt; g_orig = vt[V_PRESENT]; put((void*)later_present); g_in = 1; }
+        // in the suite's chain, so another DLL's walk goes past it (registered first: it may be placed under a hook
+        // that is to be called first)
+        g_vt = vt;
+        xp_chain_register((void*)later_present, &g_orig);
+        xp_chain_place(vt, V_PRESENT, (void*)later_present, &g_orig);
+        g_in = 1;
     }
     InterlockedExchange(&g_pending, 1);
     return 1;
+}
+// every switch off now, in one call (for a loader whose unload can hand one call to the thread that draws, and wait)
+EXPORT void xiperf_unload_now(void) {
+    InterlockedExchange(&g_pending, 0);
+    unload_now();
 }
 // this DLL's unload still waiting, made now (on the thread that draws)
 EXPORT int xiperf_unload_settle_own(void) {

@@ -25,6 +25,7 @@ local N = setmetatable({
     env = function () return 'Windows 10, test'; end, sbguard_unseen = function () return ''; end,
     draw_distance = function () return 1.5, 2.0; end,
 }, { __index = function (_, k)
+    if (k == 'unload_later' or k == 'unload_now') then return nil; end   -- (not in Windower's module)
     if (k:find('_stats$') or k == 'stats') then
         return function (n) local t = {}; for i = 0, (n or 10) - 1 do t[i] = 0; end if (k == 'texpool_stats') then t[0] = on.texpool and 1 or 0; t[1] = 7; end return t; end;
     end
@@ -49,17 +50,32 @@ dofile('windower/xiperf/xiperf.lua');
 check(_addon.name == 'xiperf' and _addon.commands[2] == 'xp', 'loads: name and the //xp command');
 local af = real_open('addon/xiperf.lua', 'rb'); local at = af:read('*a'); af:close();
 check(at:match("addon.version%s*=%s*'([^']+)'") == _addon.version, 'the version is the Ashita file\'s (' .. _addon.version .. ')');
+-- the device not made yet and the game's CPU table not filled (a startup script loading xiperf early): those two
+-- switches wait, and are tried again at later frames
+local ready = false;
+rawset(N, 'texpool', function (v) calls[#calls + 1] = 'texpool'; if (not ready) then return 0; end on.texpool = v; return 1; end);
+rawset(N, 'sse', function (v) calls[#calls + 1] = 'sse'; if (not ready) then return -2; end on.sse = v; return 1; end);
 events.load();
+check(next(on) == nil, 'nothing switched in the load event: at the first frame (Windower holds the game while it loads)');
+local function frames(n) for _ = 1, n do clock = clock + 1 / 60; cpu = cpu + 4; events.prerender(); end end
+frames(1);
 check(loadlib_path ~= nil and loadlib_path:find('xiperf%-' .. _addon.version:gsub('%.', '%%.') .. '%-windower%.dll$') ~= nil, 'the Windower DLL loaded by its versioned name (' .. tostring(loadlib_path) .. ')');
 check(not exists('xiperf-2.30-windower.dll') and not exists('xiperf-2.1.dll') and exists('other.dll'), 'older builds\' DLLs removed, others kept');
-check(on.sbguard == true and on.texpool == true and on.glare == true and on.vb == true and on.net == true and on.sse == true, 'every fix on at load');
-check(said_has('on: state-block guard, faster encoder') and said_has('//xp status'), 'load: what is on said, and where to look');
+check(on.sbguard == true and on.glare == true and on.vb == true and on.net == true and on.texpool == nil and on.sse == nil, 'every fix on at the first frame but the two not ready');
+check(said_has('on: state-block guard, faster encoder') and said_has('Once the game is ready: SSE skinning, texture reuse.') and said_has('//xp status'),
+      'load: what is on said, what waits, and where to look');
+frames(30);
+check(on.texpool == nil and not said_has('on now'), 'not ready: no change, nothing more said');
+ready = true;
+said = {};
+frames(120);
+check(on.texpool == true and on.sse == true and said_has('texture reuse on now') and said_has('SSE skinning on now'), 'ready: both on at the next try, and said');
+rawset(N, 'texpool', nil); rawset(N, 'sse', nil);
 
 -- frames: 60 a second
-local function frames(n) for _ = 1, n do clock = clock + 1 / 60; cpu = cpu + 4; events.prerender(); end end
 frames(120);
 local fc = 0; for _, c in ipairs(calls) do if (c == 'frame') then fc = fc + 1; end end
-check(fc == 120, 'each frame told to the DLL (' .. fc .. ')');
+check(fc == 271, 'each frame told to the DLL (' .. fc .. ')');
 cmd('status');
 check((said_has('60 fps') or said_has('61 fps')) and said_has('texture reuse ON: 7 made'), 'status: the frame rate and each fix (' .. tostring(said[1]) .. ')');
 check(said[1] ~= nil and said[1]:find('^%[xiperf%] xiperf ' .. _addon.version:gsub('%.', '%%.') .. ' running, loaded at %d%d:%d%d:%d%d%.$') ~= nil,

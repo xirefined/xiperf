@@ -198,16 +198,35 @@ for _ = 1, 120 * 7 do frame(); end
 local wasoff = not glare_on;
 cmd('/xp bench stop');
 check(wasoff and glare_on and said[#said]:find('stopped', 1, true) ~= nil, 'stopped while off: the fixes on again');
+-- unloaded while the benchmark has the fixes off: none is turned back on from the unload (Ashita runs it on the
+-- thread the command came on, while the game draws); the DLL turns everything off at its next frame
+cmd('/xp bench 40');
+for _ = 1, 120 * 7 do frame(); end
+wasoff = not glare_on;
+cb['unload']();
+check(wasoff and not glare_on and sbguard_on == false, 'unloaded mid-benchmark: no fix turned back on from the unload');
+cmd('/xp bench stop');
+check(said[#said]:find('not running', 1, true) ~= nil, 'the benchmark stopped by the unload');
+cmd('/xp on');   -- (the test goes on with this addon: its fixes back)
 -- /xp update: the check's state, from config\addons\xiperf\update.txt
 cmd('/xp update');
 check(said[#said]:find('Update check off; latest release: v9.0, newer', 1, true) ~= nil, '/xp update says the check\'s state: ' .. said[#said]);
 -- the report has each fix's counts: texture reuse's made, handed back, kept and let go of
 libfake.xiperf_texpool_stats = function (t) t[0] = 1; t[1] = 40; t[2] = 25; t[3] = 30; t[4] = 2; t[5] = 3; t[6] = 0.5; t[8] = 24; end
+-- which thread the stall log samples, against the one seen drawing: said in status and the report
+libfake.xiperf_stats = function (t) for i = 0, 15 do t[i] = 0; end t[10] = 5; t[12] = 7; end
+said = {};
+cmd('/xp status');
+local wl = nil; for _, l in ipairs(said) do if (l:find('samples thread', 1, true)) then wl = l; end end
+check(wl == 'Stall log samples thread 5, NOT the one that draws (7).', 'status: the stall log\'s thread against the one drawing: ' .. tostring(wl));
+libfake.xiperf_stats = function (t) for i = 0, 15 do t[i] = 0; end t[10] = 7; t[11] = 7; t[12] = 7; end
 cmd('/xp report');
 local rf = io.open(tmp .. '/report.txt', 'r');
 local rt = rf and rf:read('*a') or ''; if (rf) then rf:close(); end
 check(rt:find('reuse: on', 1, true) ~= nil and rt:find('reuse counts: 40 made, 25 handed back, 30 kept, 2 let go of, 3 kept now (0.5 of 24 MB)', 1, true) ~= nil,
       'the report has texture reuse\'s counts: ' .. rt);
+check(rt:find('threads: stall log samples thread 7, the one that draws; profile samples thread 7, the one that draws', 1, true) ~= nil,
+      'the report: the threads sampled, and whether they draw');
 check(rt:find('^xiperf %d') ~= nil and rt:find('\nashita: ', 1, true) ~= nil and rt:find('\nd3d8: ', 1, true) ~= nil
       and said[#said]:find('issues', 1, true) ~= nil, 'the report: the suite\'s part (xireport) first, and where to paste it said');
 -- the addons Ashita has loaded, when it can list them (a fresh load of the addon)

@@ -53,11 +53,13 @@ uint8_t* xp_find_sse(uint8_t* b) {
     return rd && CallsTo(b, rd) == 2 ? rd : NULL;
 }
 
-// on 1 / off 0. Returns 1 done (or already as asked), 0 not this FFXiMain build or no table yet, -1 no SSE.
+// on 1 / off 0. Returns 1 done (or already as asked), 0 not this FFXiMain build, -1 no SSE, -2 the table not made yet
+// (the reader found, the game's pointer to its table still 0: a loader that runs addons before the game fills it; the
+// addon tries again later).
 EXPORT int xiperf_sse(void* base, int on) {
     uint8_t* b = base ? (uint8_t*)base : (uint8_t*)GetModuleHandleA("FFXiMain.dll");
     if (!on) {
-        if (g_on && g_flag) *g_flag = g_was;
+        if (g_on && g_flag && *g_flag == 1) *g_flag = g_was;   // (only while it is still xiperf's 1)
         g_on = 0;
         return 1;
     }
@@ -68,7 +70,8 @@ EXPORT int xiperf_sse(void* base, int on) {
     uint8_t* const* tp = *(uint8_t* const* const*)(rd + 1);   // (an address in the image: relocated with it)
     if (IsBadReadPtr(tp, 4)) return 0;
     uint8_t* table = *tp;
-    if (!table || IsBadWritePtr(table + 9, 1)) return 0;
+    if (!table) return -2;
+    if (IsBadWritePtr(table + 9, 1)) return 0;
     if (!cpu_has_sse()) return -1;
     g_flag = table + 9;
     g_was = *g_flag;

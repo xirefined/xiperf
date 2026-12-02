@@ -68,7 +68,10 @@ function X.new(host, N)
     local now = N.now;
 
     -- The actions, shared by the commands and the window: each turns a fix on or off and returns what it says.
+    -- not_ready[key]: its last switch could not be made yet (no Direct3D device, or the game's CPU table not filled),
+    -- as against its code not found: loading tries those again at later frames.
     local act = {};
+    local not_ready = {};
     local at, bench = { running = false }, { running = false };   -- (the addon test, the benchmark)
     A.act, A.at, A.bench = act, at, bench;
     function act.encoder(on)
@@ -88,18 +91,20 @@ function X.new(host, N)
         return ('Texture compression %s for textures made from now on (remembered).'):format(on and 'on' or 'off');
     end
     function act.reuse(on, nosave)
-        if (N.texpool(on) ~= 1) then return 'no Direct3D device yet; nothing changed.'; end
+        not_ready.reuse = N.texpool(on) ~= 1 or nil;
+        if (not_ready.reuse) then return 'no Direct3D device yet; nothing changed.'; end
         st.reuse = on;
         if (nosave) then return ''; end
         local c = read_cfg(); c.reuse = on; save_cfg(c);
         return on and 'Textures reused instead of made anew (remembered).' or 'Textures made anew each time, as the game does (remembered).';
     end
     function act.blocks(on, nosave)
-        if (N.sbguard(on) ~= 1) then return 'no Direct3D device yet; nothing changed.'; end
+        not_ready.blocks = N.sbguard(on) ~= 1 or nil;
+        if (not_ready.blocks) then return 'no Direct3D device yet; nothing changed.'; end
         st.blocks = on;
         if (nosave) then return ''; end
         local c = read_cfg(); c.blocks = on; save_cfg(c);
-        return on and 'State blocks hold what they saved (remembered).' or 'State blocks keep only what the graphics driver keeps, as without xiperf (remembered).';
+        return on and 'State blocks hold what they saved (remembered).' or 'State blocks made from now on keep only what the graphics driver keeps, as without xiperf; what blocks hold now is let go of as each is deleted (remembered).';
     end
     -- The game's CPU priority (2.38): 'normal', 'above' (the default) or 'high', remembered; nosave: for /xp off and on.
     local PRIORITY = { normal = 1, above = 2, high = 3 };
@@ -143,6 +148,8 @@ function X.new(host, N)
     end
     function act.sse(on)
         local r = N.sse(on);
+        not_ready.sse = r == -2 or nil;
+        if (r == -2) then return 'the game has not filled its CPU table yet; nothing changed.'; end
         if (r == 0) then return nope('sse', NOT_KNOWN); end
         if (r == -1) then return nope('sse', 'This CPU has no SSE; nothing changed.'); end
         st.sse = on;
@@ -175,6 +182,7 @@ function X.new(host, N)
             .. (N.priority_held() % 2 == 1 and '; a job fixes it' or '')
             .. (math.floor(N.priority_held() / 4) % 2 == 1 and '; the last change did not take' or ''));
         lines[#lines + 1] = ('address space: %.0f of %.0f MB; long frames: %d'):format(s[5], s[6], N.long_frames());
+        lines[#lines + 1] = ('threads: %s'):format(A.watch_line() or 'the stall log is off');
         -- what each fix has done so far (a test can see it worked: texture reuse kept and handed some back)
         local t = N.texpool_stats(10);
         lines[#lines + 1] = ('reuse counts: %d made, %d handed back, %d kept, %d let go of, %d kept now (%.1f of %.0f MB%s), %d not the game\'s')
@@ -192,6 +200,21 @@ function X.new(host, N)
         lines[#lines + 1] = ('encoder counts: blocks DXT1 %d, DXT3 %d, DXT5 %d; bump maps %d texels'):format(s[0], s[1], s[2], s[8]);
         if (N.device_note) then lines[#lines + 1] = N.device_note(); end
         return lines;
+    end
+    -- which threads the stall log and a profile running sample, against the one seen drawing (the thread that sets
+    -- textures, as the state-block guard's hook sees it): the line /xp status and the report show; nil when neither runs
+    function A.watch_line()
+        local s = N.stats(13);
+        local draw = s[12] or 0;
+        local parts = {};
+        for _, w in ipairs({ { 'stall log', s[10] or 0 }, { 'profile', s[11] or 0 } }) do
+            if (w[2] ~= 0) then
+                parts[#parts + 1] = ('%s samples thread %d%s'):format(w[1], w[2], draw == 0 and '' or
+                    (w[2] == draw and ', the one that draws' or (', NOT the one that draws (%d)'):format(draw)));
+            end
+        end
+        if (#parts == 0) then return nil; end
+        return table.concat(parts, '; ') .. (draw == 0 and ' (which thread draws is seen only while the state-block guard is on)' or '');
     end
     function act.report() return host.report(A.report_lines()); end
     function act.sampler(on, ms)
@@ -495,6 +518,8 @@ function X.new(host, N)
         say(('%d fps; the worst frame in the last 5 s %.0f ms.'):format(fps, worst));
         say(('encoder %s, compression %s; blocks DXT1 %d, DXT3 %d, DXT5 %d in %.1f ms; bump maps %d texels in %.1f ms; address space %.0f of %.0f MB; long frames %d')
             :format(s[4] == 1 and 'ON' or 'off', s[7] == 1 and 'off' or 'ON', s[0], s[1], s[2], s[3], s[8], s[9], s[5], s[6], N.long_frames()));
+        local wl = A.watch_line();
+        if (wl ~= nil) then say(wl:sub(1, 1):upper() .. wl:sub(2) .. '.'); end
         local g = N.glare_stats(6);
         say(('light glare without waiting %s: %d read last frame, %d in all, %d new lights%s'):format(g[0] == 1 and 'ON' or 'off', g[1], g[2], g[5],
             g[3] ~= 0 and (' (last passed on: reason %d, formats %d)'):format(g[3], g[4]) or ''));
@@ -538,15 +563,45 @@ function X.new(host, N)
         end
     end
 
-    -- the DLL loaded: what is remembered switched on, and what did not take said
-    function A.load()
+    -- What loading could not switch yet (not_ready), tried again 1 s on, then 2, 4 ... 64 s after each try; what is
+    -- still not ready then is said. Dropped when that switch is used meanwhile (its command, /xp off or on).
+    local retry = nil;   -- { list = { { key, on, short } }, at = when, gap = s }
+    local function retry_later(key, on, short)
+        retry = retry or { list = {}, gap = 1, at = now() + 1 };
+        retry.list[#retry.list + 1] = { key = key, on = on, short = short };
+    end
+    local function cancel_retry(key)   -- (nil: all)
+        if (retry == nil) then return; end
+        for i = #retry.list, 1, -1 do if (key == nil or retry.list[i].key == key) then table.remove(retry.list, i); end end
+        if (#retry.list == 0) then retry = nil; end
+    end
+    local function retry_now()
+        local left, gap = {}, retry.gap * 2;
+        for _, r in ipairs(retry.list) do
+            local msg = act[r.key](r.on, true);
+            if (st[r.key] == r.on) then say(r.short .. ' on now (the game was not ready for it at load).');
+            elseif (not_ready[r.key] and gap <= 64) then left[#left + 1] = r;
+            else say(r.short .. ': ' .. msg); end
+        end
+        retry = #left > 0 and { list = left, gap = gap, at = now() + gap } or nil;
+    end
+
+    -- the DLL loaded: what is remembered switched on, and what did not take said. at_first_frame: made at the first
+    -- frame instead (Windower holds the game while its load event runs, and each switch waits for a frame on the
+    -- thread that draws; from its startup script the game may not have its device yet either)
+    local load_pending = false;
+    function A.load(at_first_frame)
+        if (at_first_frame) then load_pending = true; return; end
+        load_pending = false;
         st.loaded_at = os.date('%H:%M:%S');   -- (for /xp status)
         remove_old_dlls();
         local c = read_cfg();
-        local said = {};
-        local function try(key, on, short)   -- (what did not take is said, on or off)
+        local said, waiting = {}, {};
+        local function try(key, on, short)   -- (what did not take is said, on or off; what was not ready, tried later)
             local msg = act[key](on);
-            if (st[key] == on) then said[#said + 1] = short; else say(short .. ': ' .. msg); end
+            if (st[key] == on) then said[#said + 1] = short;
+            elseif (not_ready[key]) then waiting[#waiting + 1] = short; retry_later(key, on, short);
+            else say(short .. ': ' .. msg); end
         end
         if (c.blocks) then try('blocks', true, 'state-block guard'); else st.blocks = false; end   -- (first: before the game makes blocks)
         try('encoder', true, 'faster encoder');
@@ -565,15 +620,20 @@ function X.new(host, N)
             if (st.priority ~= c.priority) then say('priority: ' .. msg); elseif (c.priority ~= 'normal') then said[#said + 1] = c.priority .. ' priority'; end
         end
         act.sampler(true, 50);
-        say(('on: %s; stall log over 50 ms. %s'):format(table.concat(said, ', '), host.settings_hint or ''));
+        say(('on: %s; stall log over 50 ms.%s %s'):format(table.concat(said, ', '),
+            #waiting > 0 and (' Once the game is ready: %s.'):format(table.concat(waiting, ', ')) or '', host.settings_hint or ''));
     end
 
     -- later: the DLL's switches handed to the next frame (Ashita: an unload comes on the command's thread, not the
     -- one drawing; the DLL stays loaded and does them at its next Present)
     function A.unload(later)
+        if (load_pending) then load_pending = false; return; end   -- (unloaded before its first frame: nothing on)
         if (at.running) then at.stop(); end   -- (the addon out is loaded back)
-        if (bench.running) then bench.stop(); end
+        -- (a benchmark under way just stops: not bench.stop(), which turns the fixes back on, here on Ashita from the
+        -- thread the unload came on while the game draws, and on Windower a wait each; every fix goes off below anyway)
+        bench.running = false;
         if (later and N.unload_later ~= nil) then N.unload_later(); return; end
+        if (N.unload_now ~= nil) then N.unload_now(); return; end   -- (every switch below in one call, where the DLL has it)
         N.sampler_stop();
         N.profile_unhook();  -- (a profile under way: its hooks out; its thread ends by itself)
         N.uncompressed(false);
@@ -591,8 +651,10 @@ function X.new(host, N)
     -- each frame: the frame boundary for the stall log and the profile, the frame time, the tests' steps, the
     -- profile's end (its summary; said unless the loader shows it: ui_open)
     function A.frame(ui_open)
+        if (load_pending) then A.load(); end
         N.frame();
         local t = now();
+        if (retry ~= nil and t >= retry.at and not bench.running and not at.running) then retry_now(); end
         if (last_t ~= nil) then
             ft_i = ft_i % FT_N + 1; ft_t[ft_i] = t; ft_ms[ft_i] = (t - last_t) * 1000;
             if (ft_n < FT_N) then ft_n = ft_n + 1; end
@@ -616,6 +678,7 @@ function X.new(host, N)
     local ALL_GAME_WAY = { encoder = false, compression = true, reuse = false, blocks = false, glare = false, buffers = false, sse = false, net = false, pads = false };
     function act.all(on)
         if (bench.running or at.running) then return 'Stop the benchmark or the addon test first.'; end
+        cancel_retry();
         if (not on) then
             if (all_was ~= nil) then return 'xiperf is off already (' .. XP .. ' on).'; end
             all_was = { sampler = st.sampler };
@@ -656,7 +719,7 @@ function X.new(host, N)
         elseif (a2 == 'off' or a2 == 'on') then say(act.all(a2 == 'on'));
         elseif (SWITCHES[a2] ~= nil) then
             -- every switch alike: on or off after it, nothing for what it is now, anything else refused
-            if (a3 == 'on' or a3 == 'off') then say(act[a2](a3 == 'on'));
+            if (a3 == 'on' or a3 == 'off') then cancel_retry(a2); say(act[a2](a3 == 'on'));
             elseif (a3 == '') then say(('%s is %s (%s %s on or off).'):format(SWITCHES[a2], st[a2] and 'on' or 'off', XP, a2));
             else say(('%s %s takes on or off, not "%s".'):format(XP, a2, args[3])); end
         elseif (a2 == 'profile') then say(act.profile(args[3]));
