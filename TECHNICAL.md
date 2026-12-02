@@ -757,8 +757,9 @@ decides, so an update notice means something worth installing. A release is made
   `python tools/xiver.py pending` lists what is waiting.
 
 GitHub runs `tools/ci.sh` (the DLL build, the Lua tests, nothing that must not be shared) on every push to main and
-every pull request (`.github/workflows/checks.yml`), and refuses a pull request that sets a version or edits
-`CHANGELOG.md` (`tools/xiver.py pr`).
+every pull request (`.github/workflows/checks.yml`). The last check needs git to read the checkout: where it can't (a
+worktree made on Windows, run from WSL), `ci.sh` says it skipped it, and on GitHub fails. GitHub also refuses a pull
+request that sets a version or edits `CHANGELOG.md` (`tools/xiver.py pr`).
 
 Making one: first `bash build.sh --force` on main with the game (the tests on the game's code, which GitHub's runner
 can't run), and main pushed. Then on GitHub: Actions, **prepare release**, Run workflow on main, with patch or minor
