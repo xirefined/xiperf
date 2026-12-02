@@ -50,9 +50,9 @@ pattern is not there, or is there more than once, the fix changes nothing. Addre
 | `src/profile.c` | `/xiperf profile`, and the game thread's CPU time (`xiperf_thread_ms`) |
 | `src/report.c` | the PC's part of the report (`xiperf_env`) |
 | `src/device.c` | what Windower does not give an addon, found by the DLL itself: the game's device, a clock, the draw distances |
-| `src/later.c` | Ashita's unload, made at the next frame on the thread that draws |
+| `src/later.c` | Ashita's unload, made at the next frame on the thread that draws; every switch off in one call (`xiperf_unload_now`) |
 | `src/chain.c` | xiperf's hooks in the suite's hook chain |
-| `src/util.c` | helpers the other files share (writing over code, telling a return address) |
+| `src/util.c` | helpers the other files share (writing over code, putting it back only while it is still xiperf's, telling a return address) |
 | `src/xi_find.h`, `src/xi_chain.c` | the suite's shared code (from xihdui, by its `tools/suite.py sync`): finding the game's code and device by pattern; the hook chain |
 | `src/windower/` | Windower's build: `lua_module.c` (the DLL as a Lua C module) and `luacore.def` (its `LuaCore.dll` import list) |
 | `addon/xiperf.lua` | Ashita's entry: it loads the DLL and wires up the events and commands |
@@ -90,7 +90,8 @@ drawing then.
 found twice leaves the fix off with nothing written. The addresses in this file are 2026-10-05's, for reading only.
 
 **Invariant:** a fix that comes out leaves the game's code as it was, byte for byte. `tests/test.c` checks this for
-the encoder, no compression, the glare and the model buffers.
+the encoder, no compression, the glare and the model buffers. It puts back only bytes that are still the ones it wrote
+(`xp_unpatch`): another tool's patch made over the same place since is left as it is.
 
 **Invariant:** texture reuse's `Release` hook never calls into the device. Only the game's own `CreateTexture` calls
 get a texture back; every other caller's goes straight through. The device test checks both.
@@ -111,7 +112,7 @@ are `src/xi_find.h`, `src/xi_chain.c`, `addon/xiupdate.lua`, `addon/xireport.lua
 | Part | Default | What changes |
 |---|---|---|
 | Faster DXT encoder | on | D3DX's DXT1, DXT3 and DXT5 block encoders jump to xiperf's: 3-4x faster, lower colour error, same block format and memory |
-| Faster bump maps | on | The height-map to normal-map generator (0x1e0a0) is replaced by an SSE copy giving identical texels, about 5x faster |
+| Faster bump maps | on | The height-map to normal-map generator (0x1e0a0) is replaced by an SSE copy giving identical texels, about 3-4x faster |
 | Compression off | on (remembered; `/xiperf compression on` turns compression back on) | Textures stay uncompressed: no encoding at all, sharper, 4x the memory per texture (2x for 16-bit) |
 | Model buffers without waiting | on | The game's model vertex buffer is locked with DISCARD and refilled from the game's own copy, instead of waiting for the GPU |
 | SSE skinning | on | Sets the game's own "CPU has SSE" flag, which its 2000s detection only sets on Intel CPUs, so characters are skinned with its SSE code instead of x87 |
@@ -184,7 +185,8 @@ of their 103 ms fell in the slow frames, in batches of 5-11 (3-7.5 ms a frame). 
 locks, 9 ms). Nearly all were A8R8G8B8, managed, 6 levels: 128x128, 128x64 and 128x256, about 1 ms each and up to 7
 (DXVK getting fresh memory); 64x64 ones took 0.02 ms.
 
-xiperf hooks the device's CreateTexture and the textures' Release (one vtable entry each, on top of what is there).
+xiperf hooks the device's CreateTexture and the textures' Release (one vtable entry each; CreateTexture placed by the
+suite's rules, under hooks that are to be called first).
 A texture of a kind it keeps (managed, no usage flags, at least 32x32, at most 512 a side) made through the hook is
 noted; when the game lets go of its last reference to it, xiperf keeps it instead (the game is told 0), at most 48
 of a kind and 48 MB in all with compression on, 24 MB with it off (uncompressed textures are 4x the size, and a
@@ -196,8 +198,15 @@ a reference of the device's own, not one the game sees (the game's last Release 
 Windows' Direct3D 8 and with DXVK alike), so the pool's reference keeps it alive whatever the device does. DXVK's
 state blocks hold plain pointers, so a block applied after its texture was freed leaves a stage holding freed memory,
 and a GetTexture there can crash the game. So nothing in the Release calls into the
-device, and the test checks it makes no GetTexture call. Off (`/xiperf reuse off`), the kept ones are let go of
-and every call goes straight through.
+device, and the test checks it makes no GetTexture call. The Release counts through the texture's own `AddRef`
+(its vtable's now), never a copy taken when the hook went in: that copy could be the state-block guard's hook for a
+kind it later gives to vertex buffers (after `/xp blocks off` and on), and the device test runs that sequence. Off
+(`/xiperf reuse off`), the kept ones are let go of and every call goes straight through.
+
+The pool is trimmed (over its budget, or the address space low) only on the game's own CreateTexture calls, on the
+thread that draws, as everything else in it is: another caller may be on another thread, and the pool has no lock.
+A game call with another device than the one the kept textures were made by (the game made its device again) lets
+all of them go first: a texture is never handed to a device it was not made by.
 
 Only the game's own textures are kept and handed back. The hooked CreateTexture is the device's, so every
 caller in the process goes through it: Ashita's fonts and primitives, and other addons (xihdui, ximap), which may not
@@ -257,7 +266,19 @@ the game let go of one binds freed memory. The game can crash that way: in DXVK'
 `SetIndices`, called from its state-block apply with the block's index buffer, whose memory held text by then.
 
 xiperf holds a reference on each texture, vertex buffer and index buffer a block saves, swaps them when the block is
-recaptured, and lets go of them when it is deleted (all of them when the guard is turned off or xiperf unloads).
+recaptured, and lets go of them when it is deleted.
+
+- **Off, unload and reload:** no block is held from then on, but what the blocks alive hold is not let go of all at
+  once: some of it the game has let go of already, and a block applied after it was freed is the crash the guard is
+  for. Each block lets go of its own when it is deleted, as when on (the DLL stays loaded, so its hooks keep working
+  after an unload). The setters come out at once; `DeleteStateBlock`, `Reset` and the kinds' `AddRef` and `Release`
+  after the last block holding anything is deleted. Turned on again before then, the blocks still holding are taken
+  as blocks whose content is not known (what was recaptured meanwhile was not seen). A same-version reload is the same
+  DLL, and goes on with the same table.
+- **Reset:** Direct3D's `Reset` fails while a default-pool resource is alive, and a hold keeps one alive after the
+  game's last `Release`. So before a `Reset` the holds on default-pool objects are let go of (the game must have let
+  go of its own for the `Reset` to work), and those slots of their blocks are not known from then on. Needs a game
+  check: alt-tab out of exclusive full screen with Windows' d3d8 or dgVoodoo2.
 
 - **What a block saves**, without asking the device: the setters (`SetTexture`, `SetStreamSource`, `SetIndices`) are
   hooked and what each binds is mirrored: textures 0-7, streams 0-15, the index buffer. `DrawPrimitiveUP` leaves
@@ -285,8 +306,10 @@ The device test runs each sequence with the guard off first, for the counts that
 It covers a texture and an index buffer saved by a `D3DSBT_ALL` block and a texture saved by a recorded one. In each
 case the game's `Release` (and `AddRef`) count is the same as without the guard. A texture the game let go of stays
 alive while its block lives. Applying the block binds it again where that Direct3D 8 does without the guard (not on
-dgVoodoo2). Off lets go of everything and puts the setters back. It runs on Windows' d3d8, the game's DXVK,
-d3d8to9 and dgVoodoo2 (D3D11 and D3D12).
+dgVoodoo2). Off puts the setters back and keeps what a block alive holds until it is deleted; then the rest of the
+hooks come out. With texture reuse on too, the guard off and on with a vertex buffer held first: a texture's last
+`Release` never calls a vertex buffer's `AddRef`. It runs on Windows' d3d8, the game's DXVK, d3d8to9 and dgVoodoo2
+(D3D11 and D3D12).
 
 ### SSE skinning
 
@@ -298,7 +321,9 @@ SSE2 (byte 0xc). The table is filled at start-up (0xd400): the vendor string fir
 set. So on any AMD CPU the game skins with x87: 31% of the game thread's time in Bastok Markets, a CPU-bound spot
 (92 fps).
 
-xiperf sets byte 9 when CPUID reports SSE, after the game's detection has run (before addons load). Exactly two places
+xiperf sets byte 9 when CPUID reports SSE, after the game's detection has run (before addons load; a loader that runs
+addons before the table is made gets "not ready", and the addon tries again: see [Not ready at load](#ashita-and-windower)).
+Exactly two places
 read it, both through 0xd680: the skinning dispatcher and another vertex routine of the same kind (0x311a0); each then
 takes its own SSE version, as on an Intel CPU. No code is patched; `/xiperf sse off` puts the byte back. The names
 come from xi-on-anything's build metadata (`geometry_parent`, `geometry_feature_sse`, `geometry_rigid`,
@@ -357,6 +382,10 @@ sample.
 addon's Present callback), not the thread the command came on: on Ashita a command could come on a thread that only
 waited (a profile of one, 2026-11-30, was 100% in one wait while the game drew on another).
 
+`/xp status` and the report say which thread the stall log and a running profile sample, and whether it is the one
+seen drawing: the thread that last called `SetTexture`, as the state-block guard's hook sees it (not known while the
+guard is off). `xiperf_stats` gives the three (`out[10]` to `out[12]`).
+
 ### Stall sampler
 
 The addon calls the DLL at every Present, which measures each frame on the game thread. Once a frame has run past
@@ -375,14 +404,16 @@ moved to `stalls.old.log` (replacing the one before) and begun anew.
 
 ## Measured
 
-Synthetic blocks against the game's own D3DX, on the mapped FFXiMain image (`tests/test.c`):
+Synthetic blocks against the game's own D3DX, on the mapped FFXiMain image (`tests/test.c`; the speeds as `bash
+build.sh` measured them on the 2026-11-02 game on 2026-12-01, over its runs at both load addresses: they vary with
+the PC and what else runs, and the test asks for at least 3x for DXT1 and DXT3, 2x for DXT5 and bump maps):
 
 | | Speed vs the game's | Quality |
 |---|---|---|
-| DXT1 | 3.8x faster | colour RMSE 15-33% lower on real-world kinds; transparency exact |
-| DXT3 | 4.2x faster | lower; alpha RMSE 3.36 vs 3.68 |
-| DXT5 | 3.0x faster | alpha RMSE 5.58 vs 4.72 (FFXI does not ask for DXT5) |
-| Bump maps | 4.8x faster | bit-identical texels |
+| DXT1 | 3.0-3.4x faster | colour RMSE 15-33% lower on real-world kinds; transparency exact |
+| DXT3 | 3.2-4.0x faster | lower; alpha RMSE 3.36 vs 3.68 |
+| DXT5 | 2.6-3.2x faster | alpha RMSE 5.58 vs 4.72 (FFXI does not ask for DXT5) |
+| Bump maps | 3.2-4.3x faster | bit-identical texels |
 
 In game, on a Port Bastok zone-in in one session:
 
@@ -417,7 +448,12 @@ Leaving a slot it is not on top of, xiperf walks the chain from the vtable down 
 past it; a hook of a DLL without the protocol ends the walk, and xiperf's then stays as a pass-through. The chain code
 is the suite's shared `src/xi_chain.c` (xihdui's master copy, synced by its `tools/suite.py`; the contract is xihdui's
 `docs/PROTOCOL.md`), included once in `src/chain.c` with its registry of xiperf's hooks; the other files reach it
-through `xp_chain_register` and `xp_chain_unhook`.
+through `xp_chain_register`, `xp_chain_place` and `xp_chain_unhook`.
+
+Going in, xiperf places its hooks on the device (the state-block guard's, texture reuse's `CreateTexture`, a
+profile's) with `xp_chain_place`: on top, or under the hooks there that say they are to be called first (ximap's), as
+xihdui and ximap do. Ashita's unload hook on `Present` (`src/later.c`) is registered and placed the same way, so
+another DLL's walk passes it, and it is spliced out from under a hook of the suite that went over it.
 
 Every hook is put in and taken out on the game thread, so xiperf never changes a chain while another addon does. A
 profile's timing hooks are taken out at the first frame after its run.
@@ -482,14 +518,14 @@ Every command also answers to `/xp`, the short form: `/xp` opens the window, `/x
 | Command | Effect |
 |---|---|
 | `/xiperf` | The settings window |
-| `/xiperf status` | Status: first the build running and when it loaded (`xiperf 2.51.4 running, loaded at 10:41:07.`), then blocks encoded per format, time spent, bump-map texels, address space, long frames logged |
+| `/xiperf status` | Status: first the build running and when it loaded (`xiperf 2.51.4 running, loaded at 10:41:07.`), then blocks encoded per format, time spent, bump-map texels, address space, long frames logged, and which thread the stall log (and a profile running) samples, and whether it is the one that draws |
 | `/xiperf report` | What a bug report needs, to `report.txt` and the clipboard (see [The report](#the-report)) |
-| `/xiperf bench [s]`, `/xiperf bench stop` | The fixes on against off in the same scene, every 5 s for s seconds (default 60; see [The benchmark](#the-benchmark)) |
+| `/xiperf bench [s]`, `/xiperf bench stop` | The fixes on against off in the same scene, every 5 s for s seconds (default 60, 20 to 600, rounded to a multiple of 10; see [The benchmark](#the-benchmark)) |
 | `/xiperf off`, `/xiperf on` | All of xiperf off (every fix the game's way, the stall log stopped; `xiperf.cfg` untouched), or back as it was before |
 | `/xiperf encoder off`, `/xiperf encoder on` | Remove or restore the faster encoder and bump maps |
 | `/xiperf <switch>` | Any of the switches below with no `on` or `off`: says whether it is on |
 | `/xiperf compression off`, `/xiperf compression on` | Texture compression off (the default) or on, for textures created from now on; remembered in `xiperf.cfg` |
-| `/xiperf sample [ms]`, `/xiperf sample off` | Log frames longer than `ms` (50 at load; without a number, the last one set), or stop logging |
+| `/xiperf sample [ms]`, `/xiperf sample off` | Log frames longer than `ms` (5 to 10000; 50 at load; without a number, the last one set), or stop logging |
 | `/xiperf glare off`, `/xiperf glare on` | The light glare read back the game's way (waiting for the GPU), or without waiting (the default); not remembered |
 | `/xiperf buffers off`, `/xiperf buffers on` | The model vertex buffer locked the game's way (waiting), or without waiting (the default); not remembered |
 | `/xiperf sse off`, `/xiperf sse on` | Characters skinned with the game's x87 code, or its SSE code (the default); not remembered |
@@ -497,9 +533,9 @@ Every command also answers to `/xp`, the short form: `/xp` opens the window, `/x
 | `/xiperf net off`, `/xiperf net on` | The network adapters' table asked of Windows each time, or from xiperf's copy (the default); not remembered |
 | `/xiperf reuse off`, `/xiperf reuse on` | Texture reuse off or on (the default); remembered in `xiperf.cfg` |
 | `/xiperf priority normal`, `above`, `high` | The game's CPU priority class (above normal by default); remembered in `xiperf.cfg`. No word after it: which it is (see [CPU priority](#cpu-priority)) |
-| `/xiperf blocks off`, `/xiperf blocks on` | The state-block guard off or on (the default); remembered in `xiperf.cfg` |
+| `/xiperf blocks off`, `/xiperf blocks on` | The state-block guard off or on (the default); remembered in `xiperf.cfg`. Off holds no new block; what blocks hold then is let go of as each is deleted |
 | `/xiperf addons [s] [names]`, `/xiperf addons stop` | The addon test: three pairs with and without each addon, s seconds each (default 5); what it costs per frame |
-| `/xiperf profile [s]` | Where the game's time goes over `s` seconds (default 30), to `profile_<time>.txt` |
+| `/xiperf profile [s]` | Where the game's time goes over `s` seconds (default 30, 1 to 60), to `profile_<time>.txt` |
 | `/xiperf mark <label>` | A timestamped label (with the draw distances) in `marks.log`, for settings sweeps |
 
 `tools/sweep.py <marks.log> <truefps frames folder>` matches TrueFPS frame captures (`/truefps frames save`) to the
@@ -552,7 +588,13 @@ the function, and check it is found once (`xi_find`; a byte-pattern search over 
   call and comes off after it. When another hook went over it meanwhile, it is left in, passing through, and never put
   in twice. With no frame in 300 ms the call is made on the Lua thread: then nothing is drawing (Windower holds the game
   while it loads or unloads an addon). `thread_ms` on the render thread is what lets the addon test and the benchmark
-  measure the game thread on Windower; on the Lua thread they read about 0.
+  measure the game thread on Windower; on the Lua thread they read about 0. So loading switches nothing in the load
+  event: the fixes go on at the first `prerender` after it (`A.load(true)`), when the game draws again.
+- **Not ready at load:** a switch that needs something the game makes at start-up and does not have yet says "not
+  ready" rather than "not found": texture reuse and the state-block guard without a Direct3D device, SSE skinning
+  before the game has made its CPU table (`xiperf_sse` returns -2). Loading tries those again 1 s later, then after
+  2, 4 ... 64 s more, says each that goes on, and says what is still not ready after that. Using that switch (its
+  command, `/xp off` or `on`) drops its retry.
 - **The render thread** (Ashita): Ashita runs an addon's load, unload and commands on the thread the command came on,
   while another thread draws (2026-11-30: a profile asked for from thread 42716, the game drawing on 35420; the
   profile's report says which asked and which draws). Its `d3d_present` event comes on the thread that draws, so the

@@ -18,7 +18,8 @@ checks GitHub once a day for a newer version
 - **No hitch every second and a half with the gamepad unplugged.** While the gamepad set in the game's
   settings is unplugged or off, the game looks for it every 1.5 s. On Windower each look froze the game for 0.1 to
   0.4 s.
-- **A fix for a rare crash** with DXVK on zone changes.
+- **A fix for a rare crash** with DXVK on zone changes, on Ashita (for the graphics states the game saves after xiperf
+  loads; on Windower the game saves none then, so there is nothing for it to keep).
 - **A benchmark** (`/xp bench`) that shows what xiperf does on your PC: a minute of the same scene, with the fixes on
   and off in turn.
 - **A settings window** (`/xp`, on Ashita): every fix on or off, with a short explanation, and a live frame-rate
@@ -29,7 +30,7 @@ checks GitHub once a day for a newer version
 - [Ashita v4](https://www.ashitaxi.com/) or [Windower 4](https://www.windower.net/). Nothing else.
 - Tested with the game's own graphics (Direct3D 8) and with the replacements players use for it: DXVK, d3d8to9 and
   dgVoodoo2.
-- Windows. Linux and Wine: untested.
+- Windows. Linux and Wine: untested. The gamepad fix needs Windows 8 or later (before that it says so and stays off).
 - Like every addon that changes the game, it's outside Square Enix's terms of service: use it at your own risk.
   Private servers have their own rules for addons, so check yours first.
 
@@ -136,7 +137,7 @@ Every command: [docs/commands.md](docs/commands.md).
 ## Uninstall
 
 1. Type `/addon unload xiperf` (Windower: `//lua unload xiperf`).
-2. Delete `addons\xiperf`. Your settings go with it.
+2. Close the game, then delete `addons\xiperf`: its DLL stays in use until the game closes. Your settings go with it.
 3. Remove its line from your Ashita script (Windower: `scripts\init.txt`).
 4. Optional, on Ashita: delete `config\addons\xiperf` too. It holds the update check's on/off and its last answer.
 

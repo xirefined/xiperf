@@ -12,7 +12,7 @@ isn't `on` or `off`, is refused. Back to the [README](../README.md).
 | `/xp` | Opens the settings window |
 | `/xp off` | Turns all of xiperf off for now: every fix and the stall log, so the game runs as without it. Your remembered settings stay as they are |
 | `/xp on` | Puts back what `/xp off` turned off |
-| `/xp status` | Says the build running and when it loaded (`xiperf 2.51.4 running, loaded at 10:41:07.`), then which fixes are on and what each has done, in the chat log |
+| `/xp status` | Says the build running and when it loaded (`xiperf 2.51.4 running, loaded at 10:41:07.`), then which fixes are on and what each has done, and which thread the stall log samples (and whether it's the one that draws), in the chat log |
 | `/xp update` | Says whether the daily check for a newer release is on, and the latest release. `/xp update on` or `off` switches the check; `/xp update now` checks again at once |
 | `/xp priority normal`, `above` or `high` | The game's share of the CPU when other programs are busy (remembered; above normal by default). Above normal runs the game before other programs; high also before much of Windows, for when you are playing. `/xp priority` alone says which it is |
 | `/xp report` | Copies a bug report to the clipboard and saves it as `report.txt` in the addon folder: your versions, graphics setup, each fix's state and what each has done (no paths or names) |
@@ -26,7 +26,7 @@ state-block guard are remembered; the others come back on when xiperf loads.
 |---|---|
 | `/xp compression on` or `off` | Texture compression: on gives fewer small hitches and softer textures; off (the default) gives sharper textures and shorter loading freezes, and uses more memory. Changes the textures loaded from then on |
 | `/xp reuse on` or `off` | Reuse textures the game has finished with, instead of making new ones (fewer hitches walking) |
-| `/xp blocks on` or `off` | The state-block guard: keeps the textures and buffers the game's saved graphics states point to until the game is done with them (with DXVK, the game could otherwise crash, rarely, on a zone change) |
+| `/xp blocks on` or `off` | The state-block guard, on Ashita: keeps the textures and buffers the game's saved graphics states point to until the game is done with them (with DXVK, the game could otherwise crash, rarely, on a zone change). It covers the states the game saves after xiperf loads; on Windower the game saves none then. Off keeps no new ones, and lets go of what it keeps as the game deletes each state |
 | `/xp glare on` or `off` | Street lamps' glare without waiting on the graphics card (towns full of lamps) |
 | `/xp buffers on` or `off` | Character and object models without waiting on the graphics card |
 | `/xp sse on` or `off` | The game's faster code for moving characters, on AMD processors too |
@@ -38,12 +38,12 @@ state-block guard are remembered; the others come back on when xiperf loads.
 
 | Command | What it does |
 |---|---|
-| `/xp bench [seconds]` | Compares the game with xiperf's fixes on and off, switching every 5 seconds (60 seconds by default). Stand somewhere busy and do the same thing throughout. The result is in the chat log, the window and `bench_<time>.txt` |
+| `/xp bench [seconds]` | Compares the game with xiperf's fixes on and off, switching every 5 seconds (60 seconds by default, 20 to 600, rounded to a multiple of 10). Stand somewhere busy and do the same thing throughout. The result is in the chat log, the window and `bench_<time>.txt` |
 | `/xp bench stop` | Stops the benchmark; the fixes come back on |
-| `/xp profile [seconds]` | Records where the game's time goes (30 seconds by default), to `profile_<time>.txt` |
+| `/xp profile [seconds]` | Records where the game's time goes (30 seconds by default, 1 to 60), to `profile_<time>.txt` |
 | `/xp addons [seconds] [names]` | Measures what each of your other addons costs, by unloading each in turn and loading it back. Stand still somewhere busy |
 | `/xp addons stop` | Stops the addon test; the addon that is out is loaded back |
-| `/xp sample [ms]` or `off` | Logs every frame longer than `ms` (50 by default) to `stalls.log`, with what the game was doing; on at load |
+| `/xp sample [ms]` or `off` | Logs every frame longer than `ms` (5 to 10000) to `stalls.log`, with what the game was doing. On at load, at 50 ms; without a number, the last one set |
 | `/xp mark <label>` | Writes a timestamped label to `marks.log`, for comparing settings |
 
 How each fix works: [TECHNICAL.md](../TECHNICAL.md).
