@@ -1,0 +1,1 @@
+- When xiperf's DLL is missing, xiperf says to extract the zip into the Ashita or Windower folder (extracting it into the addon folder, as it said before, put the files one folder too deep).
