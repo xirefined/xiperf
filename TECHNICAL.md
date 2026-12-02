@@ -408,7 +408,9 @@ moved to `stalls.old.log` (replacing the one before) and begun anew.
 
 Synthetic blocks against the game's own D3DX, on the mapped FFXiMain image (`tests/test.c`; the speeds as `bash
 build.sh` measured them on the 2026-11-02 game on 2026-12-01, over its runs at both load addresses: they vary with
-the PC and what else runs, and the test asks for at least 3x for DXT1 and DXT3, 2x for DXT5 and bump maps):
+the PC and what else runs, and the test asks for at least 3x for DXT1 and DXT3, 2x for DXT5 and bump maps; a run
+under its bar is timed again, up to 3 runs, the best kept and the output saying so, as a busy PC slows one run more
+than another):
 
 | | Speed vs the game's | Quality |
 |---|---|---|
