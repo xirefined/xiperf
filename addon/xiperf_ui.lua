@@ -45,7 +45,7 @@ local function colored(imgui, c, t) imgui.TextColored(c, esc(t)); end
 local function head(imgui, name) imgui.Spacing(); colored(imgui, HEAD, name); imgui.Separator(); imgui.Spacing(); end
 local function note(imgui, t) imgui.PushTextWrapPos(0); imgui.TextDisabled(esc(t)); imgui.PopTextWrapPos(); end
 
-local NOT_THIS_BUILD = 'Its code was not found in this FFXiMain.dll (a game update changed it).';
+local NOT_THIS_BUILD = 'Its code isn\'t in this game version: an update changed it.';   -- (the words /xp status uses)
 
 -- a switch: key in env.st (on or off), env.known[key] false greys it with the reason
 local function switch(imgui, env, key, label, t)

@@ -12,7 +12,9 @@ isn't `on` or `off`, is refused. Back to the [README](../README.md).
 | `/xp` | Opens the settings window |
 | `/xp off` | Turns all of xiperf off for now: every fix and the stall log, so the game runs as without it. Your remembered settings stay as they are |
 | `/xp on` | Puts back what `/xp off` turned off |
-| `/xp status` | Says the build running and when it loaded (`xiperf 2.50 running, loaded at 10:41:07.`), then which fixes are on and what each has done, and which thread the stall log samples (and whether it's the one that draws), in the chat log |
+| `/xp status` | Says in the chat log the build running and when it loaded (`xiperf 2.50 running, loaded at 10:41:07.`), then in a few short lines: the frame rate and the worst frame, which fixes are on and off, the CPU priority and the stall log, and anything not working, with why |
+| `/xp status all` | The same first line, then everything for a bug report: what each fix has done, the encoder's times, the address space, and which thread the stall log samples (and whether it's the one that draws). The report has these too |
+| `/xp help` | The main commands in one line, and where this list is. A word xiperf doesn't know says the same |
 | `/xp update` | Says whether the daily check for a newer release is on, and the latest release. `/xp update on` or `off` switches the check; `/xp update now` checks again at once |
 | `/xp priority normal`, `above` or `high` | The game's share of the CPU when other programs are busy (remembered; above normal by default). Above normal runs the game before other programs; high also before much of Windows, for when you are playing. `/xp priority` alone says which it is |
 | `/xp report` | Copies a bug report to the clipboard and saves it as `report.txt` in the addon folder: your versions, graphics setup, each fix's state and what each has done (no paths or names) |
@@ -38,10 +40,10 @@ state-block guard are remembered; the others come back on when xiperf loads.
 
 | Command | What it does |
 |---|---|
-| `/xp bench [seconds]` | Compares the game with xiperf's fixes on and off, switching every 5 seconds (60 seconds by default, 20 to 600, rounded to a multiple of 10). Stand somewhere busy and do the same thing throughout. The result is in the chat log, the window and `bench_<time>.txt` |
+| `/xp bench [seconds]` | Compares the game with xiperf's fixes on and off, switching every 5 seconds (60 seconds by default, 20 to 600, rounded to a multiple of 10). Stand somewhere busy and do the same thing throughout. The chat log says the difference in one line; every number is in the window and `bench_<time>.txt` |
 | `/xp bench stop` | Stops the benchmark; the fixes come back on |
-| `/xp profile [seconds]` | Records where the game's time goes (30 seconds by default, 1 to 60), to `profile_<time>.txt` |
-| `/xp addons [seconds] [names]` | Measures what each of your other addons costs, by unloading each in turn and loading it back. Stand still somewhere busy |
+| `/xp profile [seconds]` | Records where the game's time goes (30 seconds by default, 1 to 60), to `profile_<time>.txt`. The chat log says the frame rate, the median and the worst frame; the window's Profile tab has a summary |
+| `/xp addons [seconds] [names]` | Measures what each of your other addons costs, by unloading each in turn and loading it back. Stand still somewhere busy. The chat log names the three that cost the most; every addon is in `addons_<time>.txt` |
 | `/xp addons stop` | Stops the addon test; the addon that is out is loaded back |
 | `/xp sample [ms]` or `off` | Logs every frame longer than `ms` (5 to 10000) to `stalls.log`, with what the game was doing. On at load, at 50 ms; without a number, the last one set |
 | `/xp mark <label>` | Writes a timestamped label to `marks.log`, for comparing settings |

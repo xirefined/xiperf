@@ -43,7 +43,7 @@ checks GitHub once a day for a newer version
 2. Extract it into your Ashita folder, the one with `ashita-cli.exe` in it (on HorizonXI: `HorizonXI\Game`). The files
    land in `addons\xiperf`.
 3. In game, type `/addon load xiperf`.
-4. Check it works: `/xp status` lists the fixes that are on, and what each has done.
+4. Check it works: `/xp status` lists the fixes that are on, and anything not working.
 
 Optional: to load it every time, add `/addon load xiperf` to your Ashita script. That's the `.txt` file in Ashita's
 `scripts` folder that your launcher profile runs (often `default.txt`). To load the whole suite, see
@@ -54,7 +54,7 @@ Optional: to load it every time, add `/addon load xiperf` to your Ashita script.
 1. Download `xiperf-<version>-windower.zip` from [Releases](https://github.com/xirefined/xiperf/releases).
 2. Extract it into your Windower folder, the one with `Windower.exe` in it. The files land in `addons\xiperf`.
 3. In game, type `//lua load xiperf`.
-4. Check it works: `//xp status` lists the fixes that are on, and what each has done.
+4. Check it works: `//xp status` lists the fixes that are on, and anything not working.
 
 Optional: to load it every time, add `lua load xiperf` to `Windower\scripts\init.txt`.
 
@@ -74,7 +74,7 @@ Type `/xiperf` or `/xp` on Ashita, `//xiperf` or `//xp` on Windower.
 | Command | What it does |
 |---|---|
 | `/xp` | Opens the settings window (Ashita) |
-| `/xp status` | Says the build running and when it loaded, then lists which fixes are on and what each has done |
+| `/xp status` | Says the build running and when it loaded, the frame rate, which fixes are on, and anything not working. `/xp status all` adds what each fix has done |
 | `/xp off`, `/xp on` | Turns all of xiperf off for now (the game as without it), then back on as it was |
 | `/xp priority normal`, `above` or `high` | Sets the game's share of the CPU when other programs are busy |
 | `/xp bench` | Compares the game with the fixes on and off, for a minute |
@@ -127,9 +127,9 @@ Every command: [docs/commands.md](docs/commands.md).
 - **"`xiperf-<version>.dll` is missing"** (on Windower, `xiperf-<version>-windower.dll`): the zip was only partly
   extracted, or your antivirus removed the DLL. Extract the whole zip into your Ashita or Windower folder again. It puts
   the DLL in `addons\xiperf`, beside `xiperf.lua`. Then reload.
-- **"... could not be loaded":** your antivirus may have quarantined or blocked the DLL. Restore it, add an exception
+- **"... couldn't be loaded":** your antivirus may have quarantined or blocked the DLL. Restore it, add an exception
   for `addons\xiperf`, then reload.
-- **After a game update, a fix says it did not take:** that fix stays off and the game runs as it would without it,
+- **After a game update, xiperf says "Not working: light glare" (or another fix):** `/xp status` says why. That fix stays off and the game runs as it would without it,
   until a new xiperf release. Most updates don't stop xiperf, since each fix finds the code it needs wherever an
   update moves it. Please report it (below).
 - **Running out of memory in crowded areas:** turn texture compression on (`/xp compression on`).
