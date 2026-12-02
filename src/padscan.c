@@ -21,6 +21,7 @@
 
 #define EXPORT __declspec(dllexport)
 int xp_write(void* at, const void* b, int n);         // util.c
+int xp_unpatch(void* at, const void* orig, const void* mine, int n);
 
 // the timer: mov ecx,[ebx+da4]; inc ecx; mov eax,ecx; mov [ebx+da4],ecx; cmp eax,5a; jle +11; mov ecx,ebx;
 // mov dword [ebx+da4],0; call <detection>
@@ -81,7 +82,8 @@ EXPORT int xiperf_pads(void* base, int on) {
     uint8_t* b = base ? (uint8_t*)base : (uint8_t*)GetModuleHandleA("FFXiMain.dll");
     if (!on) {
         if (!g_on) return 1;
-        xp_write(g_call + 1, &g_rel, 4);
+        int32_t mine = (int32_t)((uint8_t*)pad_tick - (g_call + 5));
+        xp_unpatch(g_call + 1, &g_rel, &mine, 4);   // (only while the call is still xiperf's)
         if (g_note && g_unreg) g_unreg(g_note);
         g_note = NULL; g_on = 0;
         return 1;

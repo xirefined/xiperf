@@ -57,13 +57,15 @@ EXPORT __attribute__((naked)) void xiperf_vb_lock(void) {
 }
 
 int xp_write(void* at, const void* b, int n);   // util.c
+int xp_unpatch(void* at, const void* orig, const void* mine, int n);
+static uint8_t g_vmine[11];                  // what xiperf wrote at the lock
 #define Patch xp_write
 // on 1 / off 0. Returns 1 done, 0 not this FFXiMain build (nothing changed). Called on the game thread, the only one
 // that runs this function of the game's.
 EXPORT int xiperf_vb(void* base, int on) {
     uint8_t* b = base ? (uint8_t*)base : (uint8_t*)GetModuleHandleA("FFXiMain.dll");
     if (!on) {
-        if (g_on && g_vsite) Patch(g_vsite, kOrig, 11);
+        if (g_on && g_vsite) xp_unpatch(g_vsite, kOrig, g_vmine, 11);   // (only while it is still xiperf's call)
         g_on = 0;
         return 1;
     }
@@ -77,6 +79,7 @@ EXPORT int xiperf_vb(void* base, int on) {
     int32_t rel = (int32_t)((uint8_t*)xiperf_vb_lock - (at + 11));
     memcpy(c + 7, &rel, 4);
     g_vsite = at;
+    memcpy(g_vmine, c, 11);
     Patch(at, c, 11);
     g_on = 1;
     return 1;

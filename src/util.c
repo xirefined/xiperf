@@ -1,6 +1,8 @@
 // xiperf: helpers the other files share.
 //   xp_write(at, bytes, n)     n bytes written over code or a vtable entry (made writable for the write, then put
 //                              back as it was; the instruction cache flushed). 1 done, 0 not writable.
+//   xp_unpatch(at, orig, mine, n)   n bytes put back to orig, only while they are still mine (what xiperf wrote):
+//                              another tool's patch made over the site since is left as it is. 1 put back, 0 not.
 //   xp_looks_like_return(v)    v (a value on a stack) points just past a call instruction: a return address. The
 //                              7 bytes before it must be readable (checked).
 // (Finding the game's code is the suite's shared xi_find.h.)
@@ -15,6 +17,11 @@ int xp_write(void* at, const void* b, int n) {
     VirtualProtect(at, n, old, &old);
     FlushInstructionCache(GetCurrentProcess(), at, n);
     return 1;
+}
+
+int xp_unpatch(void* at, const void* orig, const void* mine, int n) {
+    if (memcmp(at, mine, n) != 0) return 0;
+    return xp_write(at, orig, n);
 }
 
 int xp_looks_like_return(uint32_t v) {

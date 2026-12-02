@@ -158,6 +158,14 @@ static HRESULT VbLockAs(const VbArgs* a) {
 // build\wrappers\<name>)
 // the device's GetTexture, counted (put in its vtable around a Release)
 static void* g_gettex_next;
+// (the guard and reuse together: a vertex buffer's AddRef that counts the calls it gets with a texture)
+static void* g_vbadd_next; static void* g_vbadd_watch; static int g_vbadd_wrong;
+static ULONG __stdcall CountVbAddRef(void* o) { if (o == g_vbadd_watch) g_vbadd_wrong++; return ((ULONG(__stdcall*)(void*))g_vbadd_next)(o); }
+// whether code is xiperf's (in the DLL m)
+static int InModule(void* p, HMODULE m) {
+    HMODULE h = NULL;
+    return GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)p, &h) && h == m;
+}
 static int g_gettex_calls;
 static HRESULT __stdcall CountGetTexture(IDirect3DDevice8* dev, DWORD s, IDirect3DBaseTexture8** out) {
     g_gettex_calls++;
@@ -531,6 +539,8 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         void** dvt = *(void***)dev;
         int st_slot = (int)(offsetof(IDirect3DDevice8Vtbl, SetTexture) / sizeof(void*));
         void* settex0 = dvt[st_slot];
+        int del_slot = (int)(offsetof(IDirect3DDevice8Vtbl, DeleteStateBlock) / sizeof(void*));
+        void* del0 = dvt[del_slot];
         double ss[12] = { 0 };
         // a texture saved by a D3DSBT_ALL block, unbound, let go of by the game: Release's count, AddRef's before it
         #define SB_TEX_SEQ(apply, rel, add) do { IDirect3DTexture8* t_ = NULL; DWORD k_ = 0; rel = add = 99; \
@@ -641,11 +651,64 @@ static int GlareTest(unsigned char* base, HMODULE m) {
             if (back) IDirect3DBaseTexture8_Release(back);
             GCHECK((back == (IDirect3DBaseTexture8*)ht) == rebinds, "state blocks: applied, the block binds it %s, as without the guard", rebinds ? "again" : "not (this Direct3D 8 does not)");
             IDirect3DDevice8_SetTexture(dev, 0, NULL);
-            // off with a block still alive: what it held let go of
+            // off with a block still alive: the setters back, but what it holds kept until it is deleted (the game has
+            // let go of the texture: let go of here, a block applied after would bind freed memory on DXVK)
+            void** htvt = *(void***)ht;
             GCHECK(sbg(dev, 0) == 1, "state blocks: guard off");
             sbs(ss);
-            GCHECK(ss[0] == 0 && ss[1] == 0 && ss[2] == 0 && dvt[st_slot] == settex0, "state blocks: off, everything held let go of and the setters back (%g held)", ss[2]);
+            D3DSURFACE_DESC od = { 0 };
+            HRESULT oh = IDirect3DTexture8_GetLevelDesc(ht, 0, &od);
+            GCHECK(ss[0] == 0 && ss[1] == 1 && ss[2] >= 1 && SUCCEEDED(oh) && od.Width == 64 && dvt[st_slot] == settex0 && dvt[del_slot] != del0,
+                   "state blocks: off, the setters back; the block alive keeps what it holds until it is deleted (%g held)", ss[2]);
             IDirect3DDevice8_DeleteStateBlock(dev, hk);
+            sbs(ss);
+            GCHECK(ss[1] == 0 && ss[2] == 0 && dvt[del_slot] == del0 && !InModule(htvt[1], m) && !InModule(htvt[2], m),
+                   "state blocks: that block deleted, what it held let go of, and the guard's last hooks out (%g held)", ss[2]);
+        }
+        // the guard and texture reuse together, the guard off and on between (the guard hooks the textures' AddRef
+        // first, reuse their Release after it; then the guard's kind for textures goes to vertex buffers): reuse's
+        // Release must count through the texture's own AddRef, never call a vertex buffer's on a texture
+        {
+            typedef int (*PoolFn)(void*, int);
+            typedef void (*PStatsFn)(double*);
+            PoolFn pool = (PoolFn)GetProcAddress(m, "xiperf_texpool");
+            PStatsFn pst = (PStatsFn)GetProcAddress(m, "xiperf_texpool_stats");
+            IDirect3DTexture8 *t0 = NULL, *t1 = NULL; IDirect3DVertexBuffer8* vb = NULL; DWORD k0 = 0, k2 = 0;
+            double ps[10] = { 0 }, kept0 = 0;
+            for (int s = 0; s < 8; s++) IDirect3DDevice8_SetTexture(dev, s, NULL);
+            IDirect3DDevice8_SetStreamSource(dev, 0, NULL, 0);
+            sbg(dev, 1);
+            IDirect3DDevice8_CreateTexture(dev, 64, 64, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t0);
+            IDirect3DDevice8_CreateVertexBuffer(dev, 256, 0, 0, D3DPOOL_MANAGED, &vb);
+            if (pool && pst && t0 && vb) {
+                IDirect3DDevice8_SetTexture(dev, 0, (IDirect3DBaseTexture8*)t0);
+                IDirect3DDevice8_CreateStateBlock(dev, D3DSBT_ALL, &k0);   // (the guard's first kind: textures)
+                IDirect3DDevice8_SetTexture(dev, 0, NULL);
+                IDirect3DDevice8_DeleteStateBlock(dev, k0);
+                IDirect3DTexture8_Release(t0);
+                pool(dev, 1);
+                IDirect3DDevice8_CreateTexture(dev, 128, 128, 6, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t1);   // (reuse's Release hooked)
+                sbg(dev, 0);
+                void** vvt = *(void***)vb;
+                DWORD op;
+                int counting = VirtualProtect(&vvt[1], sizeof(void*), PAGE_READWRITE, &op);
+                if (counting) { g_vbadd_next = vvt[1]; vvt[1] = (void*)CountVbAddRef; g_vbadd_watch = t1; }
+                sbg(dev, 1);
+                IDirect3DDevice8_SetStreamSource(dev, 0, vb, 16);
+                IDirect3DDevice8_CreateStateBlock(dev, D3DSBT_ALL, &k2);   // (the guard's first kind now: vertex buffers)
+                IDirect3DDevice8_SetStreamSource(dev, 0, NULL, 0);
+                pst(ps); kept0 = ps[3];
+                ULONG r1 = t1 ? IDirect3DTexture8_Release(t1) : 99;
+                pst(ps);
+                GCHECK(counting && t1 && r1 == 0 && g_vbadd_wrong == 0 && ps[3] == kept0 + 1,
+                       "guard and reuse: after the guard off and on, a texture let go of is counted by its own AddRef (%d calls of a vertex buffer's), and kept", g_vbadd_wrong);
+                IDirect3DDevice8_DeleteStateBlock(dev, k2);
+                sbg(dev, 0);
+                if (counting) { if (vvt[1] == (void*)CountVbAddRef) vvt[1] = g_vbadd_next; VirtualProtect(&vvt[1], sizeof(void*), op, &op); }
+                pool(dev, 0);
+            }
+            sbg(dev, 0);
+            if (vb) IDirect3DVertexBuffer8_Release(vb);
         }
         #undef SB_TEX_SEQ
         #undef SB_IB_SEQ
@@ -958,7 +1021,9 @@ int main(int argc, char** argv) {
         CHECK(r == 1 && table[9] == 1 && ss[0] == 1 && ss[1] == 0, "sse: the game's SSE flag set in its CPU table (%d, byte %d)", r, table[9]);
         CHECK(sse(base, 0) == 1 && table[9] == 0, "sse off: the flag back as it was");
         *tp = 0;
-        CHECK(sse(base, 1) == 0, "sse: no table yet (the game not started): nothing done");
+        r = sse(base, 1);
+        sst(ss);
+        CHECK(r == -2 && ss[0] == 0, "sse: no table yet (the game not started): -2 (the addon tries again later), nothing done");
         *tp = was;
     }
     // the gamepad search: the timer's call (0x7465) goes to xiperf, which runs the game's search the first time and

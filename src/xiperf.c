@@ -549,7 +549,12 @@ EXPORT int xiperf_uncompressed(void* base, int on) {
 
 // out[0..2] blocks DXT1/DXT3/DXT5, out[3] total ms spent encoding, out[4] encoder installed,
 // out[5] MB of the process's address space in use, out[6] MB total, out[7] uncompressed mode,
-// out[8] bump-map texels made, out[9] ms spent on them (pass at least 10 doubles).
+// out[8] bump-map texels made, out[9] ms spent on them; out[10] the thread the stall log samples (0: off), out[11] the
+// one a profile running samples (0: none), out[12] the one last seen setting a texture, the one that draws (0: not
+// seen: the state-block guard's hook sees it) (pass at least 13 doubles).
+DWORD profile_tid(void);   // profile.c
+DWORD sampler_tid(void);   // (below)
+DWORD sb_draw_tid(void);   // sbguard.c
 EXPORT void xiperf_stats(double* out) {
     LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);
@@ -564,6 +569,9 @@ EXPORT void xiperf_stats(double* out) {
     out[7] = g_uncompressed;
     out[8] = (double)g_bumpTexels;
     out[9] = (double)g_bumpTicks * 1000.0 / (double)f.QuadPart;
+    out[10] = (double)sampler_tid();
+    out[11] = (double)profile_tid();
+    out[12] = (double)sb_draw_tid();
 }
 
 // ---- stall sampler ----
@@ -719,9 +727,11 @@ static void FindD3dCallers(void) {
         // started elsewhere and are calling into Direct3D now count
         const int ownThread = (start >= g_d3d8Lo && start < g_d3d8Hi) || (start >= g_d3d9Lo && start < g_d3d9Hi);
         if (w->n && !ownThread && InD3D(&w->s[0])) {
-            char nm[96];
+            char nm[96], full[160];
             Name(start, nm);
-            wsprintfA(w->name, "thread %lu (started at %s)", (unsigned long)te.th32ThreadID, nm);
+            // (made whole, then cut to the name's room: a long module name ran past it into the sample count)
+            wsprintfA(full, "thread %lu (started at %s)", (unsigned long)te.th32ThreadID, nm);
+            lstrcpynA(w->name, full, sizeof w->name);
             g_nwatch++;
         } else {
             CloseHandle(h);
@@ -908,7 +918,11 @@ EXPORT int xiperf_sampler_start(const char* logPath, int thresholdMs) {
     FindDxvkThreads();
     HMODULE self;
     GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)&xiperf_sampler_start, &self);
-    xiperf_frame();
+    // the frame under way measured from now (not xiperf_frame: a second glare read-back in this frame, and a frame of
+    // nearly 0 ms logged)
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    g_frameStart = t.QuadPart;
     g_samplerRun = 1;
     g_samplerThread = CreateThread(0, 0, SamplerMain, 0, 0, 0);
     if (!g_samplerThread) { g_samplerRun = 0; SamplerClose(); return 0; }
@@ -922,3 +936,4 @@ EXPORT void xiperf_sampler_stop(void) {
     if (WaitForSingleObject(g_samplerThread, 2000) == WAIT_OBJECT_0) SamplerClose();
 }
 EXPORT int xiperf_long_frames(void) { return g_longFrames; }
+DWORD sampler_tid(void) { return g_samplerRun ? g_watch[0].id : 0; }   // (xiperf_stats: the thread the stall log samples)

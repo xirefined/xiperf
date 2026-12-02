@@ -31,6 +31,7 @@
 #define GL_LIGHTS 512
 #define GL_HASH 1024                                  // (a power of two, at least twice GL_LIGHTS)
 int xp_write(void* at, const void* b, int n);         // util.c
+int xp_unpatch(void* at, const void* orig, const void* mine, int n);
 
 // The code from 0x6c8e5 to the unlock (in FFXiMain.dll 2026-10-05), found by its bytes: the copy, the lock, the loop
 // counting bright texels and the unlock ("?": the rects' addresses, which move with the image)
@@ -55,6 +56,7 @@ static uint16_t g_lhash[GL_HASH];                    // each light's entry (inde
 static Light* g_cur;                                 // the light the game is copying, locking and unlocking now
 const void* volatile g_glare_light;                  // ebp at the game's CopyRects call (entry stub)
 static uint8_t* g_gbase;                             // where kGlare is (when on)
+static uint8_t g_mine[3][8];                         // what xiperf wrote at the three calls
 static int g_on;
 static double g_total, g_why_fmt, g_new;
 static int g_why;                    // why the last call was passed on unchanged (0 none; see xiperf_glare_copy)
@@ -135,7 +137,10 @@ EXPORT __attribute__((naked)) void xiperf_glare_copy(void) {
 // In place of IDirect3DSurface8::LockRect at 0x6c91c: while the light being read has a sample, xiperf's copy of it.
 EXPORT HRESULT __stdcall xiperf_glare_lock(IDirect3DSurface8* s, D3DLOCKED_RECT* lr, const RECT* r, DWORD flags) {
     Light* l = g_cur;
-    if (!l || !lr || (r && (r->left < 0 || r->top < 0 || r->right > 16 || r->bottom > 16))) return IDirect3DSurface8_LockRect(s, lr, r, flags);
+    if (!l || !lr || (r && (r->left < 0 || r->top < 0 || r->right > 16 || r->bottom > 16))) {
+        g_cur = NULL;   // (the real lock, so the real unlock after it: else the surface stays locked)
+        return IDirect3DSurface8_LockRect(s, lr, r, flags);
+    }
     lr->Pitch = 16 * l->bpp;
     lr->pBits = l->d + (r ? r->top * lr->Pitch + r->left * l->bpp : 0);
     return D3D_OK;
@@ -168,9 +173,9 @@ void glare_frame(void) {
 }
 
 #define Patch xp_write
-// the call's pushes kept, the vtable load dropped, the indirect call made a direct one to fn
-static void PatchCall(uint8_t* b, const Site* s, void* fn) {
-    uint8_t c[8];
+// the call's pushes kept, the vtable load dropped, the indirect call made a direct one to fn; mine: what was written
+static void PatchCall(uint8_t* b, const Site* s, void* fn, uint8_t* mine) {
+    uint8_t* c = mine;
     int pushes = s->n - 2 - 3;                          // (2: mov reg,[obj]; 3: call [reg+x])
     memcpy(c, s->orig + 2, pushes);
     c[pushes] = 0xE8;
@@ -185,9 +190,10 @@ EXPORT int xiperf_glare(void* base, int on) {
     uint8_t* b = base ? (uint8_t*)base : (uint8_t*)GetModuleHandleA("FFXiMain.dll");
     if (!on) {
         if (g_on && g_gbase) {
-            Patch(g_gbase + kCopy.off, kCopy.orig, kCopy.n);
-            Patch(g_gbase + kLock.off, kLock.orig, kLock.n);
-            Patch(g_gbase + kUnlock.off, kUnlock.orig, kUnlock.n);
+            // (each only while it is still xiperf's call: another tool's patch over it since is left)
+            xp_unpatch(g_gbase + kCopy.off, kCopy.orig, g_mine[0], kCopy.n);
+            xp_unpatch(g_gbase + kLock.off, kLock.orig, g_mine[1], kLock.n);
+            xp_unpatch(g_gbase + kUnlock.off, kUnlock.orig, g_mine[2], kUnlock.n);
         }
         g_on = 0;
         ClearLights();
@@ -206,9 +212,9 @@ EXPORT int xiperf_glare(void* base, int on) {
     GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)&xiperf_glare, &self);
     g_gbase = b; g_idx = 0;
     ClearLights(); g_cur = NULL;
-    PatchCall(b, &kCopy, (void*)xiperf_glare_copy);
-    PatchCall(b, &kLock, (void*)xiperf_glare_lock);
-    PatchCall(b, &kUnlock, (void*)xiperf_glare_unlock);
+    PatchCall(b, &kCopy, (void*)xiperf_glare_copy, g_mine[0]);
+    PatchCall(b, &kLock, (void*)xiperf_glare_lock, g_mine[1]);
+    PatchCall(b, &kUnlock, (void*)xiperf_glare_unlock, g_mine[2]);
     g_on = 1;
     return 1;
 }

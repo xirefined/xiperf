@@ -19,6 +19,7 @@
 
 #define EXPORT __declspec(dllexport)
 void xp_chain_register(void *hook, void **next);                         /* chain.c */
+void xp_chain_place(void **vtbl, int slot, void *hook, void **next);
 int xp_chain_unhook(void **vtbl, int slot, void *hook, void *next);
 int xp_write(void *at, const void *b, int n);                         /* util.c */
 int xp_looks_like_return(uint32_t v);
@@ -270,8 +271,9 @@ static HRESULT __stdcall bf_ibl(void *b, UINT off, UINT size, BYTE **data, DWORD
 static void buf_hooks_on(IDirect3DDevice8 *dev) {
     g_nbo = 0; memset(g_bk_ms, 0, sizeof g_bk_ms); memset(g_bk_max, 0, sizeof g_bk_max); memset(g_bk_n, 0, sizeof g_bk_n); memset(g_pf_bf, 0, sizeof g_pf_bf);
     if (!dev || !g_dvt) return;
-    if (!g_cvb_in) { g_cvb_orig = (CreateVB_t)g_dvt[23]; slot_put(g_dvt, 23, (void *)bf_cvb); g_cvb_in = 1; xp_chain_register((void *)bf_cvb, (void **)&g_cvb_orig); }
-    if (!g_cib_in) { g_cib_orig = (CreateIB_t)g_dvt[24]; slot_put(g_dvt, 24, (void *)bf_cib); g_cib_in = 1; xp_chain_register((void *)bf_cib, (void **)&g_cib_orig); }
+    /* (the device's slots by the suite's rules: under the hooks there that are to be called first) */
+    if (!g_cvb_in) { xp_chain_register((void *)bf_cvb, (void **)&g_cvb_orig); xp_chain_place(g_dvt, 23, (void *)bf_cvb, (void **)&g_cvb_orig); g_cvb_in = 1; }
+    if (!g_cib_in) { xp_chain_register((void *)bf_cib, (void **)&g_cib_orig); xp_chain_place(g_dvt, 24, (void *)bf_cib, (void **)&g_cib_orig); g_cib_in = 1; }
     /* the buffers' own vtables: from a small one of each, made and let go of at once */
     IDirect3DVertexBuffer8 *vb = NULL; IDirect3DIndexBuffer8 *ib = NULL;
     if (!g_vbvt && SUCCEEDED(g_cvb_orig(dev, 64, 0, 0, D3DPOOL_MANAGED, &vb)) && vb) {
@@ -297,7 +299,7 @@ static void tex_hooks_on(void *dev) {
     g_ntm = 0; g_ntk = 0; g_ct_ms = g_ct_max = g_lk_ms = g_lk_max = g_ul_ms = g_ul_max = 0; g_ct_n = g_lk_n = g_ul_n = g_ct_fail = 0;
     memset(g_pf_ct, 0, sizeof g_pf_ct); memset(g_pf_lk, 0, sizeof g_pf_lk); memset(g_pf_cn, 0, sizeof g_pf_cn);
     if (!dev) return;
-    if (!g_dvt) { g_dvt = *(void ***)dev; g_ct_orig = (CreateTex_t)g_dvt[20]; slot_put(g_dvt, 20, (void *)tx_create); xp_chain_register((void *)tx_create, (void **)&g_ct_orig); }
+    if (!g_dvt) { g_dvt = *(void ***)dev; xp_chain_register((void *)tx_create, (void **)&g_ct_orig); xp_chain_place(g_dvt, 20, (void *)tx_create, (void **)&g_ct_orig); }
     buf_hooks_on((IDirect3DDevice8 *)dev);
     g_tx_on = 1;
 }
@@ -364,9 +366,9 @@ static DWORD WINAPI prof_thread(void *unused) {
     CloseHandle(sn);
     timeBeginPeriod(1);
     g_pf_last = 0; g_pf_n = 0; g_pf_on = 1;
-    DWORD start = GetTickCount(), end = start + g_prof_ms; int n = 0, nfail = 0;
+    DWORD start = GetTickCount(); int n = 0, nfail = 0;
     static DWORD stk[1024];
-    while (GetTickCount() < end) {
+    while (GetTickCount() - start < g_prof_ms) {   /* (as a difference: right across the tick count's wrap, at 49.7 days) */
         if (SuspendThread(t) == (DWORD)-1) break;
         CONTEXT cx; memset(&cx, 0, sizeof cx); cx.ContextFlags = CONTEXT_CONTROL;
         SIZE_T got = 0;
@@ -666,16 +668,6 @@ static DWORD WINAPI prof_thread(void *unused) {
                     g_fn[i].iall * 100.0 / (nall ? nall : 1), g_fn[i].islow * 100.0 / (nslow ? nslow : 1));
         }
     }
-    /* the game's host function table (FFXiMain calls [[0x10456a2c] + n] through thunks, e.g. at 0x310bbd: +0xb04, under
-     * the network statistics found in slow frames): where those entries point */
-    if (game >= 0) {
-        const uint8_t *gb = (const uint8_t *)(uintptr_t)p_mods[game].base;
-        const DWORD *tblp = (const DWORD *)(gb + 0x456a2c);
-        if (!IsBadReadPtr(tblp, 4) && *tblp && !IsBadReadPtr((const void *)(uintptr_t)(*tblp + 0xb04), 4)) {
-            char b5[96]; name(b5, sizeof b5, *(const DWORD *)(uintptr_t)(*tblp + 0xb04));
-            fprintf(f, "\nthe game's host table at [0x10456a2c]: entry 0xb04 (called at FFXiMain 0xdaf51) is %s\n", b5);
-        }
-    }
     fprintf(f, "\nby module (where the thread was; who called into it):\n");
     int order[512]; for (int i = 0; i < p_nmods; i++) order[i] = i;
     for (int i = 0; i < p_nmods; i++) for (int j = i + 1; j < p_nmods; j++) if (m_n[order[j]] > m_n[order[i]]) { int x = order[i]; order[i] = order[j]; order[j] = x; }
@@ -718,6 +710,7 @@ EXPORT double xiperf_thread_ms(void) {
 /* the profile's hooks out now (game thread: the addon unloading) */
 EXPORT void xiperf_profile_unhook(void) { tex_hooks_off(); }
 EXPORT int xiperf_profile_busy(void) { return g_prof_busy != 0; }
+DWORD profile_tid(void) { return g_prof_busy ? g_prof_tid : 0; }   /* (xiperf_stats: the thread a profile running samples) */
 EXPORT int xiperf_profile(const char *path, int ms, void *dev) {
     if (InterlockedExchange(&g_prof_busy, 1)) return -1;
     g_prof_tid = xp_game_tid();                    /* the thread that draws, not a command's (Ashita) */
