@@ -1,0 +1,1 @@
+- The update check: two small faults in what it remembers fixed (shared from xihdui).

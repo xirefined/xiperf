@@ -226,7 +226,12 @@ function M.start(name)
 end
 
 function M.step()
-    if (repo == nil or not st.on) then return; end
+    if (repo == nil) then return; end
+    if (not st.on) then                          -- (switched off during a check: its socket closed now, not left to the GC)
+        if (type(job) == 'table') then close(job); end
+        job = nil;
+        return;
+    end
     if (type(job) == 'table') then
         local ok, err = pcall(advance, job);
         if (not ok or job.stage == 'done' or os.clock() - job.t0 > GIVE_UP) then
@@ -242,6 +247,7 @@ function M.step()
         return;
     end
     if (job == 'wait' and (zoning or not in_game())) then
+        zoning = false;                          -- (a later check waits for the next loading screen, not this one's)
         local ok, j = pcall(begin);
         job = (ok and j) or nil;
         if (not ok) then M.error = tostring(j); end
