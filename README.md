@@ -69,7 +69,7 @@ once a day and reads only the version number. `/xp update off` turns the check o
 
 ## Commands
 
-Type `/xiperf` or `/xp` on Ashita, `//xp` on Windower.
+Type `/xiperf` or `/xp` on Ashita, `//xiperf` or `//xp` on Windower.
 
 | Command | What it does |
 |---|---|
@@ -124,14 +124,17 @@ Every command: [docs/commands.md](docs/commands.md).
 
 - **Nothing happens after loading it:** the folder must be `addons\xiperf`, not `addons\xiperf\xiperf` or
   `addons\xiperf-main`. Move the files so `xiperf.lua` is directly in `addons\xiperf`.
-- **"`xiperf-<version>.dll` is missing"** (on Windower, `xiperf-<version>-windower.dll`), **or it won't load:** your
-  antivirus may have removed it. Restore it and add an exception for `addons\xiperf`.
+- **"`xiperf-<version>.dll` is missing"** (on Windower, `xiperf-<version>-windower.dll`): the zip was only partly
+  extracted, or your antivirus removed the DLL. Extract the whole zip into your Ashita or Windower folder again. It puts
+  the DLL in `addons\xiperf`, beside `xiperf.lua`. Then reload.
+- **"... could not be loaded":** your antivirus may have quarantined or blocked the DLL. Restore it, add an exception
+  for `addons\xiperf`, then reload.
 - **After a game update, a fix says it did not take:** that fix stays off and the game runs as it would without it,
   until a new xiperf release. Most updates don't stop xiperf, since each fix finds the code it needs wherever an
   update moves it. Please report it (below).
 - **Running out of memory in crowded areas:** turn texture compression on (`/xp compression on`).
 - **To report a problem:** type `/xp report`, open a [new issue](https://github.com/xirefined/xiperf/issues/new/choose)
-  and paste it. On Windower, attach `addons\xiperf\report.txt` instead. The report holds the versions, your graphics
+  and paste it: on Ashita it's on the clipboard. On Windower, attach `addons\xiperf\report.txt` instead. The report holds the versions, your graphics
   setup and each fix's state, and no paths or names.
 
 ## Uninstall

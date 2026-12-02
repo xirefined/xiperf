@@ -522,7 +522,7 @@ Every command also answers to `/xp`, the short form: `/xp` opens the window, `/x
 | Command | Effect |
 |---|---|
 | `/xiperf` | The settings window |
-| `/xiperf status` | Status: first the build running and when it loaded (`xiperf 2.51.4 running, loaded at 10:41:07.`), then blocks encoded per format, time spent, bump-map texels, address space, long frames logged, and which thread the stall log (and a profile running) samples, and whether it is the one that draws |
+| `/xiperf status` | Status: first the build running and when it loaded (`xiperf 2.50 running, loaded at 10:41:07.`), then blocks encoded per format, time spent, bump-map texels, address space, long frames logged, and which thread the stall log (and a profile running) samples, and whether it is the one that draws |
 | `/xiperf report` | What a bug report needs, to `report.txt` and the clipboard (see [The report](#the-report)) |
 | `/xiperf bench [s]`, `/xiperf bench stop` | The fixes on against off in the same scene, every 5 s for s seconds (default 60, 20 to 600, rounded to a multiple of 10; see [The benchmark](#the-benchmark)) |
 | `/xiperf off`, `/xiperf on` | All of xiperf off (every fix the game's way, the stall log stopped; `xiperf.cfg` untouched), or back as it was before |

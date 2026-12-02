@@ -81,7 +81,7 @@ windower.register_event('load', function ()
     if (open == nil) then
         local f = io.open(path, 'rb');
         if (f == nil) then
-            say(host.dll_name .. ' is missing. Extract the whole release zip over the addon folder (the DLL goes beside xiperf.lua), then //lua reload xiperf.');
+            say(host.dll_name .. ' is missing. Extract the whole release zip into the Windower folder (it puts the DLL in addons\\xiperf, beside xiperf.lua), then //lua reload xiperf.');
         else
             f:close();
             say(host.dll_name .. ' could not be loaded (' .. tostring(err) .. '). If your antivirus quarantined or blocked it, allow it, then //lua reload xiperf.');

@@ -133,7 +133,7 @@ ashita.events.register('load', 'load_cb', function ()
     if (N == nil) then   -- (what a player can do about it: the file missing, or there and refused by Windows)
         local f = io.open(dir .. '\\' .. host.dll_name, 'rb');
         if (f == nil) then
-            say(host.dll_name .. ' is missing. Extract the whole release zip over the addon folder (the DLL goes beside xiperf.lua), then /addon reload xiperf.');
+            say(host.dll_name .. ' is missing. Extract the whole release zip into the Ashita folder (it puts the DLL in addons\\xiperf, beside xiperf.lua), then /addon reload xiperf.');
         else
             f:close();
             say(host.dll_name .. ' could not be loaded (' .. tostring(err) .. '). If your antivirus quarantined or blocked it, allow it, then /addon reload xiperf.');
