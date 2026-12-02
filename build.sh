@@ -39,13 +39,13 @@ cc=i686-w64-mingw32-gcc
 dll="$out/xiperf-$ver.dll"
 # the sources: src/*.c but the suite's xi_chain.c, which chain.c includes (it is not built alone)
 srcs=(); for f in "$here"/src/*.c; do [ "$(basename "$f")" = xi_chain.c ] || srcs+=("$f"); done
-stale "$dll" "$here"/src/*.c "$here"/src/*.h && $cc -O2 -msse2 -mfpmath=sse -Wall -shared -static-libgcc -s -o "$dll" "${srcs[@]}" -lwinmm -Wl,--kill-at
+stale "$dll" "$here"/src/*.c "$here"/src/*.h && $cc -O2 -msse2 -mfpmath=sse -Wall -shared -static-libgcc -s -Wl,--no-insert-timestamp -o "$dll" "${srcs[@]}" -lwinmm -Wl,--kill-at
 # Windower 4's: the same code, as a Lua C module (src/windower/lua_module.c) calling Lua through Windower's LuaCore.dll,
 # by an import library made from src/windower/luacore.def
 wdll="$out/xiperf-$ver-windower.dll"
 if stale "$wdll" "$here"/src/*.c "$here"/src/*.h "$here"/src/windower/*; then
     i686-w64-mingw32-dlltool -d "$here/src/windower/luacore.def" -l "$out/libluacore.a" -D LuaCore.dll
-    $cc -O2 -msse2 -mfpmath=sse -Wall -shared -static-libgcc -s -o "$wdll" "${srcs[@]}" "$here/src/windower/lua_module.c" "$out/libluacore.a" -lwinmm -Wl,--kill-at
+    $cc -O2 -msse2 -mfpmath=sse -Wall -shared -static-libgcc -s -Wl,--no-insert-timestamp -o "$wdll" "${srcs[@]}" "$here/src/windower/lua_module.c" "$out/libluacore.a" -lwinmm -Wl,--kill-at
 fi
 stale "$out/test.exe" "$here/tests/test.c" && $cc -O2 -msse2 -mfpmath=sse -o "$out/test.exe" "$here/tests/test.c" -lm -lwinmm
 # the suite's render-thread calls (src/render_call.h, shared) on a vtable of their own: no game, no device

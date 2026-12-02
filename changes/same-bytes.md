@@ -1,0 +1,1 @@
+- For contributors: both DLLs build to the same bytes from the same code (no timestamp in them).
