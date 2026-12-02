@@ -22,7 +22,13 @@ local calls, on = {}, {};
 local waiting, held = nil, false;   -- (a switch a task waits on, and whether its frame is held back)
 local N = setmetatable({
     now = function () return clock; end, thread_ms = function () return cpu; end,
-    profile_busy = function () return 0; end, long_frames = function () return 0; end, profile = function () return 0; end,   -- (0: started)
+    profile_busy = function () return 0; end, long_frames = function () return 0; end,
+    profile = function (p)   -- (0: started; its file written at once, with the frames line the DLL writes)
+        local f = io.open(p, 'w');
+        f:write('xiperf profile\n\nframes: 120, 59.8 fps; median 16.70 ms, 95% 17.10, 99% 18.00, max 33.40; over 20 ms 1, over 25 1, over 33 1, over 50 0\n');
+        f:close();
+        return 0;
+    end,
     env = function () return 'Windows 10, test'; end, sbguard_unseen = function () return ''; end,
     draw_distance = function () return 1.5, 2.0; end,
     -- (the switch a task waits on, as the module's: made once held is false)
@@ -67,14 +73,14 @@ frames(1);
 check(loadlib_path ~= nil and loadlib_path:find('xiperf%-' .. _addon.version:gsub('%.', '%%.') .. '%-windower%.dll$') ~= nil, 'the Windower DLL loaded by its versioned name (' .. tostring(loadlib_path) .. ')');
 check(not exists('xiperf-2.30-windower.dll') and not exists('xiperf-2.1.dll') and exists('other.dll'), 'older builds\' DLLs removed, others kept');
 check(on.sbguard == true and on.glare == true and on.vb == true and on.net == true and on.texpool == nil and on.sse == nil, 'every fix on at the first frame but the two not ready');
-check(said_has('on: state-block guard, faster encoder') and said_has('Once the game is ready: SSE skinning, texture reuse.') and said_has('//xp status'),
-      'load: what is on said, what waits, and where to look');
+check(#said == 1 and said[1] == '[xiperf] ' .. _addon.version .. ' on. //xp for commands.',
+      'load: one line, even with two switches still waiting for the game: ' .. table.concat(said, ' | '));
 frames(30);
 check(on.texpool == nil and not said_has('on now'), 'not ready: no change, nothing more said');
 ready = true;
 said = {};
 frames(120);
-check(on.texpool == true and on.sse == true and said_has('texture reuse on now') and said_has('SSE skinning on now'), 'ready: both on at the next try, and said');
+check(on.texpool == true and on.sse == true and #said == 0, 'ready: both on at the next try, nothing said (the load said on)');
 rawset(N, 'texpool', nil); rawset(N, 'sse', nil);
 
 -- frames: 60 a second
@@ -82,13 +88,16 @@ frames(120);
 local fc = 0; for _, c in ipairs(calls) do if (c == 'frame') then fc = fc + 1; end end
 check(fc == 271, 'each frame told to the DLL (' .. fc .. ')');
 cmd('status');
-check((said_has('60 fps') or said_has('61 fps')) and said_has('texture reuse ON: 7 made'), 'status: the frame rate and each fix (' .. tostring(said[1]) .. ')');
+check((said_has('Frames: 60 fps') or said_has('Frames: 61 fps')) and said_has('reuse') and #said <= 6 and not said_has('texture reuse ON'),
+      'status: the frame rate and the fixes, at most 6 lines (' .. table.concat(said, ' | ') .. ')');
 check(said[1] ~= nil and said[1]:find('^%[xiperf%] xiperf ' .. _addon.version:gsub('%.', '%%.') .. ' running, loaded at %d%d:%d%d:%d%d%.$') ~= nil,
       'status: the build and when it loaded, first (' .. tostring(said[1]) .. ')');
+cmd('status', 'all');
+check(said[1]:find(' running, loaded at ', 1, true) ~= nil and said_has('texture reuse ON: 7 made'), 'status all: the first line, then each fix\'s counters');
 cmd('glare', 'off');
 check(on.glare == false and said_has('the game\'s way'), 'glare off');
 cmd('glare');
-check(said_has('Light glare without waiting is off (//xp glare on or off)'), 'glare alone: says what it is, with Windower\'s //xp');
+check(said_has('Light glare: off. Type //xp glare on or off.'), 'glare alone: says what it is, with Windower\'s //xp');
 cmd('glare', 'maybe');
 check(said_has('takes on or off'), 'glare maybe: refused');
 cmd('glare', 'on');
@@ -113,11 +122,12 @@ check(on.glare == false and on.texpool == false and on.uncompressed == false and
 cmd('on');
 check(on.glare == true and on.texpool == true and said_has('xiperf on'), 'on: back');
 cmd('sample', '80');
-check(said_has('Logging frames over 80 ms'), 'sample 80');
+check(said_has('Stall log: frames over 80 ms'), 'sample 80');
 cmd('profile', '2');
 check(said_has('Profiling the game for 2 s'), 'profile 2');
 frames(150);
-check(said_has('profile done'), 'the profile done, said in the chat (no window on Windower)');
+check(#said == 2 and said_has('Profile done: 59.8 fps, median frame 16.70 ms, the worst 33.40 ms. In full: profile_'),
+      'the profile done, said in the chat in one line (no window on Windower): ' .. table.concat(said, ' | '));
 cmd('mark', 'my', 'label');
 local mf = real_open(addon_dir .. 'marks.log', 'r'); local mt = mf and mf:read('*a') or ''; if (mf) then mf:close(); end
 check(mt:find('my label', 1, true) and mt:find('world=1.5', 1, true), 'mark: the label and the draw distance in marks.log');
@@ -133,13 +143,14 @@ frames(60 * 80);   -- (2 addons, 3 pairs of 3 s with and without, and the settli
 local un, ld = 0, 0;
 for _, c in ipairs(sent) do if (c == 'lua unload alpha' or c == 'lua unload beta') then un = un + 1; elseif (c == 'lua load alpha' or c == 'lua load beta') then ld = ld + 1; end end
 check(un == 6 and ld == 6, ('each unloaded and loaded back three times (%d, %d)'):format(un, ld));
-check(said_has('addon test done'), 'the addon test done');
+check(said_has('Addon test done'), 'the addon test done');
 cmd('bench', 'stop');
 check(said_has('not running'), 'bench stop with none: said so');
 cmd('bogus');
-check(said_has('//xiperf (or //xp); //xp on, off, status'), 'an unknown command: the list, with Windower\'s //xp');
+check(#said == 1 and said_has('"bogus" isn\'t a command. //xp takes on, off, status'), 'an unknown command: one line, the list, with Windower\'s //xp');
 cmd();
-check(said_has('//xp status | report') and said_has('| priority [normal|above|high] |'), 'nothing: the list, priority in it');
+check(#said == 1 and said_has('//xp takes on, off, status, report, priority') and said_has('//xp glare off') and said_has('under Commands'),
+      'nothing: the main commands in one line, and where the rest are');
 
 calls = {};
 events.unload();

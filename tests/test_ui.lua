@@ -47,7 +47,7 @@ ui.render(im, env);
 local joined = table.concat(seen, '\n');
 check(called[1] and called[1][1] == 'compression' and called[1][2] == true, 'ticking compression calls its action with on');
 check(ui.last == 'compression done', 'the action\'s line is the last change');
-check(greyed['Light glare##xiperf_glare'] and joined:find('Its code was not found in this FFXiMain.dll', 1, true), 'a fix whose code was not found is greyed, with its reason');
+check(greyed['Light glare##xiperf_glare'] and joined:find('Its code isn\'t in this game version', 1, true), 'a fix whose code was not found is greyed, with its reason');
 check(not greyed['Model buffers##xiperf_buffers'], 'the others are not greyed');
 check(joined:find('1 fix did not take. A report helps', 1, true), 'a fix that did not take is counted, with the report suggested');
 click['Copy report##xiperf_report'] = true;

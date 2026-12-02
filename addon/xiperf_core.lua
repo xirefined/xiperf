@@ -50,15 +50,27 @@ function X.new(host, N)
     local st = { sample_ms = 50 };
     local known = {};
     local why = {};   -- (what each fix that did not take said: for the report)
+    local why_short = {};   -- (the same in a few words: for /xp status's Problems line)
     A.st, A.known = st, known;
+    -- Each fix's name in what a player reads (the replies, the load's problem line); the settings window's labels.
+    local NAME = { encoder = 'Faster texture encoder', compression = 'Texture compression', reuse = 'Texture reuse', blocks = 'State-block guard',
+        glare = 'Light glare', buffers = 'Model buffers', sse = 'SSE skinning', net = 'Network numbers', pads = 'Gamepad search' };
+    local function lc(s) return s:sub(2, 2):match('%l') and (s:sub(1, 1):lower() .. s:sub(2)) or s; end   -- (mid-sentence; 'SSE' stays)
     local NOT_KNOWN = 'its code was not found in this FFXiMain.dll (a game update changed it); nothing changed.';
-    local function nope(key, msg) known[key] = false; why[key] = msg; if (host.note) then host.note(key .. ': ' .. msg); end return msg; end
+    local NOT_KNOWN_SHORT = 'its code isn\'t in this game version';
+    -- a fix that did not take: the reason kept for the report and status, and the reply: one line, what and why
+    local function nope(key, msg, short)
+        known[key] = false; why[key] = msg; why_short[key] = short or NOT_KNOWN_SHORT;
+        if (host.note) then host.note(key .. ': ' .. msg); end
+        return ('Couldn\'t switch %s: %s.'):format(lc(NAME[key]), why_short[key]);
+    end
     -- A number a command was given, as a whole number within lo..hi: the default when none was given; nil and what to
-    -- say when it is not a number; else the value and a note when it was brought within range ('' if not).
-    local function number_arg(a, def, lo, hi, unit)
+    -- say when it is not a number (what the command takes: what, e.g. '/xp sample', and or_word, the word it takes
+    -- instead); else the value and a note when it was brought within range ('' if not).
+    local function number_arg(a, def, lo, hi, unit, what, or_word)
         if (a == nil or a == '') then return def, ''; end
         local v = tonumber(a);
-        if (v == nil) then return nil, ('"%s" is not a number.'):format(a); end
+        if (v == nil) then return nil, ('%s takes %d to %d %s%s.'):format(what, lo, hi, unit, or_word and (', or ' .. or_word) or ''); end
         v = math.floor(v);
         if (v < lo) then return lo, (' (%d %s is the least)'):format(lo, unit); end
         if (v > hi) then return hi, (' (%d %s is the most)'):format(hi, unit); end
@@ -77,95 +89,99 @@ function X.new(host, N)
     function act.encoder(on)
         local r = on and N.install() or N.uninstall();
         if (on and r == 0) then return nope('encoder', NOT_KNOWN); end
-        if (r ~= 1) then return on and 'could not patch (a thread was inside the encoder); try again.' or 'could not undo; try again.'; end
+        if (r ~= 1) then return on and 'Couldn\'t switch the faster texture encoder on: the game was using it. Try again.' or 'Couldn\'t switch the faster texture encoder off. Try again.'; end
         st.encoder = on;
-        return on and 'Faster texture encoder on.' or 'Faster texture encoder off (the game\'s own).';
+        return on and 'Faster texture encoder: on.' or 'Faster texture encoder: off, the game\'s own.';
     end
+    -- a switch that could not be made yet (no Direct3D device, or the game's CPU table not filled): the reply
+    local function not_yet(key) return ('Couldn\'t switch %s yet: the game isn\'t ready. Try again in a moment.'):format(lc(NAME[key])); end
     function act.compression(on, nosave)   -- (nosave: /xp off, which does not change what is remembered)
         local r = N.uncompressed(not on);
         if (r == 0) then return nope('compression', NOT_KNOWN); end
-        if (r ~= 1) then return 'could not patch right now; try again.'; end
+        if (r ~= 1) then return 'Couldn\'t switch texture compression. Try again.'; end
         st.compression = on;
         if (nosave) then return ''; end
         local c = read_cfg(); c.compression = on; save_cfg(c);
-        return ('Texture compression %s for textures made from now on (remembered).'):format(on and 'on' or 'off');
+        return ('Texture compression: %s, for textures made from now on (remembered).'):format(on and 'on' or 'off');
     end
     function act.reuse(on, nosave)
         not_ready.reuse = N.texpool(on) ~= 1 or nil;
-        if (not_ready.reuse) then return 'no Direct3D device yet; nothing changed.'; end
+        if (not_ready.reuse) then return not_yet('reuse'); end
         st.reuse = on;
         if (nosave) then return ''; end
         local c = read_cfg(); c.reuse = on; save_cfg(c);
-        return on and 'Textures reused instead of made anew (remembered).' or 'Textures made anew each time, as the game does (remembered).';
+        return ('Texture reuse: %s (remembered).'):format(on and 'on' or 'off');
     end
     function act.blocks(on, nosave)
         not_ready.blocks = N.sbguard(on) ~= 1 or nil;
-        if (not_ready.blocks) then return 'no Direct3D device yet; nothing changed.'; end
+        if (not_ready.blocks) then return not_yet('blocks'); end
         st.blocks = on;
         if (nosave) then return ''; end
         local c = read_cfg(); c.blocks = on; save_cfg(c);
-        return on and 'State blocks hold what they saved (remembered).' or 'State blocks made from now on keep only what the graphics driver keeps, as without xiperf; what blocks hold now is let go of as each is deleted (remembered).';
+        return ('State-block guard: %s (remembered).'):format(on and 'on' or 'off');
     end
     -- The game's CPU priority (2.38): 'normal', 'above' (the default) or 'high', remembered; nosave: for /xp off and on.
     local PRIORITY = { normal = 1, above = 2, high = 3 };
-    local PRIORITY_SAID = { normal = 'normal, as other programs', above = 'above normal: before other programs',
-        high = 'high: before other programs and much of Windows (for playing)' };
+    local PRIORITY_SAID = { normal = 'normal', above = 'above normal', high = 'high' };
+    local PRIORITY_NOW = { [0] = 'another level', 'normal', 'above normal', 'high' };   -- (what Windows says it is)
     -- (2.49) when the last change was taken but the class stayed (bit 4; a hook in front of SetPriorityClass alone is
-    -- gone past, below it): what holds it, as far as xiperf can tell. Bits by arithmetic: Windower's Lua has no bit library.
-    local function held_by()
+    -- gone past, below it): what holds it, as far as xiperf can tell; short: the level alone. Bits by arithmetic:
+    -- Windower's Lua has no bit library.
+    local function held_by(short)
         local w = N.priority_held();
         if (math.floor(w / 4) % 2 ~= 1) then return nil; end
-        local at = ({ [0] = 'another level', 'normal', 'above normal', 'high' })[N.priority_now()] or '?';
-        local by = (w % 2 == 1) and 'the Windows job the game was started in fixes it' or 'something outside xiperf holds it';
-        return ('Windows keeps the game\'s CPU priority at %s: %s'):format(at, by);
+        local at = PRIORITY_NOW[N.priority_now()] or '?';
+        if (short) then return ('Windows keeps it at %s'):format(at); end
+        local by = (w % 2 == 1) and 'the game was started in a Windows job that sets it' or 'something outside xiperf holds it';
+        return ('Windows keeps it at %s; %s'):format(at, by);
     end
     function act.priority(level, nosave)
         if (level == nil or level == '') then
             local h = held_by();
-            if (h ~= nil) then return h .. '.'; end
-            return ('The game\'s CPU priority is %s (%s priority normal, above or high).'):format(PRIORITY_SAID[st.priority or 'normal'], XP);
+            if (h ~= nil) then return 'CPU priority: ' .. h .. '.'; end
+            return ('CPU priority: %s. Type %s priority normal, above or high.'):format(st.priority and PRIORITY_SAID[st.priority] or 'as it was before xiperf', XP);
         end
-        if (PRIORITY[level] == nil) then return ('%s priority takes normal, above or high, not "%s".'):format(XP, level); end
+        if (PRIORITY[level] == nil) then return 'Priority takes normal, above or high.'; end
         local r = N.priority(PRIORITY[level]);
-        if (r == -1) then return (held_by() or 'Windows did not change the game\'s CPU priority') .. '; nothing changed.'; end
+        if (r == -1) then return 'Couldn\'t change the CPU priority: ' .. (held_by() or 'Windows refused') .. '.'; end
         if (r ~= 1 and r ~= 2) then   -- (2: set past a hook in front of SetPriorityClass, 2.49)
-            return 'Windows did not let the game\'s priority be changed; nothing changed.';
+            return 'Couldn\'t change the CPU priority: Windows refused.';
         end
         st.priority = level;
         if (nosave) then return ''; end
         local c = read_cfg(); c.priority = level; save_cfg(c);
-        return ('The game\'s CPU priority is %s (remembered).'):format(PRIORITY_SAID[level]);
+        return ('CPU priority: %s (remembered).'):format(PRIORITY_SAID[level]);
     end
     function act.glare(on)
         if (N.glare(on) ~= 1) then return nope('glare', NOT_KNOWN); end
         st.glare = on;
-        return on and 'Light glare read without waiting for the GPU.' or 'Light glare read the game\'s way (waiting for the GPU).';
+        return on and 'Light glare: on, read without waiting.' or 'Light glare: off, read the game\'s way.';
     end
     function act.buffers(on)
         if (N.vb(on) ~= 1) then return nope('buffers', NOT_KNOWN); end
         st.buffers = on;
-        return on and 'Model buffers locked without waiting for the GPU.' or 'Model buffers locked the game\'s way (waiting for the GPU).';
+        return on and 'Model buffers: on, made without waiting.' or 'Model buffers: off, made the game\'s way.';
     end
     function act.sse(on)
         local r = N.sse(on);
         not_ready.sse = r == -2 or nil;
-        if (r == -2) then return 'the game has not filled its CPU table yet; nothing changed.'; end
+        if (r == -2) then return not_yet('sse'); end
         if (r == 0) then return nope('sse', NOT_KNOWN); end
-        if (r == -1) then return nope('sse', 'This CPU has no SSE; nothing changed.'); end
+        if (r == -1) then return nope('sse', 'This CPU has no SSE; nothing changed.', 'this CPU has no SSE'); end
         st.sse = on;
-        return on and 'Characters skinned with the game\'s own SSE code.' or 'Characters skinned with the game\'s x87 code (as on AMD CPUs).';
+        return on and 'SSE skinning: on.' or 'SSE skinning: off, the game\'s x87 code.';
     end
     function act.pads(on)
         local r = N.pads(on);
         if (r == 0) then return nope('pads', NOT_KNOWN); end
-        if (r == -1) then return nope('pads', 'this Windows has no device notifications (Windows 8 and later have them); nothing changed.'); end
+        if (r == -1) then return nope('pads', 'this Windows has no device notifications (Windows 8 and later have them); nothing changed.', 'it needs Windows 8 or later'); end
         st.pads = on;
-        return on and 'The gamepad looked for only when a device comes or goes.' or 'The gamepad looked for again every 1.5 s while missing, as the game does.';
+        return on and 'Gamepad search: on, only when a device comes or goes.' or 'Gamepad search: off, every 1.5 s while missing, as the game does.';
     end
     function act.net(on)
-        if (N.net(on) ~= 1) then return nope('net', 'Windows\' GetIfTable cannot be hooked here; nothing changed.'); end
+        if (N.net(on) ~= 1) then return nope('net', 'Windows\' GetIfTable cannot be hooked here; nothing changed.', 'Windows\' network table can\'t be reached here'); end
         st.net = on;
-        return on and 'Network numbers from a copy refreshed twice a second.' or 'Network numbers asked of Windows each time, as the game does.';
+        return on and 'Network numbers: on, from a copy.' or 'Network numbers: off, asked of Windows each time.';
     end
     -- `/xiperf report`: each fix's state and what each has done, with the loader's part (on Ashita the suite's
     -- xireport.lua: the versions, the game's build, Windows or Wine, the CPU, which Direct3D 8; no paths or names).
@@ -199,6 +215,9 @@ function X.new(host, N)
         lines[#lines + 1] = ('buffers counts: %d locks, %d without waiting'):format(v[1], v[2]);
         lines[#lines + 1] = ('encoder counts: blocks DXT1 %d, DXT3 %d, DXT5 %d; bump maps %d texels'):format(s[0], s[1], s[2], s[8]);
         if (N.device_note) then lines[#lines + 1] = N.device_note(); end
+        -- and what /xp status all says (the counters and timings left out of /xp status)
+        lines[#lines + 1] = 'status all:';
+        for _, l in ipairs(A.status_all_lines()) do lines[#lines + 1] = '  ' .. l; end
         return lines;
     end
     -- which threads the stall log and a profile running sample, against the one seen drawing (the thread that sets
@@ -220,14 +239,15 @@ function X.new(host, N)
     function act.sampler(on, ms)
         N.sampler_stop();
         st.sampler = false;
-        if (not on) then return 'Stall log off.'; end
+        if (not on) then return 'Stall log: off.'; end
         local note;
-        ms, note = number_arg(ms ~= nil and tostring(ms) or nil, st.sample_ms or 50, 5, 10000, 'ms');
+        ms, note = number_arg(ms ~= nil and tostring(ms) or nil, st.sample_ms or 50, 5, 10000, 'ms', XP .. ' sample', 'off');
         if (ms == nil) then return note; end
-        if (N.sampler_start(log, ms) ~= 1) then return 'could not start the stall log.'; end
+        if (N.sampler_start(log, ms) ~= 1) then return 'Couldn\'t start the stall log.'; end
         st.sampler = true; st.sample_ms = ms;
-        return ('Logging frames over %d ms to stalls.log%s.'):format(ms, note);
+        return ('Stall log: frames over %d ms%s, to stalls.log.'):format(ms, note);
     end
+    local function file_of(p) return (tostring(p):match('[^\\/]+$')); end   -- (a file's name alone: no paths in chat)
 
     -- The profile: started here, its summary read from its file once the DLL says it is done.
     local prof = { running = false };
@@ -258,14 +278,24 @@ function X.new(host, N)
     end
     function act.profile(secs)
         local note;
-        secs, note = number_arg(secs, 30, 1, 60, 's');
-        if (secs == nil) then return note .. ' (' .. XP .. ' profile [seconds])'; end
+        secs, note = number_arg(secs, 30, 1, 60, 's', XP .. ' profile');
+        if (secs == nil) then return note; end
         if (prof.running) then return 'A profile is already running.'; end
         if (bench.running or at.running) then return 'Stop the benchmark or the addon test first.'; end
         local p = ('%s\\profile_%s.txt'):format(dir, os.date('%Y%m%d_%H%M%S'));
         if (N.profile(p, secs * 1000) ~= 0) then return 'A profile is already running.'; end
         prof.running = true; prof.path = p; prof.ends = now() + secs;
-        return ('Profiling the game for %d s%s, to %s.'):format(secs, note, p);
+        return ('Profiling the game for %d s%s, to %s.'):format(secs, note, file_of(p));
+    end
+    -- the profile's chat line when done: its frames line's rate, median and worst (the file has the rest)
+    local function profile_said(summary, path)
+        for _, l in ipairs(summary) do
+            local fps, med, worst = l:match('^frames: %d+, ([%d%.]+) fps; median ([%d%.]+) ms.-max ([%d%.]+)');
+            if (fps ~= nil) then
+                return ('Profile done: %s fps, median frame %s ms, the worst %s ms. In full: %s.'):format(fps, med, worst, file_of(path));
+            end
+        end
+        return ('Profile done. In full: %s.'):format(file_of(path));
     end
 
     -- The addon test: what each addon costs the game's thread. For each addon, AT_PAIRS pairs of a short measure with
@@ -284,10 +314,10 @@ function X.new(host, N)
     end
     function at.estimate(secs, n) return (n or #at.names()) * AT_PAIRS * (2 * secs + 6); end
     function act.addons(secs, names)
-        if (at.running) then return 'The addon test is already running (' .. XP .. ' addons stop).'; end
+        if (at.running) then return 'The addon test is already running. Type ' .. XP .. ' addons stop to stop it.'; end
         if (bench.running or prof.running) then return 'Wait for the profile or the benchmark to finish first.'; end
         local note;
-        secs, note = number_arg(secs, 5, 3, 60, 's');
+        secs, note = number_arg(secs, 5, 3, 60, 's', XP .. ' addons');
         if (secs == nil) then return note; end
         local list = names or at.names();
         if (names ~= nil) then   -- (named: each must be one loaded, or in the startup script when the loader cannot list them)
@@ -297,7 +327,7 @@ function X.new(host, N)
                 for _, n in ipairs(names) do if (not have[n:lower()]) then missing[#missing + 1] = n; end end
             end
             if (#missing > 0) then
-                return ('No loaded addon called %s (%s shows them).'):format(table.concat(missing, ', '), host.list_hint or 'the loader');
+                return ('No loaded addon called %s. %s'):format(table.concat(missing, ', '), host.list_hint or '');
             end
         end
         if (#list == 0) then return ('No addons to test: none in %s, and none named.'):format(at.source or 'the startup script'); end
@@ -385,8 +415,13 @@ function X.new(host, N)
             f:close();
         end
         at.path = p;
-        say('addon test done (' .. p .. '):');
-        for _, l in ipairs(out) do say(l); end
+        -- in the chat, one line: the three that cost the most, past their noise (the file has every addon)
+        local top = {};
+        for _, r in ipairs(rows) do
+            if (#top < 3 and r.save > r.spread and r.save > 0) then top[#top + 1] = ('%s %.2f ms'):format(r.name, r.save); end
+        end
+        say(#top == 0 and ('Addon test done: no addon costs more than the noise. In full: %s.'):format(file_of(p))
+            or ('Addon test done. The most a frame: %s. In full: %s.'):format(table.concat(top, ', '), file_of(p)));
     end
     function at.status()
         if (not at.running) then return nil; end
@@ -406,11 +441,11 @@ function X.new(host, N)
         bench.on = on; bench.t0 = now(); bench.c0 = nil;
     end
     function act.bench(secs)
-        if (bench.running) then return 'The benchmark is already running (' .. XP .. ' bench stop).'; end
+        if (bench.running) then return 'The benchmark is already running. Type ' .. XP .. ' bench stop to stop it.'; end
         if (at.running or prof.running) then return 'Wait for the profile or the addon test to finish first.'; end
         local note;
-        secs, note = number_arg(secs, 60, 20, 600, 's');
-        if (secs == nil) then return note .. (' (%s bench [seconds] or %s bench stop)'):format(XP, XP); end
+        secs, note = number_arg(secs, 60, 20, 600, 's', XP .. ' bench', 'stop');
+        if (secs == nil) then return note; end
         secs = math.floor(secs / (2 * BENCH_PHASE) + 0.5) * 2 * BENCH_PHASE;
         local keep = {};
         for _, k in ipairs(BENCH_FIXES) do if (st[k] and known[k] ~= false) then keep[#keep + 1] = k; end end
@@ -419,8 +454,8 @@ function X.new(host, N)
         bench.half = { [true] = { ms = {}, cpu = 0, n = 0 }, [false] = { ms = {}, cpu = 0, n = 0 } };
         bench.running = true;
         bench.set(true);
-        return ('Benchmark for %d s%s: %s on and off every %d s. Keep doing the same thing (standing in a busy town is best).')
-            :format(secs, note, table.concat(keep, ', '), BENCH_PHASE);
+        return ('Benchmark for %d s%s: the fixes on and off every %d s. Keep doing the same thing; a busy town is best.')
+            :format(secs, note, BENCH_PHASE);
     end
     function bench.left() return math.max(0, (bench.ends or 0) - now()); end
     function bench.tick(t, dt)
@@ -438,7 +473,7 @@ function X.new(host, N)
         if (not bench.running) then return 'The benchmark is not running.'; end
         bench.running = false;
         bench.set(true);
-        return 'Benchmark stopped; the fixes are on again.';
+        return 'Benchmark stopped. The fixes are back on.';
     end
     local function bench_stats(h)
         local c = {};
@@ -482,8 +517,11 @@ function X.new(host, N)
             f:close();
         end
         bench.path = p;
-        say('benchmark done (' .. p .. '):');
-        for _, l in ipairs(out) do say(l); end
+        -- in the chat, the verdict alone (the file and the window have the rows)
+        if (on == nil or off == nil) then say(('Benchmark done: too few frames to compare. In full: %s.'):format(file_of(p))); return; end
+        say(('Benchmark done. With the fixes on: frame rate %+.1f%%, 1%% low %+.1f%%, game CPU time %+.2f ms a frame. In full: %s.')
+            :format(100 * (on.fps / off.fps - 1), 100 * (on.low / off.low - 1), on.cpu - off.cpu, file_of(p)));
+        if (on.fps > 0 and math.abs(on.fps - off.fps) / on.fps < 0.01) then say('The frame rate is probably capped, so the CPU time shows what is saved.'); end
     end
 
     -- The live readout: frame times measured each frame (a ring of the last FT_N: 5 s at up to 240 fps), and the
@@ -509,10 +547,11 @@ function X.new(host, N)
                  as_used = s[5], as_total = s[6] };
     end
 
-    function A.status()
-        -- (first, the build running and since when: install.ps1 stamps the entry with this checkout's build, so a picture
-        -- or measurement of a fix can be checked against the build that has it)
-        say(('xiperf %s running, loaded at %s.'):format(host.version, st.loaded_at or '?'));
+    -- `/xp status all`: everything for a bug report or a diagnosis (each fix's counters, timings, the threads sampled),
+    -- after the first line; the report has these too. The maintainer's tools read some of these words: keep them.
+    function A.status_all_lines()
+        local out = {};
+        local function say(l) out[#out + 1] = l; end
         local s = N.stats(10);
         local fps, worst = frames();
         say(('%d fps; the worst frame in the last 5 s %.0f ms.'):format(fps, worst));
@@ -537,10 +576,56 @@ function X.new(host, N)
         local p = N.pads_stats(4);
         say(('gamepad search %s: %d searches made, %d passed (nothing came or went), %d device changes'):format(p[0] == 1 and 'ON' or 'off', p[1], p[2], p[3]));
         say(('network table from a copy %s: %d calls answered from it, %d asked of Windows, %d refreshes'):format(n[0] == 1 and 'ON' or 'off', n[1], n[2], n[3]));
+        for _, k in ipairs(FIXES) do if (known[k] == false) then say(('%s did not take: %s'):format(k, why[k] or '?')); end end
         if (prof.running) then say(('profile running, %d s left.'):format(math.max(0, math.ceil(prof.left())))); end
         if (bench.running) then say(('benchmark running, %d s left.'):format(math.ceil(bench.left()))); end
         if (at.running) then say('addon test: ' .. at.status()); end
+        return out;
     end
+
+    -- `/xp status`: the first line, then at most five short lines a player needs (MESSAGES.md in the suite's notes):
+    -- the frames, what is on and off, the priority and the stall log, what isn't working, what is running.
+    local waiting_for = nil;   -- (the switches load is still trying again: a function, set below)
+    function A.status_lines(all)
+        -- (first, the build running and since when: install.ps1 stamps the entry with this checkout's build, so a picture
+        -- or measurement of a fix can be checked against the build that has it)
+        local out = { ('xiperf %s running, loaded at %s.'):format(host.version, st.loaded_at or '?') };
+        if (all) then
+            for _, l in ipairs(A.status_all_lines()) do out[#out + 1] = l; end
+            return out;
+        end
+        local fps, worst = frames();
+        out[#out + 1] = ('Frames: %d fps, the worst in the last 5 s %.0f ms.'):format(fps, worst);
+        local waits = waiting_for and waiting_for() or {};
+        if (A.all_off()) then
+            out[#out + 1] = ('Fixes: all off. Type %s on to switch them back on.'):format(XP);
+        else
+            local on, off = {}, {};
+            for _, k in ipairs(FIXES) do
+                if (known[k] ~= false and not waits[k]) then if (st[k]) then on[#on + 1] = k; else off[#off + 1] = k; end end
+            end
+            out[#out + 1] = ('Fixes on: %s.%s'):format(#on > 0 and table.concat(on, ', ') or 'none', #off > 0 and (' Off: %s.'):format(table.concat(off, ', ')) or '');
+        end
+        out[#out + 1] = ('Priority: %s. Stall log: %s.'):format(st.priority and PRIORITY_SAID[st.priority] or 'as before xiperf',
+            st.sampler and ('frames over %d ms'):format(st.sample_ms or 50) or 'off');
+        local bad = {};
+        for _, k in ipairs(FIXES) do
+            if (known[k] == false) then bad[#bad + 1] = ('%s, %s'):format(k, why_short[k] or '?');
+            elseif (waits[k]) then bad[#bad + 1] = ('%s, waiting for the game'):format(k); end
+        end
+        local h = held_by(true);
+        if (h ~= nil) then bad[#bad + 1] = 'priority, ' .. h; end
+        local s = N.stats(10);
+        if ((s[6] or 0) > 0 and (s[5] or 0) / s[6] > 0.85) then
+            bad[#bad + 1] = ('memory nearly full, type %s compression on'):format(XP);
+        end
+        if (#bad > 0) then out[#out + 1] = 'Problems: ' .. table.concat(bad, '; ') .. '.'; end
+        if (prof.running) then out[#out + 1] = ('Profile: %d s left.'):format(math.max(0, math.ceil(prof.left())));
+        elseif (bench.running) then out[#out + 1] = ('Benchmark: %d s left.'):format(math.ceil(bench.left()));
+        elseif (at.running) then out[#out + 1] = ('Addon test: about %d s left.'):format(math.max(0, math.ceil(at.ends_all - now()))); end
+        return out;
+    end
+    function A.status(all) for _, l in ipairs(A.status_lines(all)) do say(l); end end
 
     -- `/xiperf mark <label>`: a timestamped label in marks.log, so frame captures can be matched to settings.
     local function mark(label)
@@ -548,7 +633,7 @@ function X.new(host, N)
         local line = ('%s\t%s\tworld=%s\tentity=%s\n'):format(os.date('%Y-%m-%d %H:%M:%S'), label, tostring(w), tostring(e));
         local f = io.open(dir .. '\\marks.log', 'a');
         if (f ~= nil) then f:write(line); f:close(); end
-        say(('marked "%s" (world draw distance %s, entity %s)'):format(label, tostring(w), tostring(e)));
+        say(('Marked "%s" in marks.log: draw distance %s, entities %s.'):format(label, tostring(w), tostring(e)));
     end
 
     -- Older builds' DLLs (xiperf.dll, xiperf-<x.y>.dll, xiperf-<x.y>-windower.dll): one the game still has loaded
@@ -563,9 +648,15 @@ function X.new(host, N)
         end
     end
 
-    -- What loading could not switch yet (not_ready), tried again 1 s on, then 2, 4 ... 64 s after each try; what is
-    -- still not ready then is said. Dropped when that switch is used meanwhile (its command, /xp off or on).
+    -- What loading could not switch yet (not_ready), tried again 1 s on, then 2, 4 ... 64 s after each try (about two
+    -- minutes in all); what is still not ready then, or did not take, is said in one line (one that takes says nothing:
+    -- the load line said "on"). Dropped when that switch is used meanwhile (its command, /xp off or on).
     local retry = nil;   -- { list = { { key, on, short } }, at = when, gap = s }
+    waiting_for = function ()   -- (for /xp status: the keys still tried again)
+        local w = {};
+        if (retry ~= nil) then for _, r in ipairs(retry.list) do w[r.key] = true; end end
+        return w;
+    end
     local function retry_later(key, on, short)
         retry = retry or { list = {}, gap = 1, at = now() + 1 };
         retry.list[#retry.list + 1] = { key = key, on = on, short = short };
@@ -577,11 +668,16 @@ function X.new(host, N)
     end
     local function retry_now()
         local left, gap = {}, retry.gap * 2;
+        local failed = {};
         for _, r in ipairs(retry.list) do
             local msg = act[r.key](r.on, true);
-            if (st[r.key] == r.on) then say(r.short .. ' on now (the game was not ready for it at load).');
+            if (st[r.key] == r.on) then   -- (on now: nothing to say)
             elseif (not_ready[r.key] and gap <= 64) then left[#left + 1] = r;
-            else say(r.short .. ': ' .. msg); end
+            elseif (not_ready[r.key]) then failed[#failed + 1] = r.short;
+            else say(msg); end
+        end
+        if (#failed > 0) then
+            say(('Not working: %s; the game wasn\'t ready in 2 minutes. Type %s on to try again.'):format(table.concat(failed, ', '), XP));
         end
         retry = #left > 0 and { list = left, gap = gap, at = now() + gap } or nil;
     end
@@ -596,32 +692,34 @@ function X.new(host, N)
         st.loaded_at = os.date('%H:%M:%S');   -- (for /xp status)
         remove_old_dlls();
         local c = read_cfg();
-        local said, waiting = {}, {};
+        local failed = {};
         local function try(key, on, short)   -- (what did not take is said, on or off; what was not ready, tried later)
-            local msg = act[key](on);
-            if (st[key] == on) then said[#said + 1] = short;
-            elseif (not_ready[key]) then waiting[#waiting + 1] = short; retry_later(key, on, short);
-            else say(short .. ': ' .. msg); end
+            act[key](on);
+            if (st[key] == on) then
+            elseif (not_ready[key]) then retry_later(key, on, short);
+            else failed[#failed + 1] = short; end
         end
         if (c.blocks) then try('blocks', true, 'state-block guard'); else st.blocks = false; end   -- (first: before the game makes blocks)
-        try('encoder', true, 'faster encoder');
+        try('encoder', true, 'faster texture encoder');
         if (not c.compression) then
-            try('compression', false, 'compression off');
+            try('compression', false, 'texture compression off');
             if (st.compression == nil) then st.compression = true; end   -- (not turned off: the game compresses as ever)
         else st.compression = true; end
         try('glare', true, 'light glare');
         try('buffers', true, 'model buffers');
-        try('net', true, 'network table');
+        try('net', true, 'network numbers');
         try('sse', true, 'SSE skinning');
         try('pads', true, 'gamepad search');
         if (c.reuse) then try('reuse', true, 'texture reuse'); else st.reuse = false; end
-        do   -- (the remembered priority: said only when it is not the default, or did not take)
-            local msg = act.priority(c.priority, true);
-            if (st.priority ~= c.priority) then say('priority: ' .. msg); elseif (c.priority ~= 'normal') then said[#said + 1] = c.priority .. ' priority'; end
-        end
+        act.priority(c.priority, true);   -- (the remembered priority)
+        if (st.priority ~= c.priority) then failed[#failed + 1] = 'the CPU priority'; end
         act.sampler(true, 50);
-        say(('on: %s; stall log over 50 ms.%s %s'):format(table.concat(said, ', '),
-            #waiting > 0 and (' Once the game is ready: %s.'):format(table.concat(waiting, ', ')) or '', host.settings_hint or ''));
+        if (not st.sampler) then failed[#failed + 1] = 'the stall log'; end
+        -- one line; what is still being tried says nothing unless it never takes (retry_now)
+        say(('%s on. %s'):format(host.version, host.settings_hint or ''));
+        if (#failed > 0) then
+            say(('Not working: %s. Type %s status for why.'):format(table.concat(failed, ', '), XP));
+        end
     end
 
     -- later: the DLL's switches handed to the next frame (Ashita: an unload comes on the command's thread, not the
@@ -665,10 +763,7 @@ function X.new(host, N)
         if (prof.running and prof.left() <= 0 and N.profile_busy() == 0) then
             prof.running = false;
             prof.summary = summarize(prof.path);
-            if (not ui_open) then
-                say('profile done: ' .. prof.path);
-                for _, l in ipairs(prof.summary) do say(l); end
-            end
+            if (not ui_open) then say(profile_said(prof.summary, prof.path)); end
         end
     end
 
@@ -680,7 +775,7 @@ function X.new(host, N)
         if (bench.running or at.running) then return 'Stop the benchmark or the addon test first.'; end
         cancel_retry();
         if (not on) then
-            if (all_was ~= nil) then return 'xiperf is off already (' .. XP .. ' on).'; end
+            if (all_was ~= nil) then return 'xiperf is already off. Type ' .. XP .. ' on to switch it on.'; end
             all_was = { sampler = st.sampler };
             for k, v in pairs(ALL_GAME_WAY) do
                 all_was[k] = st[k];
@@ -689,7 +784,7 @@ function X.new(host, N)
             if (st.sampler) then act.sampler(false); end
             all_was.priority = st.priority;
             if (st.priority and st.priority ~= 'normal') then N.priority(0); st.priority = nil; end   -- (as it was before xiperf)
-            return 'xiperf off: every fix off, the stall log stopped and the priority as it was, the game as without it (' .. XP .. ' on puts them back).';
+            return 'xiperf off: the game runs as without it. Type ' .. XP .. ' on to switch it back on.';
         end
         local was = all_was or {};
         all_was = nil;
@@ -704,24 +799,30 @@ function X.new(host, N)
         end
         if (was.sampler ~= false and not st.sampler) then act.sampler(true); end
         act.priority(was.priority or c.priority, true);
-        return 'xiperf on: the fixes back as they were.';
+        return 'xiperf on: the fixes are back as they were.';
     end
+    function A.all_off() return all_was ~= nil; end   -- (for /xp status)
 
-    local SWITCHES = { encoder = 'The faster texture encoder', compression = 'Texture compression', reuse = 'Texture reuse', blocks = 'The state-block guard', glare = 'Light glare without waiting',
-        buffers = 'Model buffers without waiting', net = 'The network table from a copy', sse = 'SSE skinning', pads = 'The gamepad search when a device comes or goes' };
+    -- one line of the main commands, and where the rest are (the README's Commands)
+    function A.help()
+        return (host.name == 'ashita' and (XP .. ' opens the settings; ' .. XP) or (XP .. ' takes'))
+            .. ' on, off, status, report, priority, bench, profile' .. (host.name == 'ashita' and '' or ('; each fix by name, e.g. ' .. XP .. ' glare off'))
+            .. '. All commands: the README, under Commands.';
+    end
     --[[ A command after /xiperf or /xp: args (the words, as typed: args[1] the command's own word), line (the whole
     * line, for a mark's label). Returns false for none given (the loader then opens its window, or says the list). --]]
     function A.command(args, line)
         local a2 = (args[2] or ''):lower();
         local a3 = (args[3] or ''):lower();
         if (a2 == '') then return false; end
-        if (a2 == 'status') then A.status();
+        if (a2 == 'status') then
+            if (a3 == '' or a3 == 'all') then A.status(a3 == 'all'); else say(('%s status takes all, or nothing.'):format(XP)); end
         elseif (a2 == 'off' or a2 == 'on') then say(act.all(a2 == 'on'));
-        elseif (SWITCHES[a2] ~= nil) then
+        elseif (NAME[a2] ~= nil) then
             -- every switch alike: on or off after it, nothing for what it is now, anything else refused
             if (a3 == 'on' or a3 == 'off') then cancel_retry(a2); say(act[a2](a3 == 'on'));
-            elseif (a3 == '') then say(('%s is %s (%s %s on or off).'):format(SWITCHES[a2], st[a2] and 'on' or 'off', XP, a2));
-            else say(('%s %s takes on or off, not "%s".'):format(XP, a2, args[3])); end
+            elseif (a3 == '') then say(('%s: %s. Type %s %s on or off.'):format(NAME[a2], st[a2] and 'on' or 'off', XP, a2));
+            else say(('%s %s takes on or off.'):format(XP, a2)); end
         elseif (a2 == 'profile') then say(act.profile(args[3]));
         elseif (a2 == 'sample') then say(a3 == 'off' and act.sampler(false) or act.sampler(true, args[3]));
         elseif (a2 == 'addons') then
@@ -736,8 +837,8 @@ function X.new(host, N)
         elseif (a2 == 'report') then say(act.report());
         elseif (a2 == 'bench') then say(a3 == 'stop' and bench.stop() or act.bench(args[3]));
         elseif (a2 == 'mark') then mark((line or ''):match('^%S+%s+%S+%s+(.+)$') or 'unnamed');
-        else say(('%s (or %s)%s; %s on, off, status, report, bench, priority, encoder, compression, reuse, blocks, glare, buffers, net, sse, pads, sample, profile, addons, mark%s.')
-            :format((XP:gsub('xp$', 'xiperf')), XP, host.name == 'ashita' and ' opens the settings' or '', XP, host.name == 'ashita' and ', update' or '')); end
+        elseif (a2 == 'help') then say(A.help());
+        else say(('"%s" isn\'t a command. %s'):format(args[2], A.help())); end
         return true;
     end
 
