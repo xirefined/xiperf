@@ -139,6 +139,14 @@ static double Ms(LARGE_INTEGER a, LARGE_INTEGER b) { LARGE_INTEGER f; QueryPerfo
 // and read at once, as the game does: the colour must come back right, a few frames late (not waited for).
 #include <d3d8.h>
 // the copy called as the game calls it: its arguments on the stack, the light's object in ebp
+// (Windower's Lua thread, stood in: asks for the frame work, and notes which thread the DLL last saw draw)
+typedef struct { int (*frames)(void*); unsigned (*tid)(void); void* dev; int r; unsigned seen; } FramesArgs;
+static DWORD WINAPI FramesAsk(LPVOID p) {
+    FramesArgs* a = (FramesArgs*)p;
+    a->r = a->frames(a->dev);
+    a->seen = a->tid ? a->tid() : 0;
+    return 0;
+}
 typedef struct { const void* light; void* dev; void* src; const RECT* r; void* dst; void* fn; } CopyArgs;
 static HRESULT CopyAs(const CopyArgs* a) {
     HRESULT h;
@@ -251,6 +259,25 @@ static int GlareTest(unsigned char* base, HMODULE m) {
             IDirect3DDevice8_Present(dev, NULL, NULL, NULL, NULL);
             GCHECK(vt[15] == pres, "unload later: its hook out at the next Present, nothing left to do");
             GCHECK(settle && settle() == 0, "unload later: nothing to settle when none waits");
+            // Windower's frame work (xiperf_frame: the glare read-back, the profile's end, the frame clock), asked from
+            // another thread as Windower's prerender asks it from its Lua thread: made by xiperf's own Present hook on
+            // the thread that draws (here this one), never on the asking thread; the unload stops it and takes the hook out
+            typedef int (*FramesFn)(void*); typedef unsigned (*TidFn)(void);
+            FramesFn frames = (FramesFn)GetProcAddress(m, "xiperf_frames"); TidFn ftid = (TidFn)GetProcAddress(m, "xiperf_frames_tid");
+            FramesArgs fa = { frames, ftid, dev, 0, 0 };
+            HANDLE th = frames ? CreateThread(NULL, 0, FramesAsk, &fa, 0, NULL) : NULL;
+            if (th) { WaitForSingleObject(th, 5000); CloseHandle(th); }
+            for (int i = 0; i < 3; i++) IDirect3DDevice8_Present(dev, NULL, NULL, NULL, NULL);
+            fa.seen = 0;
+            th = frames ? CreateThread(NULL, 0, FramesAsk, &fa, 0, NULL) : NULL;   // (asked again: its thread notes the drawing one)
+            if (th) { WaitForSingleObject(th, 5000); CloseHandle(th); }
+            unsigned drawn = ftid ? ftid() : 0;
+            GCHECK(fa.r == 1 && vt[15] != pres && drawn == GetCurrentThreadId() && fa.seen == GetCurrentThreadId(),
+                   "frame work: made at each Present on the thread that draws (%u), not the asking thread's, its hook kept in", drawn);
+            r = later ? later(dev) : -1;
+            IDirect3DDevice8_Present(dev, NULL, NULL, NULL, NULL);
+            IDirect3DDevice8_Present(dev, NULL, NULL, NULL, NULL);
+            GCHECK(r == 1 && vt[15] == pres && pending() == 0, "frame work: the unload stops it, the hook out at the next Present");
         }
         *(void**)(gfx + 0x0C) = gfx;   // (not a device: its "vtable" not code)
         GCHECK(devat && devat(base, NULL) == NULL, "device: something that is not a device refused");
