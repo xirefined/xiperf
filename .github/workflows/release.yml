@@ -2,8 +2,10 @@
 # release is made from that: named "<mod> X.Y.Z", its notes the "## X.Y.Z (date)" section of CHANGELOG.md, the zips
 # and SHA256SUMS.txt attached. Called by prepare-release.yml once it has pushed the release and its tag (a tag pushed
 # by a workflow starts no workflow of its own); also run by a tag pushed by hand, and by hand (Run workflow, the tag)
-# to publish a tag again whose run failed. A tag already released is left as it is. The same file in every xirefined
-# repo (xihdui's tools/suite.py keeps it so: change it there).
+# to publish a tag again whose run failed. A tag already released is left as it is (a draft a failed run left is made
+# again). However the tag was made, its code is checked again: the maintainer's recorded checks where the repo has them
+# (tools/gatestamp.py: the gate's pass; the rehearsal "prepare release" also needs is not asked of a fix's tag pushed by
+# hand), and tools/ci.sh. The same file in every xirefined repo (xihdui's tools/suite.py keeps it so: change it there).
 name: release
 on:
   push:
@@ -50,18 +52,29 @@ jobs:
           echo "$ver" | grep -qE '^[0-9]+(\.[0-9]+)+$' && [ "$TAG" = "v$ver" ] || { echo "$TAG: a release tag is v and the version"; exit 1; }
           echo "ver=$ver" >> "$GITHUB_OUTPUT"
           echo "mod=${GITHUB_REPOSITORY#*/}" >> "$GITHUB_OUTPUT"
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "$TAG is released already: left as it is"; echo "done=1" >> "$GITHUB_OUTPUT"
+          # (a draft, left by a run whose upload failed, is not a release: made again, below)
+          if draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft -q .isDraft 2>/dev/null); then
+            if [ "$draft" = true ]; then echo "$TAG has a draft a failed run left: it is made again"; echo "draft=1" >> "$GITHUB_OUTPUT"
+            else echo "$TAG is released already: left as it is"; echo "done=1" >> "$GITHUB_OUTPUT"; fi
           fi
       - name: Tools
         if: steps.ver.outputs.done != '1'
-        # (tried three times: Ubuntu's archive sometimes answers 503 for a minute or two)
+        # (tried three times: Ubuntu's archive sometimes answers 503 for a minute or two. Pillow for the Python tests
+        # that read fonts or pictures)
         run: |
           for i in 1 2 3; do
-            sudo apt-get update -qq && sudo apt-get install -y -qq -o Acquire::Retries=5 gcc-mingw-w64-i686 luajit && exit 0
+            sudo apt-get update -qq && sudo apt-get install -y -qq -o Acquire::Retries=5 gcc-mingw-w64-i686 luajit python3-pil && exit 0
             echo "::warning::apt-get failed (try $i of 3): Ubuntu's archive may be busy; again in 30 s"; [ $i = 3 ] || sleep 30
           done
           exit 1
+      # (a tag pushed by hand comes this way alone: the checks "prepare release" makes are made here too)
+      - name: The maintainer's own checks passed on this code (where a repo has them)
+        if: steps.ver.outputs.done != '1'
+        run: |
+          if [ -f tools/gatestamp.py ]; then python3 tools/gatestamp.py check HEAD; else echo "none in this repo"; fi
+      - name: The tests that run without the game (tools/ci.sh)
+        if: steps.ver.outputs.done != '1'
+        run: bash tools/ci.sh
       - name: Build and pack (the repo's release script)
         if: steps.ver.outputs.done != '1'
         run: |
@@ -94,8 +107,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VER: ${{ steps.ver.outputs.ver }}
           MOD: ${{ steps.ver.outputs.mod }}
+          DRAFT: ${{ steps.ver.outputs.draft }}
         run: |
           cd build/release
+          if [ "$DRAFT" = 1 ]; then gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes; fi   # (the draft alone: its tag stays)
           pre=; [ "$PRERELEASE" = true ] && pre=--prerelease
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag $pre \
             --title "$MOD $VER" --notes-file release-notes.md *.zip SHA256SUMS.txt

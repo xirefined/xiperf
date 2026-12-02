@@ -110,6 +110,9 @@ def main():
         # (without the tag: from the commit that set the version)
         git(d, 'tag', '-d', 'v1.3.0'); put(d, 'addon/x/j.lua', '--\n'); commit(d, 'j')
         check(xv(d, 'build').stdout.strip() == '1.3.0.1', 'build without the tag: ' + xv(d, 'build').stdout)
+        # (a line that reads the version is not where it was set: the count goes on, never back to the release's own)
+        put(d, 'addon/x/x.lua', get(d, 'addon/x/x.lua') + "local shown = addon.version;\n"); commit(d, 'reads it')
+        check(xv(d, 'build').stdout.strip() == '1.3.0.2', 'build without the tag, after a line that reads the version: ' + xv(d, 'build').stdout)
         # stamp, an installed copy
         cp = os.path.join(top, 'x.lua'); shutil.copy(os.path.join(d, 'addon/x/x.lua'), cp)
         r = xv(d, 'stamp', '1.3.0.1', cp)

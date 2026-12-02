@@ -21,10 +21,11 @@ jobs:
           # (a pull request's merge commit and what it merges into, its first parent)
           fetch-depth: 2
       - name: Tools
-        # (tried three times: Ubuntu's archive sometimes answers 503 for a minute or two)
+        # (tried three times: Ubuntu's archive sometimes answers 503 for a minute or two. Pillow for the Python tests
+        # that read fonts or pictures)
         run: |
           for i in 1 2 3; do
-            sudo apt-get update -qq && sudo apt-get install -y -qq -o Acquire::Retries=5 gcc-mingw-w64-i686 luajit && exit 0
+            sudo apt-get update -qq && sudo apt-get install -y -qq -o Acquire::Retries=5 gcc-mingw-w64-i686 luajit python3-pil && exit 0
             echo "::warning::apt-get failed (try $i of 3): Ubuntu's archive may be busy; again in 30 s"; [ $i = 3 ] || sleep 30
           done
           exit 1

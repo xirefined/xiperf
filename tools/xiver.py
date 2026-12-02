@@ -89,8 +89,12 @@ def build():
     if not in_git(): return v
     base = None
     if git('rev-parse', '-q', '--verify', f'refs/tags/v{v}^{{commit}}', ok=True): base = f'v{v}'
-    else:            # (no tag here, a clone without tags: where the version was last set, which is the release's commit)
-        base = (git('log', '-1', '--format=%H', '-G', "addon.version", '--', *entries(), ok=True) or '').strip() or None
+    else:            # (no tag here, a clone without tags: where the version was last set, which is the release's commit.
+                     # Only a line that sets it: one that reads it, "version = addon.version", is not a release)
+        base = (git('log', '-1', '--format=%H', '-G', r'^[[:blank:]]*_?addon\.version[[:blank:]]*=', '--', *entries(), ok=True) or '').strip() or None
+        if sys.stderr.isatty():      # (said only to a person: an installer that reads the answer from a pipe is left alone)
+            print(f'xiver: no tag v{v} here: counted from the commit that set the version ({(base or "none")[:10]}); '
+                  'git fetch --tags gives the release\'s own count', file=sys.stderr)
     if not base: return v
     # (every commit since the release, not main's first-parent line: a landing merges main into its branch and main
     # moves to it, so that line can run through the branch and count fewer; all of them only ever grows on main)

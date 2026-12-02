@@ -50,13 +50,16 @@ jobs:
           # (a token that may push to main where main is protected; else the workflow's own)
           token: ${{ secrets.RELEASE_TOKEN || github.token }}
       - name: Tools
-        # (tried three times: Ubuntu's archive sometimes answers 503 for a minute or two)
+        # (tried three times: Ubuntu's archive sometimes answers 503 for a minute or two. Pillow for the Python tests
+        # that read fonts or pictures)
         run: |
           for i in 1 2 3; do
-            sudo apt-get update -qq && sudo apt-get install -y -qq -o Acquire::Retries=5 gcc-mingw-w64-i686 luajit && exit 0
+            sudo apt-get update -qq && sudo apt-get install -y -qq -o Acquire::Retries=5 gcc-mingw-w64-i686 luajit python3-pil && exit 0
             echo "::warning::apt-get failed (try $i of 3): Ubuntu's archive may be busy; again in 30 s"; [ $i = 3 ] || sleep 30
           done
           exit 1
+      # (the gate's stamp on this code; `check HEAD --release` would also require the free fonts' gate and a rehearsal
+      # in it, which only tools/work.py stamp records: not required yet, the maintainer's choice)
       - name: The maintainer's own checks passed on this code (where a repo has them)
         run: |
           if [ -f tools/gatestamp.py ]; then python3 tools/gatestamp.py check HEAD; else echo "none in this repo"; fi
@@ -81,6 +84,14 @@ jobs:
         run: |
           if [ -f tools/release.sh ]; then bash tools/release.sh; else bash release.sh; fi
           ls -l build/release
+      # (a dry run's zips, exactly as GitHub packed them, kept a week as the run's artifact: to test them on Windows)
+      - name: The zips kept (a dry run)
+        if: ${{ inputs.dry_run }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-zips
+          path: build/release/*.zip
+          retention-days: 7
       - name: The release commit and its tag
         env:
           VER: ${{ steps.release.outputs.ver }}

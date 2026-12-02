@@ -1,0 +1,1 @@
+- For contributors: a published tag runs the gate stamp check (where a repo has one) and `tools/ci.sh` before packing; a draft left by a failed run is made again; a prepare-release dry run keeps its zips as the run's artifact.
