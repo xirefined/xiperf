@@ -1,0 +1,1 @@
+- For contributors: without the release's tag, a build's fourth number counts every commit in the history, so it never falls below a build counted from the tag.
