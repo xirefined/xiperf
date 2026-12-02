@@ -1394,8 +1394,8 @@ int main(int argc, char** argv) {
         printf("      %s", txt);
         char want[32];
         sprintf(want, "0x%08x", (unsigned)(uintptr_t)(base + 0x2f3000));   // the image is not a loaded module: raw addresses
-        const char* lf = strstr(txt, "long frame ");
-        int lfms = lf ? atoi(lf + 11) : 0;
+        const char* lfr = strstr(txt, "long frame ");
+        int lfms = lfr ? atoi(lfr + 11) : 0;
         CHECK(started && slong() == 1 && lfms >= 400 && strstr(txt, "test.exe+"),
               "stall sampler: one long frame reported (%d ms), with samples and this program among the callers", lfms);
         CHECK(strstr(txt, "0x102f") || strstr(txt, "0x0e8f") || strstr(txt, "0x0eb") , "stall sampler: the hot code is in the game's DXT3 encoder range");
