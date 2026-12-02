@@ -279,10 +279,10 @@ function M.run(o)
     if (saved) then f:write(text); f:close(); end
     local okg, imgui = pcall(require, 'imgui');
     local copied = okg and imgui.SetClipboardText ~= nil and pcall(imgui.SetClipboardText, text);
-    local where = copied and saved and 'copied to the clipboard and saved to report.txt in the addon\'s folder'
-        or copied and 'copied to the clipboard' or saved and 'saved to report.txt in the addon\'s folder' or 'could not be saved';
-    return ('Report %s. Paste it into a new issue at github.com/xirefined/%s/issues (nothing is sent by itself; it holds no paths or names).')
-        :format(where, o.name);
+    -- (one short line, as every message of the suite: nothing is sent anywhere, and the report holds no paths or names)
+    if (not copied and not saved) then return 'Couldn\'t save the report.'; end
+    local where = copied and saved and 'copied and saved to report.txt' or copied and 'copied' or 'saved to report.txt';
+    return ('Report %s. Paste it into a new issue: github.com/xirefined/%s/issues'):format(where, o.name);
 end
 
 return M;
