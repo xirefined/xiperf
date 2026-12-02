@@ -7,7 +7,10 @@
  * it; the call runs, installing a hook of its own on top; ours cannot come out; the next call put it on top again, over
  * the chain it was still in, and Present called round that chain for ever); a call taken by the render thread just as
  * its time ran out (it ran from the caller's stack after the caller had given up); no frame at all; the unload made
- * later, with no one waiting; the DLL's own Present hook; and two callers at once while frames come.
+ * later, with no one waiting; the DLL's own Present hook; two callers at once while frames come; and our hook cut out
+ * of the chain while marked in (a hook placed without compare-and-swap, which read the slot before ours went in and
+ * wrote it after: every call after waited out its time; Windower, ximap reloaded every 1.2 s, 3 of 64 after a zone
+ * change, 2026-12-01), or under a hook that stops calling down.
  * Checked: each Present reaches the device's own once, nothing loops, every call is made on the render thread (here the
  * main thread) and never on the caller's, and a call with no frame drawn gives up in its time and is never made.
  * Prints "PASS ..." lines and "render_call: all passed" (exit 0), or "FAIL ..." lines (exit 1). */
@@ -34,6 +37,15 @@ static HRESULT __stdcall pf(void *d, const RECT *a, const RECT *b, HWND w, const
 /* an install, as a render call runs it: a hook of its own on top */
 static void *g_xm_next;
 static HRESULT __stdcall xm(void *d, const RECT *a, const RECT *b, HWND w, const void *r) { return ((rc_present_t)g_xm_next)(d, a, b, w, r); }
+/* a hook placed without compare-and-swap: it read the slot when it held the device's own, and wrote itself in after
+ * ours went in (ours cut out of the chain, still marked in) */
+static HRESULT __stdcall stale(void *d, const RECT *a, const RECT *b, HWND w, const void *r) { return bottom(d, a, b, w, r); }
+/* a hook that stops calling down while g_mute is set (the frame not passed on) */
+static void *g_mute_next; static volatile LONG g_mute; static int g_muted;
+static HRESULT __stdcall mute(void *d, const RECT *a, const RECT *b, HWND w, const void *r) {
+    if (g_mute) { g_muted++; return S_OK; }
+    return ((rc_present_t)g_mute_next)(d, a, b, w, r);
+}
 /* a DLL's own Present hook that runs what waits (xihdui's) */
 static void *g_own_next;
 static HRESULT __stdcall own(void *d, const RECT *a, const RECT *b, HWND w, const void *r) { render_run(); return ((rc_present_t)g_own_next)(d, a, b, w, r); }
@@ -61,7 +73,7 @@ static int frames_until(call_t *c) { int f = 0; while (!c->done && f < 500 && !g
 static int fails;
 #define CHECK(c, ...) do { if (c) printf("PASS " __VA_ARGS__); else { printf("FAIL " __VA_ARGS__); fails++; } printf("\n"); } while (0)
 /* as a DLL just loaded: the slot the device's own, ours in no chain */
-static void fresh(void) { TOP = (void *)bottom; g_rc_in = 0; g_loop = 0; g_pf_depth = 0; g_bottom = 0; }
+static void fresh(void) { TOP = (void *)bottom; memset((void *)g_rc_in, 0, sizeof g_rc_in); memset((void *)g_rc_lost, 0, sizeof g_rc_lost); g_loop = 0; g_pf_depth = 0; g_bottom = 0; }
 
 /* two callers at once */
 static volatile LONG g_stress_ok, g_stress_bad, g_stress_go;
@@ -81,19 +93,19 @@ int main(void) {
 
     /* 1. alone: in for one frame, made there, out again */
     call_t c1 = { job_nothing, 0, 2000 }; HANDLE t = start(&c1);
-    while (TOP != (void *)rc_boot_present && !c1.done) Sleep(1);
+    while (!rc_ours(TOP) && !c1.done) Sleep(1);
     int frames = frames_until(&c1);
     WaitForSingleObject(t, 5000); CloseHandle(t);
-    CHECK(c1.r == 1 && g_ran[0] == 1 && !g_wrong && TOP == (void *)bottom && !g_rc_in && g_bottom == frames,
+    CHECK(c1.r == 1 && g_ran[0] == 1 && !g_wrong && TOP == (void *)bottom && !rc_any_in() && g_bottom == frames,
           "alone: made on the render thread, the slot back to the device's own (%d frames)", frames);
 
     /* 2. the boot: portfix goes over our hook before its frame; the call installs a hook of its own on top */
     call_t c2 = { job_install, 1, 2000 }; t = start(&c2);
-    while (TOP != (void *)rc_boot_present && !c2.done) Sleep(1);
+    while (!rc_ours(TOP) && !c2.done) Sleep(1);
     g_pf_next = TOP; TOP = (void *)pf;          /* (portfix's start: once, what it found kept) */
     g_bottom = 0; frames = frames_until(&c2);
     WaitForSingleObject(t, 5000); CloseHandle(t);
-    CHECK(c2.r == 1 && g_ran[1] == 1 && !g_wrong && TOP == (void *)xm && g_rc_in && g_bottom == frames && !g_loop,
+    CHECK(c2.r == 1 && g_ran[1] == 1 && !g_wrong && TOP == (void *)xm && rc_any_in() && g_bottom == frames && !g_loop,
           "under portfix: made, the install's hook on top, ours left in, each frame the device's own once (%d frames)", frames);
 
     /* 3. the next call (the one that crashed): our hook is still in the chain, under portfix */
@@ -111,7 +123,7 @@ int main(void) {
     WaitForSingleObject(t, 5000); CloseHandle(t);
     CHECK(c4.done && c4.r == 0 && g_ran[3] == 0 && c4.took >= 250 && c4.took < 2000 && !waiting(),
           "no frame: given up after %lu ms, not made (nothing run on the caller's thread)", (unsigned long)c4.took);
-    CHECK(TOP == (void *)bottom && !g_rc_in, "no frame: our hook taken out again");
+    CHECK(TOP == (void *)bottom && !rc_any_in(), "no frame: our hook taken out again");
     for (int i = 0; i < 5 && !g_loop; i++) present();
     CHECK(!g_loop && g_ran[3] == 0, "its job not made later");
 
@@ -131,13 +143,13 @@ int main(void) {
     present();                                  /* (it has run: a frame lately) */
     call_t c6 = { job_nothing, 5, 2000 }; t = start(&c6);
     int ours_seen = 0; frames = 0;
-    while (!c6.done && frames < 500) { present(); frames++; ours_seen |= TOP == (void *)rc_boot_present; Sleep(1); }
+    while (!c6.done && frames < 500) { present(); frames++; ours_seen |= rc_ours(TOP); Sleep(1); }
     WaitForSingleObject(t, 5000); CloseHandle(t);
     CHECK(c6.r == 1 && g_ran[5] == 1 && !g_wrong && !ours_seen && TOP == (void *)own, "own hook: made there, ours never put in (%d frames)", frames);
     /* its hook stops running (taken out, no frames through it): after a while ours goes in again for a call */
     TOP = (void *)bottom; Sleep(RC_OWN_MS + 50);
     call_t c7 = { job_nothing, 6, 2000 }; t = start(&c7);
-    while (TOP != (void *)rc_boot_present && !c7.done) Sleep(1);
+    while (!rc_ours(TOP) && !c7.done) Sleep(1);
     frames = frames_until(&c7);
     WaitForSingleObject(t, 5000); CloseHandle(t);
     CHECK(c7.r == 1 && g_ran[6] == 1 && !g_wrong && TOP == (void *)bottom, "own hook gone: ours in for the call, and out (%d frames)", frames);
@@ -145,7 +157,7 @@ int main(void) {
     /* 7. Ashita's unload: render_later, none waiting */
     fresh();
     static rc_job_t later = RC_JOB(job_nothing, (void *)7);
-    CHECK(render_later(dev(), &later) == 1 && TOP == (void *)rc_boot_present && g_ran[7] == 0, "later: set at once, nothing made yet");
+    CHECK(render_later(dev(), &later) == 1 && rc_ours(TOP) && g_ran[7] == 0, "later: set at once, nothing made yet");
     CHECK(render_later(dev(), &later) == 1, "later: asked twice before its frame");
     g_bottom = 0; present();
     CHECK(g_ran[7] == 1 && !g_wrong && TOP == (void *)bottom && g_bottom == 1, "later: made once at the next frame, the slot back");
@@ -161,7 +173,7 @@ int main(void) {
     render_later(dev(), &later);
     g_pf_next = TOP; TOP = (void *)pf;
     present();
-    CHECK(g_ran[7] == 3 && TOP == (void *)pf && g_rc_in, "later under portfix: made, left in");
+    CHECK(g_ran[7] == 3 && TOP == (void *)pf && rc_any_in(), "later under portfix: made, left in");
     render_later(dev(), &later);
     CHECK(TOP == (void *)pf, "later again: not put in a second time");
     for (int i = 0; i < 20 && !g_loop; i++) present();
@@ -195,7 +207,62 @@ int main(void) {
     CHECK(g_stress_ok == 300 && !g_stress_bad && !g_wrong && !g_loop && !g_rc_loops && !waiting(),
           "two callers, %d frames: %ld made, %ld given up, %ld off the render thread, no loop", n, (long)g_stress_ok, (long)g_stress_bad, (long)g_wrong);
 
-    /* 10. on the render thread itself: made at once */
+    /* 10. cut out of the chain while marked in: the call is made through a fresh hook of ours, put on top after it waited
+     * RC_LOST_MS, and the next call is made at once, through another */
+    fresh(); g_loop = 0;
+    unsigned f0 = g_rc_fresh;
+    call_t c10 = { job_nothing, 11, 3000 }; t = start(&c10);
+    while (!rc_ours(TOP) && !c10.done) Sleep(1);
+    TOP = (void *)stale;                        /* (ours cut out) */
+    frames = frames_until(&c10);
+    WaitForSingleObject(t, 5000); CloseHandle(t);
+    CHECK(c10.r == 1 && g_ran[11] == 1 && !g_wrong && c10.took < RC_LOST_MS + 1000 && g_rc_fresh == f0 + 1 && !g_loop,
+          "cut out: made through a fresh hook after %lu ms (%u fresh)", (unsigned long)c10.took, g_rc_fresh - f0);
+    call_t c11 = { job_nothing, 12, 3000 }; t = start(&c11);
+    frames = frames_until(&c11);
+    WaitForSingleObject(t, 5000); CloseHandle(t);
+    CHECK(c11.r == 1 && g_ran[12] == 1 && c11.took < RC_LOST_MS && g_rc_fresh == f0 + 1 && TOP == (void *)stale,
+          "cut out: the next call made at once (%lu ms), the lost hook not counted on, the slot as the other hook left it", (unsigned long)c11.took);
+    for (int i = 0; i < 20 && !g_loop; i++) present();
+    CHECK(!g_loop && !g_rc_loops, "cut out: no loop");
+
+    /* 11. under a hook that stops calling down: a fresh one over it makes the call; once that hook calls down again, ours
+     * under it passes calls through, and nothing loops */
+    fresh(); f0 = g_rc_fresh;
+    call_t c12 = { job_nothing, 13, 3000 }; t = start(&c12);
+    while (!rc_ours(TOP) && !c12.done) Sleep(1);
+    for (;;) { void *top = TOP; g_mute_next = top; if (InterlockedCompareExchangePointer(&TOP, (void *)mute, top) == top) break; }
+    g_mute = 1; g_muted = 0; g_bottom = 0;
+    frames = frames_until(&c12);
+    WaitForSingleObject(t, 5000); CloseHandle(t);
+    CHECK(c12.r == 1 && g_ran[13] == 1 && g_rc_fresh == f0 + 1 && g_muted > 0, "under a hook that does not call down: made through a fresh hook (%lu ms)", (unsigned long)c12.took);
+    g_mute = 0; g_bottom = 0;
+    for (int i = 0; i < 20 && !g_loop; i++) present();
+    CHECK(!g_loop && !g_rc_loops && g_bottom == 20, "that hook calls down again: each frame the device's own once, no loop");
+
+    /* 12. no frame with ours on top: no fresh hook spent on it, and taken out again */
+    fresh(); f0 = g_rc_fresh;
+    call_t c13 = { job_nothing, 14, 700 }; t = start(&c13);
+    WaitForSingleObject(t, 5000); CloseHandle(t);
+    call_t c14 = { job_nothing, 14, 700 }; t = start(&c14);
+    WaitForSingleObject(t, 5000); CloseHandle(t);
+    CHECK(c13.r == 0 && c14.r == 0 && g_ran[14] == 0 && g_rc_fresh == f0 && TOP == (void *)bottom && !rc_any_in(),
+          "no frame, ours on top: given up, no fresh hook spent, taken out");
+
+    /* 13. render_later cut out: asked again after RC_LOST_MS, a fresh hook makes it */
+    fresh(); f0 = g_rc_fresh;
+    static rc_job_t later3 = RC_JOB(job_nothing, (void *)15);
+    render_later(dev(), &later3);
+    TOP = (void *)stale;
+    for (int i = 0; i < 5; i++) present();
+    int before15 = g_ran[15];
+    Sleep(RC_LOST_MS + 50);
+    render_later(dev(), &later3);
+    present();
+    CHECK(before15 == 0 && g_ran[15] == 1 && g_rc_fresh == f0 + 1, "later cut out: made once asked again, through a fresh hook");
+    fresh();
+
+    /* 14. on the render thread itself: made at once */
     int before = g_ran[10];
     CHECK(render_call(dev(), job_nothing, (void *)10, 0) == 1 && g_ran[10] == before + 1, "on the render thread: made at once");
 

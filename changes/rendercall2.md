@@ -1,0 +1,1 @@
+- On Windower, a command or load made just after a zone change no longer fails with "the game drew no frame" when another hook took the drawing thread's slot meanwhile (render_call.h from xihdui 8a0b722).
