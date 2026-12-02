@@ -852,8 +852,11 @@ static DWORD WINAPI SamplerMain(LPVOID p) {
         if (id != cur) {   // that frame ended
             if (fine) { timeEndPeriod(1); fine = 0; }
             // its length as the game thread measured it (this thread may have been held up, and seen several
-            // frames end at once: their sum is not one long frame)
-            double ms = id - cur <= 15 ? (double)g_frameLen[cur & 15] / perMs : 0;
+            // frames end at once: their sum is not one long frame, and the longest of them is the one to judge, as
+            // the samples taken meanwhile are mostly its; judging only the first missed a long frame behind a short
+            // one when the PC was busy)
+            double ms = 0;
+            for (LONG k = cur; id - cur <= 15 && k != id; k++) { double l = (double)g_frameLen[k & 15] / perMs; if (l > ms) ms = l; }
             if (ms >= g_thresholdMs && g_watch[0].n > 0) {
                 InterlockedIncrement(&g_longFrames);
                 if (!lastReport || GetTickCount() - lastReport >= XS_REPORT_GAP) { Report(ms, skipped); skipped = 0; lastReport = GetTickCount(); }

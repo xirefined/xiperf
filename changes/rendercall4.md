@@ -1,0 +1,2 @@
+- The stall log judges the longest of the frames that ended while it was held up (a busy PC), not only the first of them: a long frame behind a short one is no longer missed.
+- For contributors: the device test drives a profile by its own state (`xiperf_profile_running`, `xiperf_profile_busy`) rather than by the clock, and the stall sampler test uses a 400 ms frame over a 250 ms bar; both failed on a busy PC.

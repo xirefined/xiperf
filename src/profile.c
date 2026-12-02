@@ -710,6 +710,8 @@ EXPORT double xiperf_thread_ms(void) {
 /* the profile's hooks out now (game thread: the addon unloading) */
 EXPORT void xiperf_profile_unhook(void) { tex_hooks_off(); }
 EXPORT int xiperf_profile_busy(void) { return g_prof_busy != 0; }
+/* 1 while a profile's run counts frames (from when its thread has started sampling: the tests wait for it) */
+EXPORT int xiperf_profile_running(void) { return g_pf_on != 0; }
 DWORD profile_tid(void) { return g_prof_busy ? g_prof_tid : 0; }   /* (xiperf_stats: the thread a profile running samples) */
 EXPORT int xiperf_profile(const char *path, int ms, void *dev) {
     if (InterlockedExchange(&g_prof_busy, 1)) return -1;
