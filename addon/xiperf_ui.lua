@@ -80,7 +80,7 @@ local function draw_settings(imgui, env)
         'Textures and buffers the game\'s state blocks saved kept until the block is deleted. With DXVK, a block applied after the game let go of what it saved could crash the game.');
     head(imgui, 'No waiting on the GPU');
     switch(imgui, env, 'glare', 'Light glare',
-        'Each light\'s brightness from a few frames before, not waited for. Towns full of lamps.');
+        'The game\'s check of what is hidden behind something (lamps\' glare, characters, doors) from a few frames before, not waited for. Towns full of lamps.');
     switch(imgui, env, 'buffers', 'Model buffers',
         'Models built without waiting for the GPU to finish drawing the last ones.');
     head(imgui, 'Characters');

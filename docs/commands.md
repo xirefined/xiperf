@@ -29,7 +29,7 @@ state-block guard are remembered; the others come back on when xiperf loads.
 | `/xp compression on` or `off` | Texture compression: on gives fewer small hitches and softer textures; off (the default) gives sharper textures and shorter loading freezes, and uses more memory. Changes the textures loaded from then on |
 | `/xp reuse on` or `off` | Reuse textures the game has finished with, instead of making new ones (fewer hitches walking) |
 | `/xp blocks on` or `off` | The state-block guard, on Ashita: keeps the textures and buffers the game's saved graphics states point to until the game is done with them (with DXVK, the game could otherwise crash, rarely, on a zone change). It covers the states the game saves after xiperf loads; on Windower the game saves none then. Off keeps no new ones, and lets go of what it keeps as the game deletes each state |
-| `/xp glare on` or `off` | Street lamps' glare without waiting on the graphics card (towns full of lamps) |
+| `/xp glare on` or `off` | The game's check of what is hidden (street lamps' glare, characters, doors) without waiting on the graphics card (towns full of lamps) |
 | `/xp buffers on` or `off` | Character and object models without waiting on the graphics card |
 | `/xp sse on` or `off` | The game's faster code for moving characters, on AMD processors too |
 | `/xp pads on` or `off` | The gamepad looked for only when a device is plugged in or out. While the one set in the game's settings is missing, the game looks for it every second and a half, a hitch each time |

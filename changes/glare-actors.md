@@ -1,0 +1,3 @@
+- A character or door coming into view is drawn at once, not a few frames late: the light glare fix answers the game's first visibility check for it "visible" (lamps' glare still waits for its own, so none shows through a wall).
+- `/xp status all` and the report count the game's visibility checks for characters and doors.
+- For contributors: TECHNICAL.md's "Light glare" now describes the game's check as the visibility check it is: its six callers, the characters' 4-frame cadence, and what a late answer can and can't do.
