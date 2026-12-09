@@ -157,10 +157,24 @@ whole 4 GB, not 2 GB; texture reuse keeps nothing past 80% of it.
 
 ### Light glare
 
-For each light it may draw a glare for, FFXiMain (0x6c8b0) draws a 16x16 sample of the scene into a render target,
-copies it into a system-memory surface (CopyRects, 0x6c8fd) and locks that straight away (0x6c91c) to sum its
-brightness. The lock waits for the GPU to finish everything queued before it. Al Zahbi has fifty and more lights in
-view: the game's thread spent about 60% of its time in that wait, at 40-50 fps (`/xiperf profile`).
+FFXiMain's visibility check (0x6c8b0) draws a 16x16 sample of the scene into a render target, copies it into a
+system-memory surface (CopyRects, 0x6c8fd) and locks that straight away (0x6c91c) to count its bright texels: 0 hidden
+to 256 fully visible. The lock waits for the GPU to finish everything queued before it. Al Zahbi has fifty and more
+lights in view: the game's thread spent about 60% of its time in that wait, at 40-50 fps (`/xiperf profile`).
+
+Each check has its own object (the game's constructor 0x6c260), so its own surface. It's reached through 0x6c280, from
+six places (names from xi-on-anything's function list for an older build, matched by position):
+
+| Caller | What the count does |
+|---|---|
+| The effect generator, twice (0x4a960, 0x4e6ff) | a glare's brightness, or whether it's drawn |
+| The flare element (0x54ae2) | whether it's drawn; the only caller that can check at the sky's depth (the sun's flare) |
+| The door actor (0xac894) | 0: the door isn't drawn |
+| The character actor's OnDraw (0xcc688) | kept at the actor's +0x9f4; 0: the character isn't drawn |
+| The character actor's OcclusionClip (0xcd011) | nothing calls the code that calls it |
+
+A character is checked every 4th frame (the game's frame counter & 3 against the actor's own phase) and its answer kept
+in between, so the game already acts on answers up to 3 frames old.
 
 xiperf rewrites the three calls, each keeping its pushes and calling xiperf directly with the same arguments:
 
@@ -177,7 +191,18 @@ xiperf's own surfaces are read 3 frames later, when the GPU is done with them. A
 follows about 4 frames late; nothing else changes. Samples are kept per light: the game's function runs with the
 light's object in ebp, which `xiperf_glare_copy` (a two-instruction stub) notes before the copy. A light seen for the
 first time gets a blank sample (not visible) until its own comes back, so it too appears about 4 frames late instead
-of making the game wait.
+of making the game wait. That's right for the effects: their glare draws without a depth test, so "visible" at once
+could flash it through a wall.
+
+For a character or a door a blank sample would mean not drawn until its next check, a cadence late. So the calls from
+the character's OnDraw and from the door actor (found by their bytes: `lea ecx,[esi+8f0h]; call ...; cmp eax,ebp; mov
+[esi+9f4h],eax` and `lea ecx,[esi+88ch]; call ...; test eax,eax; je`) are pointed at `xiperf_glare_actor`, which
+notes the check's object (ecx) and jumps on to 0x6c280. A new one of theirs gets a full sample: drawn at once, and
+where a wall is in front, the depth test hides it. After that a character's answer follows about 4 frames late, as a
+glare's does: one coming out from behind a wall is drawn about 4 frames later than the game alone would. A late answer
+moves each change once; it can't make a character flicker (that took another object's sample, which 1.9's samples by
+order gave lamps). Either call not found, or calling something else than the other: that one is left alone and its
+new ones get the blank, as before. `/xp status all` counts the checks and the new ones drawn at once.
 
 ### Texture reuse
 

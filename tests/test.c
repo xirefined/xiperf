@@ -198,6 +198,11 @@ static HRESULT CopyAs(const CopyArgs* a) {
                       "call *20(%1)\n\tpop %%ebp" : "=a"(h) : "b"(a) : "ecx", "edx", "memory");
     return h;
 }
+// the character check's call as the game makes it (0x100cc688: the probe object in ecx, 9 arguments, ret 24h)
+static void ActorAs(void* fn, const void* obj) {
+    __asm__ volatile ("pushl $0\n\tpushl $0\n\tpushl $0\n\tpushl $0\n\tpushl $0\n\tpushl $0\n\tpushl $0\n\tpushl $0\n\tpushl $0\n\t"
+                      "call *%0" :: "r"(fn), "c"(obj) : "eax", "edx", "memory");
+}
 // a vertex buffer lock called as the game's at 0x2cea5: its object in esi, (this, offset, size, out, flags) on the stack
 typedef struct { const void* obj; void* vb; UINT off, size; BYTE** out; DWORD flags; void* fn; } VbArgs;
 static HRESULT VbLockAs(const VbArgs* a) {
@@ -354,7 +359,7 @@ static int GlareTest(unsigned char* base, HMODULE m) {
     #define READ_LIGHT(obj, from, out) do { CopyArgs ca_ = { obj, dev, from, &r, sys, (void*)copy }; D3DLOCKED_RECT l_; out = 0; \
         if (SUCCEEDED(CopyAs(&ca_)) && SUCCEEDED(lock(sys, &l_, &r, D3DLOCK_READONLY))) { out = ((uint32_t*)((uint8_t*)l_.pBits + 7 * l_.Pitch))[9] & 0xffffff; unlock(sys); } } while (0)
     uint32_t got[2][8];
-    double st[6] = { 0 };
+    double st[10] = { 0 };
     for (int phase = 0; phase < 2; phase++)
         for (int f = 0; f < 8; f++) {
             IDirect3DDevice8_SetRenderTarget(dev, rt, NULL);
@@ -390,8 +395,39 @@ static int GlareTest(unsigned char* base, HMODULE m) {
     D3DLOCKED_RECT ls; uint32_t own = 0;
     if (SUCCEEDED(IDirect3DSurface8_LockRect(sys, &ls, NULL, D3DLOCK_READONLY))) { own = ((uint32_t*)((uint8_t*)ls.pBits + 7 * ls.Pitch))[9] & 0xffffff; IDirect3DSurface8_UnlockRect(sys); }
     GCHECK(own != 0xffffff && own != 0xff0000 && own != 0x0000ff, "glare: the game's surface never written, nor waited for (%06x)", own);
-    GCHECK(glare(base, 0) == 1 && memcmp(site, orig, 7) == 0 && memcmp(lsite, lorig, 7) == 0 && memcmp(usite, uorig, 6) == 0,
-           "glare off: the game's three calls back exactly");
+    // the character and door checks (0x100cc688, 0x100ac894): their calls go through xiperf_glare_actor, which notes the
+    // probe object and goes on to the game's check (0x1006c280: here a bare "ret 24h", the test's stand-in for it)
+    void* actorfn = (void*)GetProcAddress(m, "xiperf_glare_actor");
+    uint8_t *crel = base + 0xcc689, *drel = base + 0xac895, *check = base + 0x6c280, checkorig[3];
+    double st2[10] = { 0 };
+    stats(st2);
+    GCHECK(actorfn && crel + 4 + *(int32_t*)crel == (uint8_t*)actorfn && drel + 4 + *(int32_t*)drel == (uint8_t*)actorfn && st2[6] == 2,
+           "glare: the character and door checks' calls go through xiperf_glare_actor (%g of 2)", st2[6]);
+    if (actorfn) {
+        static int actorA;
+        uint32_t a0, a1, l0;
+        memcpy(checkorig, check, 3);
+        DWORD op;
+        VirtualProtect(check, 3, PAGE_EXECUTE_READWRITE, &op);
+        memcpy(check, "\xc2\x24\x00", 3);
+        IDirect3DDevice8_SetRenderTarget(dev, rt, NULL);
+        IDirect3DDevice8_Clear(dev, 0, NULL, D3DCLEAR_TARGET, 0xff000000, 1, 0);
+        IDirect3DDevice8_SetRenderTarget(dev, bb, NULL);
+        ActorAs(actorfn, &actorA);
+        READ_LIGHT(&actorA, rt, a0);                   // a new character: a full sample (drawn at once)
+        static int lightC;
+        READ_LIGHT(&lightC, rt, l0);                   // a new light: blank, as before
+        for (int f = 0; f < 6; f++) { IDirect3DDevice8_Present(dev, NULL, NULL, NULL, NULL); frame(); }
+        ActorAs(actorfn, &actorA);
+        READ_LIGHT(&actorA, rt, a1);                   // then its own (black) once read back
+        memcpy(check, checkorig, 3);
+        stats(st2);
+        GCHECK(a0 == 0xffffff && l0 == 0 && a1 == 0 && st2[8] == 2 && st2[9] == 1,
+               "glare: a new character drawn at once, a new light still blank, then each its own (%06x %06x %06x; %g checks, %g new)", a0, l0, a1, st2[8], st2[9]);
+    }
+    GCHECK(glare(base, 0) == 1 && memcmp(site, orig, 7) == 0 && memcmp(lsite, lorig, 7) == 0 && memcmp(usite, uorig, 6) == 0 &&
+           crel + 4 + *(int32_t*)crel == check && drel + 4 + *(int32_t*)drel == check,
+           "glare off: the game's three calls back exactly, and the character and door checks' calls");
     // off: the copy is the game's own (straight through)
     /* (r as above) */
     IDirect3DDevice8_SetRenderTarget(dev, rt, NULL);
@@ -1196,7 +1232,7 @@ int main(int argc, char** argv) {
                 DIFFS_ONLY_AT(0x39c6c + D, 4, 0x39cfd + D, 4);
         CHECK(u && uncomp(base, 0) == 1 && !memcmp(text, moved, textLen), "moved code: no-compression in at the new place, and out");
         int g = glare && glare(base, 1) == 1 && base[0x6c8f9 + D + 2] == 0xE8 && base[0x6c918 + D + 2] == 0xE8 && base[0x6c966 + D + 1] == 0xE8 &&
-                DIFFS_ONLY_AT(0x6c8f9 + D, 7, 0x6c918 + D, 7, 0x6c966 + D, 6);
+                DIFFS_ONLY_AT(0x6c8f9 + D, 7, 0x6c918 + D, 7, 0x6c966 + D, 6, 0xcc689 + D, 4, 0xac895 + D, 4);   // (and the character and door checks' calls)
         CHECK(g && glare(base, 0) == 1 && !memcmp(text, moved, textLen), "moved code: glare in at the new place, and out");
         int v = vb && vb(base, 1) == 1 && base[0x2ce9d + D + 6] == 0xE8 && DIFFS_ONLY_AT(0x2ce9d + D, 11);
         CHECK(v && vb(base, 0) == 1 && !memcmp(text, moved, textLen), "moved code: buffers in at the new place, and out");

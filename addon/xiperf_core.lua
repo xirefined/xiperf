@@ -209,8 +209,9 @@ function X.new(host, N)
         local ub = N.sbguard_unseen();
         lines[#lines + 1] = ('blocks made: %d with all state, %d other kinds, %d recorded, %d deleted; applied: %d never seen made (tokens %s), %d seen but not known')
             :format(b[6], b[7], b[8], b[9], b[10], ub ~= '' and ub or 'none', b[11]);
-        local g = N.glare_stats(6);
-        lines[#lines + 1] = ('glare counts: %d lights read in all, %d new lights'):format(g[2], g[5]);
+        local g = N.glare_stats(10);
+        lines[#lines + 1] = ('glare counts: %d lights read in all, %d new lights; characters and doors: %d of 2 calls marked, %d checks, %d new drawn at once')
+            :format(g[2], g[5], g[6], g[8], g[9]);
         local v = N.vb_stats(5);
         lines[#lines + 1] = ('buffers counts: %d locks, %d without waiting'):format(v[1], v[2]);
         lines[#lines + 1] = ('encoder counts: blocks DXT1 %d, DXT3 %d, DXT5 %d; bump maps %d texels'):format(s[0], s[1], s[2], s[8]);
@@ -542,7 +543,7 @@ function X.new(host, N)
     end
     function A.live()
         local n, worst = frames();
-        local s, g, tp, v = N.stats(10), N.glare_stats(6), N.texpool_stats(10), N.vb_stats(5);
+        local s, g, tp, v = N.stats(10), N.glare_stats(10), N.texpool_stats(10), N.vb_stats(5);
         return { fps = n, worst = worst, lights = g[1], reused = tp[2], made = tp[1], vb_fast = v[2], vb_asked = v[1],
                  as_used = s[5], as_total = s[6] };
     end
@@ -559,9 +560,10 @@ function X.new(host, N)
             :format(s[4] == 1 and 'ON' or 'off', s[7] == 1 and 'off' or 'ON', s[0], s[1], s[2], s[3], s[8], s[9], s[5], s[6], N.long_frames()));
         local wl = A.watch_line();
         if (wl ~= nil) then say(wl:sub(1, 1):upper() .. wl:sub(2) .. '.'); end
-        local g = N.glare_stats(6);
+        local g = N.glare_stats(10);
         say(('light glare without waiting %s: %d read last frame, %d in all, %d new lights%s'):format(g[0] == 1 and 'ON' or 'off', g[1], g[2], g[5],
             g[3] ~= 0 and (' (last passed on: reason %d, formats %d)'):format(g[3], g[4]) or ''));
+        say(('  characters\' and doors\' checks: %d last frame, %d in all, %d new ones drawn at once (%d of 2 calls marked)'):format(g[7], g[8], g[9], g[6]));
         local t = N.texpool_stats(10);
         say(('texture reuse %s: %d made, %d handed back, %d kept, %d let go of; %d kept now (%.1f of %.0f MB%s); %d not the game\'s (passed through)')
             :format(t[0] == 1 and 'ON' or 'off', t[1], t[2], t[3], t[4], t[5], t[6], t[8], t[9] == 1 and ', none while the address space is low' or '', t[7]));

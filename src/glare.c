@@ -18,7 +18,16 @@
 // lights came into view or the order changed). A light seen for the first time is given a blank sample (not visible)
 // until its own is read back, GL_LAG frames on: 2.1 made the game's own copy and lock for it, and waited, and walking
 // into a new area brought a burst of new lights (the hitches). It shows up those few frames late, as every light's
-// brightness already follows. (The same check may decide whether a character is drawn: one appears as late.)
+// brightness already follows.
+//
+// The same function is the game's visibility check for characters and doors, not only lights (its six callers: two
+// in the effect generator, the flare element, the door actor, the character actor's OnDraw, and its OcclusionClip,
+// which nothing calls). A character is checked every 4th frame (the frame counter & 3 against its own phase), its
+// answer kept in between; 0 and it is not drawn. A blank sample for a new character would leave it undrawn until its
+// next check, one cadence late: so the calls from OnDraw and the door actor go through xiperf_glare_actor, which notes
+// the probe object, and a new one of theirs is given a full sample (drawn at once; where a wall is in front, the depth
+// test hides it). The effects keep the blank: their glare draws without a depth test, so "visible" would flash it
+// through a wall.
 #include <windows.h>
 #include <d3d8.h>
 #include <stdint.h>
@@ -59,6 +68,23 @@ static uint8_t* g_gbase;                             // where kGlare is (when on
 static uint8_t g_mine[3][8];                         // what xiperf wrote at the three calls
 static int g_on;
 static double g_total, g_why_fmt, g_new;
+// The calls that check a character (XiSkeletonActor::OnDraw: the answer kept at +0x9f4) and a door (XiDoorActor), each
+// "lea ecx,[esi+probe]; call <the check>; ...", found by their bytes (FFXiMain 2026-11-02: 0x100cc682, 0x100ac88e). The
+// call's target is pointed at xiperf_glare_actor, which notes the probe object (ecx) and goes on to the game's check.
+static const char* kActorCalls[2] = {
+    "8d 8e f0 08 00 00 e8 ? ? ? ? 3b c5 89 86 f4 09 00 00",   // characters: cmp eax,ebp; mov [esi+9f4h],eax
+    "8d 8e 8c 08 00 00 e8 ? ? ? ? 85 c0 0f 84",               // doors: test eax,eax; je
+};
+static uint8_t* g_actsite[2];                        // each call's rel32 (null: not found, or not on)
+static uint8_t g_actorig[2][4], g_actmine[2][4];
+void* g_probe_entry;                                 // the game's check, where the two calls went
+const void* volatile g_actor_probe;                  // the probe object of the character or door being checked now
+static int g_act_idx, g_act_last;
+static double g_act_total, g_act_shown;
+// In place of the check's address in the two calls: the probe object noted, then the game's check (thiscall, ecx kept).
+EXPORT __attribute__((naked)) void xiperf_glare_actor(void) {
+    __asm__ volatile ("movl %%ecx, %0\n\tjmp *%1" :: "m"(g_actor_probe), "m"(g_probe_entry));
+}
 static int g_why;                    // why the last call was passed on unchanged (0 none; see xiperf_glare_copy)
 
 static int Bpp(D3DFORMAT f) {
@@ -111,6 +137,9 @@ __attribute__((used)) static HRESULT __stdcall glare_copy(IDirect3DDevice8* dev,
     if (why) { g_why = why; g_why_fmt = (double)sd.Format * 1000 + dd.Format; return IDirect3DDevice8_CopyRects(dev, src, r, n, dst, pt); }
     int i = g_idx++;
     g_total++;
+    int actor = g_glare_light && g_glare_light == g_actor_probe;   // (a character's or door's check)
+    g_actor_probe = NULL;
+    if (actor) { g_act_idx++; g_act_total++; }
     g_stkey[g_slot][i] = g_glare_light;
     IDirect3DSurface8** st = &g_stage[g_slot][i];
     D3DSURFACE_DESC td;
@@ -120,9 +149,11 @@ __attribute__((used)) static HRESULT __stdcall glare_copy(IDirect3DDevice8* dev,
     if (queued) g_n[g_slot] = i + 1; else g_stkey[g_slot][i] = NULL;   // (nothing to read back for this one)
     Light* l = FindLight(g_glare_light, 0);
     if (!l || l->fmt != dd.Format) {
-        // new: a blank sample until its own comes back (only when that is on its way: else the game's own copy)
+        // new: a blank sample until its own comes back (only when that is on its way: else the game's own copy); a
+        // character's or door's a full one (drawn at once)
         if (!queued || !g_glare_light || !(l = FindLight(g_glare_light, 1))) return IDirect3DDevice8_CopyRects(dev, src, r, n, dst, pt);
-        memset(l->d, 0, sizeof l->d);
+        memset(l->d, actor ? 0xff : 0, sizeof l->d);
+        if (actor) g_act_shown++;
         l->fmt = dd.Format; l->bpp = bpp;
         g_new++;
     }
@@ -155,6 +186,7 @@ EXPORT HRESULT __stdcall xiperf_glare_unlock(IDirect3DSurface8* s) {
 void glare_frame(void) {
     if (!g_on) return;
     g_last = g_idx;
+    g_act_last = g_act_idx; g_act_idx = 0;
     g_fr++;
     int k = (g_slot + 1) % (GL_LAG + 1);
     for (int i = 0; i < g_n[k]; i++) {
@@ -194,7 +226,10 @@ EXPORT int xiperf_glare(void* base, int on) {
             xp_unpatch(g_gbase + kCopy.off, kCopy.orig, g_mine[0], kCopy.n);
             xp_unpatch(g_gbase + kLock.off, kLock.orig, g_mine[1], kLock.n);
             xp_unpatch(g_gbase + kUnlock.off, kUnlock.orig, g_mine[2], kUnlock.n);
+            for (int k = 0; k < 2; k++) if (g_actsite[k]) xp_unpatch(g_actsite[k], g_actorig[k], g_actmine[k], 4);
         }
+        g_actsite[0] = g_actsite[1] = NULL;
+        g_actor_probe = NULL;
         g_on = 0;
         ClearLights();
         g_cur = NULL;
@@ -215,9 +250,32 @@ EXPORT int xiperf_glare(void* base, int on) {
     PatchCall(b, &kCopy, (void*)xiperf_glare_copy, g_mine[0]);
     PatchCall(b, &kLock, (void*)xiperf_glare_lock, g_mine[1]);
     PatchCall(b, &kUnlock, (void*)xiperf_glare_unlock, g_mine[2]);
+    // the character and door calls: each only when found once and calling the same check (else that one stays the
+    // game's, and its new ones get the blank, as before)
+    uint8_t* image = base ? (uint8_t*)base : (uint8_t*)GetModuleHandleA("FFXiMain.dll");
+    g_actor_probe = NULL;
+    for (int k = 0; k < 2; k++) {
+        uint8_t* s = xi_find(image, kActorCalls[k]);
+        g_actsite[k] = NULL;
+        if (!s) continue;
+        uint8_t* rel = s + 7;
+        void* target = rel + 4 + *(int32_t*)rel;
+        if (g_probe_entry && target != g_probe_entry) continue;
+        g_probe_entry = target;
+        memcpy(g_actorig[k], rel, 4);
+        int32_t mine = (int32_t)((uint8_t*)xiperf_glare_actor - (rel + 4));
+        memcpy(g_actmine[k], &mine, 4);
+        Patch(rel, g_actmine[k], 4);
+        g_actsite[k] = rel;
+    }
     g_on = 1;
     return 1;
 }
 // out[0] on, out[1] samples last frame, out[2] samples in all, out[3] why the last one passed on was (0 none),
-// out[4] its formats (source * 1000 + destination), out[5] lights seen for the first time (pass at least 6 doubles)
-EXPORT void xiperf_glare_stats(double* out) { out[0] = g_on; out[1] = g_last; out[2] = g_total; out[3] = g_why; out[4] = g_why_fmt; out[5] = g_new; }
+// out[4] its formats (source * 1000 + destination), out[5] lights seen for the first time, out[6] the character and
+// door calls marked (0-2), out[7] their checks last frame, out[8] in all, out[9] new ones drawn at once (pass at
+// least 10 doubles)
+EXPORT void xiperf_glare_stats(double* out) {
+    out[0] = g_on; out[1] = g_last; out[2] = g_total; out[3] = g_why; out[4] = g_why_fmt; out[5] = g_new;
+    out[6] = (g_actsite[0] != NULL) + (g_actsite[1] != NULL); out[7] = g_act_last; out[8] = g_act_total; out[9] = g_act_shown;
+}
