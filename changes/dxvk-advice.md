@@ -1,2 +1,2 @@
 - The README says which Direct3D 8 to use: DXVK with xiperf is the fastest measured, about twice Windows' own in a lamp-lit town, and DXVK without xiperf's light glare fix is slower than Windows' own there. Keep the glare fix on with DXVK.
-- For contributors: TECHNICAL.md's "Measured" has DXVK against Windows' Direct3D 8 in Al Zahbi (taken under VanaCore's Ashita layer), and "Light glare" says what the fix gains on each.
+- For contributors: TECHNICAL.md's "Measured" has DXVK against Windows' Direct3D 8 in Al Zahbi (under VanaCore's Ashita layer, and again under Ashita itself), and "Light glare" says what the fix gains on each.

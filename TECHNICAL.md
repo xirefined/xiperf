@@ -207,9 +207,11 @@ new ones get the blank, as before. `/xp status all` counts the checks and the ne
 What the fix gains depends on the Direct3D 8 (see [Measured](#measured), DXVK against Windows' Direct3D 8). DXVK's
 own work is cheap, but its lock waits longest: in a lamp-lit Al Zahbi without xiperf, the game's own work per frame
 was 10.4 ms on DXVK against 4.3 ms on Windows' Direct3D 8, so DXVK alone was slower. With the rest of xiperf on, the fix
-took DXVK from 82 to about 200 fps. On Windows' Direct3D 8 the fix gained nothing there (98.3 fps off, 97.7 on): the wait moves from the
-game's lock into xiperf's own copy, CopyRects going from 0.12 to 1.65 ms a frame. It stays on with every Direct3D 8
-for now; leaving it off on Windows' would need measuring under Ashita and Windower first.
+took DXVK from 82 to about 200 fps. On Windows' Direct3D 8 the fix gained nothing there (98.3 fps off, 97.7 on): the
+wait moves from the game's lock into xiperf's own copy, CopyRects going from 0.12 to 1.65 ms a frame. Under Ashita
+itself it was the same: no difference on Windows' Direct3D 8, 78 to 132 fps on DXVK. The fix stays on with every
+Direct3D 8: it costs nothing measurable on Windows' Direct3D 8, which was measured with one graphics driver, and
+d3d8to9 and dgVoodoo2 haven't been measured.
 
 ### Texture reuse
 
@@ -499,6 +501,23 @@ frame and call times. DXVK 3.1.1; an AMD processor (so SSE skinning applies).
 - With xiperf, DXVK is about twice as fast as Windows' Direct3D 8 (198 against 98 fps). The light glare fix alone
   takes DXVK from 82 to 200 fps; SSE skinning adds about 22% on top (165 to 200).
 - On Windows' Direct3D 8, xiperf gains about 6% (92 to 98 fps), and the light glare fix none of it.
+
+The same under Ashita itself, on the test server the same day: Ashita v4 with the other xirefined addons and the
+usual plugins loaded, Al Zahbi where `!zone 48` lands, the camera left as it was, the clock held at 22:00 the same
+way, `/xp profile 10` readings alternated. An NVIDIA graphics card, so Windows' Direct3D 8 ran on NVIDIA's driver.
+
+| Reading | Windows' Direct3D 8 | DXVK 3.1.1 |
+|---|---|---|
+| xiperf off | 62-65 fps (beside a second game) | 75.2, 75.5 fps |
+| xiperf on | 66-68 fps (beside a second game) | 131.4-136.0 fps |
+| Light glare on | 84.2, 79.8, 77.6, 75.9 fps (79.4) | 132.1, 131.4, 133.8 fps (132.4) |
+| Light glare off | 83.2, 76.9, 77.7, 72.4 fps (77.6) | 78.9, 75.8, 79.1 fps (77.9) |
+
+- On DXVK the light glare fix gains 70%, and xiperf as a whole about 80%.
+- On Windows' Direct3D 8 the light glare fix's difference (+2%) is smaller than the spread between readings: the
+  frame rate drifted down through the run, with each setting alike. A second game was started on the PC partway
+  through, so the readings after it (the xiperf off and on rows) are left out of the comparison.
+- Not comparable with the VanaCore figures: other addons were loaded, and the spot and camera differ.
 
 ## Leaving chains cleanly
 

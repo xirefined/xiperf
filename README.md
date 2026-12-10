@@ -142,8 +142,9 @@ In Al Zahbi at night, from the same spot, 10 s a reading:
 | With xiperf | 98 fps | 197-200 fps |
 | With xiperf, light glare fix off | 98 fps | 82 fps |
 
-These were taken with xiperf loaded through VanaCore's Ashita layer, not Ashita itself
-([TECHNICAL.md](TECHNICAL.md#dxvk-against-windows-direct3d-8) has how).
+These were taken with xiperf loaded through VanaCore's Ashita layer. Under Ashita itself, with the other xirefined
+addons loaded too, it was the same: the light glare fix took DXVK from 78 to 132 fps, and made no difference on
+Windows' Direct3D 8 ([TECHNICAL.md](TECHNICAL.md#dxvk-against-windows-direct3d-8) has how).
 
 ### With other addons
 
