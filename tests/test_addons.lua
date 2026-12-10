@@ -246,17 +246,17 @@ check(dnt == 2, 'status all: each fix that did not take, by its settings label')
 -- /xp status: the first line, then a short line for each thing a player would act on or ask about; no counters, no threads
 said = {};
 cmd('/xp status');
-check(#said == 6, '/xp status: 6 lines here: ' .. table.concat(said, ' | '));
+check(#said == 5, '/xp status: 5 lines here: ' .. table.concat(said, ' | '));
 local long = 0; for _, l in ipairs(said) do if (#l > 70) then long = long + 1; end end
 check(long == 0, '/xp status: short lines: ' .. table.concat(said, ' | '));
-check(said[2]:find('^%d+ fps%. Slowest frame in 5 s: %d+ ms%.$') ~= nil and said[3]:find('^On: every fix') ~= nil and said[4] == 'Stall log: frames over 80 ms.',
-      '/xp status: the frames, the fixes, the stall log: ' .. table.concat(said, ' | '));
+check(said[2]:find('^%d+ fps%. Slowest frame in 5 s: %d+ ms%.$') ~= nil and said[3]:find('^On: every fix') ~= nil,
+      '/xp status: the frames, the fixes: ' .. table.concat(said, ' | '));
 check(not table.concat(said, ' '):find('priority', 1, true), '/xp status: no priority line unless Windows holds it');
 check(not table.concat(said, ' '):find('Type ', 1, true) or said[3]:find('^Off') ~= nil, '/xp status: no hint on a healthy line');
-check(not table.concat(said, ' '):find('thread', 1, true), '/xp status: no thread line (status all has it)');
-check(said[5] == 'Not working: SSE skinning. Its code isn\'t in this game version.'
-      and said[6] == 'Not working: gamepad search. Its code isn\'t in this game version.',
-      '/xp status: what did not take, and why, a line each: ' .. tostring(said[5]) .. ' | ' .. tostring(said[6]));
+check(not table.concat(said, ' '):find('thread', 1, true) and not table.concat(said, ' '):find('Stall', 1, true), '/xp status: no thread or stall log line (status all has them)');
+check(said[4] == 'Not working: SSE skinning. Its code isn\'t in this game version.'
+      and said[5] == 'Not working: gamepad search. Its code isn\'t in this game version.',
+      '/xp status: what did not take, and why, a line each: ' .. tostring(said[4]) .. ' | ' .. tostring(said[5]));
 cmd('/xp off'); said = {}; cmd('/xp status');
 check(said[3] == 'Off. Type /xp on to switch it on.', '/xp status after /xp off: ' .. table.concat(said, ' | '));
 cmd('/xp on');

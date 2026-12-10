@@ -628,7 +628,6 @@ function X.new(host, N)
             elseif (#on < #off) then out[#out + 1] = ('On: only %s.'):format(words(on));
             else out[#out + 1] = ('On: every fix but %s.'):format(words(off)); end
         end
-        if (st.sampler) then out[#out + 1] = ('Stall log: frames over %d ms.'):format(st.sample_ms or 50); end
         for _, k in ipairs(FIXES) do
             if (known[k] == false) then out[#out + 1] = ('Not working: %s. %s'):format(lc(NAME[k]), sentence(why_short[k] or '?')); end
         end
