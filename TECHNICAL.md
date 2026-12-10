@@ -21,7 +21,7 @@ pattern is not there, or is there more than once, the fix changes nothing. Addre
 ### Contents
 
 - [What it does](#what-it-does): each fix, its default, and how it works.
-- [Measured](#measured): the encoder's speed and quality, frame times in the game, and DXVK against Windows' Direct3D 8.
+- [Measured](#measured): the encoder's speed and quality, frame times in the game, and the Direct3D 8s compared.
 - [Leaving chains cleanly](#leaving-chains-cleanly): how xiperf's hooks share the device with the suite's.
 - [The settings window](#the-settings-window): its four tabs.
 - [The addon test](#the-addon-test): what each Lua addon costs the game's thread.
@@ -204,14 +204,13 @@ moves each change once; it can't make a character flicker (that took another obj
 order gave lamps). Either call not found, or calling something else than the other: that one is left alone and its
 new ones get the blank, as before. `/xp status all` counts the checks and the new ones drawn at once.
 
-What the fix gains depends on the Direct3D 8 (see [Measured](#measured), DXVK against Windows' Direct3D 8). DXVK's
-own work is cheap, but its lock waits longest: in a lamp-lit Al Zahbi without xiperf, the game's own work per frame
-was 10.4 ms on DXVK against 4.3 ms on Windows' Direct3D 8, so DXVK alone was slower. With the rest of xiperf on, the fix
-took DXVK from 82 to about 200 fps. On Windows' Direct3D 8 the fix gained nothing there (98.3 fps off, 97.7 on): the
-wait moves from the game's lock into xiperf's own copy, CopyRects going from 0.12 to 1.65 ms a frame. Under Ashita
-itself it was the same: no difference on Windows' Direct3D 8, 78 to 132 fps on DXVK. The fix stays on with every
-Direct3D 8: it costs nothing measurable on Windows' Direct3D 8, which was measured with one graphics driver, and
-d3d8to9 and dgVoodoo2 haven't been measured.
+What the fix gains depends on the Direct3D 8 ([Direct3D 8s compared](#direct3d-8s-compared)). Under Ashita, with
+the rest of xiperf on: DXVK 78 to 141 fps (+81%), d3d8to9 on DXVK's Direct3D 9 +73%, d3d8to9 on Windows' Direct3D 9
++21%, dgVoodoo2 +9% on Direct3D 11 and +12% on Direct3D 12, and Windows' own Direct3D 8 about -1%. DXVK's own work is
+cheap, but its lock waits longest: under VanaCore, in a lamp-lit Al Zahbi without xiperf, the game's own work per
+frame was 10.4 ms on DXVK against 4.3 ms on Windows' Direct3D 8. On Windows' Direct3D 8 the wait only moves, from the
+game's lock into xiperf's own copy (CopyRects 0.12 to 1.65 ms a frame there). The fix stays on with every Direct3D 8:
+it gains on all the others, and costs about 1% on Windows' own, measured with one graphics driver.
 
 ### Texture reuse
 
@@ -477,13 +476,37 @@ D3DX's call to CreateTexture). Uncompressed textures are 4x the data for DXVK to
 compression the single-frame hitches came less than half as often, for more CPU spent encoding. No compression stays
 the default for its sharper textures; `/xiperf compression on` is the smoother one.
 
-### DXVK against Windows' Direct3D 8
+### Direct3D 8s compared
 
-Al Zahbi, the same camera position facing the lamp-lit square, the game's clock held at 22:00 so the lamps stay lit
-(unheld, the readings drifted as lamps came on), no frame cap, vsync off. Each reading is the average over 10 s; the
-settings were alternated within one game session. xiperf 2.50.143 with every fix on but texture compression, loaded
-through VanaCore 0.9.46's Ashita layer (its `renderer=d3d8`), not Ashita itself; VanaCore's own stats gave the
-frame and call times. DXVK 3.1.1; an AMD processor (so SSE skinning applies).
+On the test server on 2026-12-10, under Ashita v4 with the other xirefined addons and the usual plugins loaded:
+xiperf 2.50.143 with every fix on but texture compression, Al Zahbi where `!zone 48` lands, the camera left as it was,
+the game's clock held at 22:00 so the lamps stay lit (unheld, readings drift as lamps come on; held by turning the
+game's timer off and setting its clock, as a cutscene does), no frame cap. A fresh game for each Direct3D 8, its files
+beside the loader, checked in `/xp report`. Each did three rounds of xiperf on, the light glare fix off, xiperf off, a
+`/xp profile 10` each. An AMD processor (so SSE skinning applies) and an NVIDIA graphics card. dgVoodoo2 windowed,
+with its VRAM set to 2048 MB (256 by default).
+
+| Direct3D 8 | xiperf on | Light glare fix off | xiperf off |
+|---|---|---|---|
+| Windows' own | 74.0 (58.6, 74.0, 75.8) | 75.0 (59.5, 75.0, 76.4) | 71.1 (69.9, 73.8, 71.1) |
+| DXVK 3.1.1 | 140.9 (148.6, 139.3, 140.9) | 77.6 (77.6, 79.3, 74.7) | 72.1 (72.1, 76.9, 67.9) |
+| d3d8to9 1.16.0 on Windows' Direct3D 9 | 77.1 (64.1, 82.8, 77.1) | 63.7 (52.9, 66.1, 63.7) | 65.0 (55.0, 65.0, 75.2) |
+| d3d8to9 1.16.0 on DXVK 3.1.1's Direct3D 9 | 131.2 (132.3, 127.8, 131.2) | 75.7 (75.6, 75.7, 77.1) | 75.9 (75.9, 76.1, 73.1) |
+| dgVoodoo2 2.87.6 on Direct3D 11 | 86.0 (88.5, 83.4, 86.0) | 79.0 (83.2, 79.0, 78.8) | 78.6 (78.6, 77.9, 77.1) |
+| dgVoodoo2 2.87.6 on Direct3D 12 | 91.0 (98.2, 91.0, 87.7) | 81.1 (84.2, 80.8, 81.1) | 82.3 (82.5, 77.0, 82.3) |
+
+fps: the middle reading, then the three in order. The first round on Windows' Direct3D 8 and on d3d8to9 read low
+(just after the zone-in), so compare within a round.
+
+- With xiperf, DXVK is fastest by far (141 fps), then d3d8to9 on DXVK (131); the rest are 74-91.
+- Without xiperf, DXVK is no faster than Windows' Direct3D 8 (72 against 71 fps).
+- The light glare fix is most of xiperf's gain on DXVK (+81%) and on d3d8to9 on DXVK (+73%); it gains 20-25% in every
+  round on d3d8to9 on Windows' Direct3D 9, 9-12% on dgVoodoo2, and costs 0.6-1.5% in every round on Windows' own.
+
+Under VanaCore the same day, Windows' Direct3D 8 against DXVK only: Al Zahbi, the same free-camera position facing the
+lamp-lit square, the clock held at 22:00, no frame cap, vsync off. Each reading is the average over 10 s; the settings
+were alternated within one game session. xiperf 2.50.143 with every fix on but texture compression, loaded through
+VanaCore 0.9.46's Ashita layer (its `renderer=d3d8`); VanaCore's own stats gave the frame and call times.
 
 | Reading | Windows' Direct3D 8 | DXVK 3.1.1 |
 |---|---|---|
@@ -501,23 +524,6 @@ frame and call times. DXVK 3.1.1; an AMD processor (so SSE skinning applies).
 - With xiperf, DXVK is about twice as fast as Windows' Direct3D 8 (198 against 98 fps). The light glare fix alone
   takes DXVK from 82 to 200 fps; SSE skinning adds about 22% on top (165 to 200).
 - On Windows' Direct3D 8, xiperf gains about 6% (92 to 98 fps), and the light glare fix none of it.
-
-The same under Ashita itself, on the test server the same day: Ashita v4 with the other xirefined addons and the
-usual plugins loaded, Al Zahbi where `!zone 48` lands, the camera left as it was, the clock held at 22:00 the same
-way, `/xp profile 10` readings alternated. An NVIDIA graphics card, so Windows' Direct3D 8 ran on NVIDIA's driver.
-
-| Reading | Windows' Direct3D 8 | DXVK 3.1.1 |
-|---|---|---|
-| xiperf off | 62-65 fps (beside a second game) | 75.2, 75.5 fps |
-| xiperf on | 66-68 fps (beside a second game) | 131.4-136.0 fps |
-| Light glare on | 84.2, 79.8, 77.6, 75.9 fps (79.4) | 132.1, 131.4, 133.8 fps (132.4) |
-| Light glare off | 83.2, 76.9, 77.7, 72.4 fps (77.6) | 78.9, 75.8, 79.1 fps (77.9) |
-
-- On DXVK the light glare fix gains 70%, and xiperf as a whole about 80%.
-- On Windows' Direct3D 8 the light glare fix's difference (+2%) is smaller than the spread between readings: the
-  frame rate drifted down through the run, with each setting alike. A second game was started on the PC partway
-  through, so the readings after it (the xiperf off and on rows) are left out of the comparison.
-- Not comparable with the VanaCore figures: other addons were loaded, and the spot and camera differ.
 
 ## Leaving chains cleanly
 
