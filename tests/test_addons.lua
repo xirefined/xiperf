@@ -94,7 +94,7 @@ local function cmd(s) local e = { command = s, blocked = false }; e.command = se
 -- /xp status starts with the build running and when it loaded (a picture of a fix is checked against the build that has it)
 said = {};
 cmd('/xp status');
-check(said[1] ~= nil and said[1]:find('^xiperf ' .. addon.version:gsub('%.', '%%.') .. ' running, loaded at %d%d:%d%d:%d%d%.$') ~= nil,
+check(said[1] ~= nil and said[1]:find('^' .. addon.version:gsub('%.', '%%.') .. ', loaded at %d%d:%d%d%.$') ~= nil,
       '/xp status: the build and when it loaded, first: ' .. tostring(said[1]));
 cmd('/xiperf addons 5');
 check(said[#said]:find('Testing 3 addons, 5 s each', 1, true) ~= nil, 'starts with the 3 addons of the script (xiperf left out): ' .. tostring(said[#said]));
@@ -236,26 +236,37 @@ libfake.xiperf_stats = function (t) for i = 0, 15 do t[i] = 0; end t[10] = 5; t[
 said = {};
 cmd('/xp status all');
 local wl = nil; for _, l in ipairs(said) do if (l:find('samples thread', 1, true)) then wl = l; end end
-check(wl == 'Stall log samples thread 5, NOT the one that draws (7).', 'status all: the stall log\'s thread against the one drawing: ' .. tostring(wl));
-check(said[1]:find(' running, loaded at ', 1, true) ~= nil and #said > 6, 'status all: the first line, then everything: ' .. #said .. ' lines');
--- /xp status: the first line and at most five short ones (MESSAGES.md); no counters, no threads
+check(wl == 'threads: stall log samples thread 5, NOT the one that draws (7)', 'status all: the stall log\'s thread against the one drawing: ' .. tostring(wl));
+check(said[1]:find(', loaded at ', 1, true) ~= nil and #said > 6, 'status all: the first line, then everything: ' .. #said .. ' lines');
+local wide = 0; for _, l in ipairs(said) do if (#l > 100) then wide = wide + 1; end end
+check(wide == 0, 'status all: no line over 100 characters: ' .. table.concat(said, ' | '));
+check(said[2]:find('^frames: %d+ fps, slowest in 5 s %d+ ms, %d+ long ones logged$') ~= nil, 'status all: label: values fragments: ' .. tostring(said[2]));
+local dnt = 0; for _, l in ipairs(said) do if (l == 'SSE skinning: did not take' or l == 'gamepad search: did not take') then dnt = dnt + 1; end end
+check(dnt == 2, 'status all: each fix that did not take, by its settings label');
+-- /xp status: the first line, then a short line for each thing a player would act on or ask about; no counters, no threads
 said = {};
 cmd('/xp status');
-check(#said >= 4 and #said <= 6, '/xp status: at most 6 lines: ' .. table.concat(said, ' | '));
-local long = 0; for _, l in ipairs(said) do if (#l > 110) then long = long + 1; end end
+check(#said == 6, '/xp status: 6 lines here: ' .. table.concat(said, ' | '));
+local long = 0; for _, l in ipairs(said) do if (#l > 70) then long = long + 1; end end
 check(long == 0, '/xp status: short lines: ' .. table.concat(said, ' | '));
-check(said[2]:find('^Frames: %d+ fps') ~= nil and said[3]:find('^Fixes on: encoder, ') ~= nil and said[4]:find('^Priority: high. Stall log: frames over 80 ms.') ~= nil,
-      '/xp status: the frames, the fixes, the priority and stall log: ' .. table.concat(said, ' | '));
+check(said[2]:find('^%d+ fps%. Slowest frame in 5 s: %d+ ms%.$') ~= nil and said[3]:find('^On: every fix') ~= nil and said[4] == 'Stall log: frames over 80 ms.',
+      '/xp status: the frames, the fixes, the stall log: ' .. table.concat(said, ' | '));
+check(not table.concat(said, ' '):find('priority', 1, true), '/xp status: no priority line unless Windows holds it');
+check(not table.concat(said, ' '):find('Type ', 1, true) or said[3]:find('^Off') ~= nil, '/xp status: no hint on a healthy line');
 check(not table.concat(said, ' '):find('thread', 1, true), '/xp status: no thread line (status all has it)');
-check(said[5] == 'Problems: sse, its code isn\'t in this game version; pads, its code isn\'t in this game version.',
-      '/xp status: what did not take, and why, in one line: ' .. tostring(said[5]));
+check(said[5] == 'Not working: SSE skinning. Its code isn\'t in this game version.'
+      and said[6] == 'Not working: gamepad search. Its code isn\'t in this game version.',
+      '/xp status: what did not take, and why, a line each: ' .. tostring(said[5]) .. ' | ' .. tostring(said[6]));
+cmd('/xp off'); said = {}; cmd('/xp status');
+check(said[3] == 'Off. Type /xp on to switch it on.', '/xp status after /xp off: ' .. table.concat(said, ' | '));
+cmd('/xp on');
 said = {};
 cmd('/xp status foo');
 check(#said == 1 and said[1]:find('takes all, or nothing', 1, true) ~= nil, '/xp status foo refused: ' .. said[#said]);
 -- help: one line of the main commands and where the rest are; an unknown word says so, then the same
 said = {};
 cmd('/xp help');
-check(#said == 1 and said[1] == '/xp opens the settings; /xp on, off, status, report, priority, bench, profile. All commands: the README, under Commands.',
+check(#said == 1 and said[1] == '/xp opens the settings; /xp on, off, status, report, priority, bench, profile. Every command is in the README\'s Commands.',
       '/xp help: one line: ' .. tostring(said[1]));
 said = {};
 cmd('/xp bogus');
@@ -268,7 +279,7 @@ check(rt:find('reuse: on', 1, true) ~= nil and rt:find('reuse counts: 40 made, 2
       'the report has texture reuse\'s counts: ' .. rt);
 check(rt:find('threads: stall log samples thread 7, the one that draws; profile samples thread 7, the one that draws', 1, true) ~= nil,
       'the report: the threads sampled, and whether they draw');
-check(rt:find('\nstatus all:\n', 1, true) ~= nil and rt:find('texture reuse ON: 40 made', 1, true) ~= nil and rt:find('gamepad search ', 1, true) ~= nil,
+check(rt:find('\nstatus all:\n', 1, true) ~= nil and rt:find('reuse textures: on, 40 made', 1, true) ~= nil and rt:find('gamepad search: ', 1, true) ~= nil,
       'the report: what /xp status all says, too');
 check(rt:find('^xiperf %d') ~= nil and rt:find('\nashita: ', 1, true) ~= nil and rt:find('\nd3d8: ', 1, true) ~= nil
       and said[#said]:find('issues', 1, true) ~= nil, 'the report: the suite\'s part (xireport) first, and where to paste it said');

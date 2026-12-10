@@ -179,6 +179,6 @@ ashita.events.register('command', 'command_cb', function (e)
     e.blocked = true;
     local a2 = (args[2] or ''):lower();
     if (update.command({ a2, args[3] and (args[3] or ''):lower() }, say)) then return; end   -- '/xp update [on|off|now]' (works without the DLL)
-    if (A == nil) then say('xiperf isn\'t running: its DLL didn\'t load. Type /addon reload xiperf.'); return; end
+    if (A == nil) then say('Not running: its DLL didn\'t load. Type /addon reload xiperf.'); return; end
     queued[#queued + 1] = { args, e.command };   -- (made at the next frame, on the thread that draws)
 end);

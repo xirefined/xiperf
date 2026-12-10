@@ -50,10 +50,11 @@ function X.new(host, N)
     local st = { sample_ms = 50 };
     local known = {};
     local why = {};   -- (what each fix that did not take said: for the report)
-    local why_short = {};   -- (the same in a few words: for /xp status's Problems line)
+    local why_short = {};   -- (the same in a few words: for /xp status's Not working lines)
     A.st, A.known = st, known;
-    -- Each fix's name in what a player reads (the replies, the load's problem line); the settings window's labels.
-    local NAME = { encoder = 'Faster texture encoder', compression = 'Texture compression', reuse = 'Texture reuse', blocks = 'State-block guard',
+    -- Each fix's name in what a player reads (the replies, /xp status, the load's problem line): the settings window's
+    -- labels, kept the same as xiperf_ui.lua's.
+    local NAME = { encoder = 'Faster texture encoder', compression = 'Texture compression', reuse = 'Reuse textures', blocks = 'State-block guard',
         glare = 'Light glare', buffers = 'Model buffers', sse = 'SSE skinning', net = 'Network numbers', pads = 'Gamepad search' };
     local function lc(s) return s:sub(2, 2):match('%l') and (s:sub(1, 1):lower() .. s:sub(2)) or s; end   -- (mid-sentence; 'SSE' stays)
     local NOT_KNOWN = 'its code was not found in this FFXiMain.dll (a game update changed it); nothing changed.';
@@ -110,7 +111,7 @@ function X.new(host, N)
         st.reuse = on;
         if (nosave) then return ''; end
         local c = read_cfg(); c.reuse = on; save_cfg(c);
-        return ('Texture reuse: %s (remembered).'):format(on and 'on' or 'off');
+        return ('Reuse textures: %s (remembered).'):format(on and 'on' or 'off');
     end
     function act.blocks(on, nosave)
         not_ready.blocks = N.sbguard(on) ~= 1 or nil;
@@ -234,7 +235,7 @@ function X.new(host, N)
             end
         end
         if (#parts == 0) then return nil; end
-        return table.concat(parts, '; ') .. (draw == 0 and ' (which thread draws is seen only while the state-block guard is on)' or '');
+        return table.concat(parts, '; ') .. (draw == 0 and ', the drawing thread seen only with the state-block guard on' or '');
     end
     function act.report() return host.report(A.report_lines()); end
     function act.sampler(on, ms)
@@ -549,79 +550,97 @@ function X.new(host, N)
     end
 
     -- `/xp status all`: everything for a bug report or a diagnosis (each fix's counters, timings, the threads sampled),
-    -- after the first line; the report has these too. The maintainer's tools read some of these words: keep them.
+    -- after the first line; the report has these too. Each line a short `label: values` fragment, the labels the
+    -- settings window's; none over about 100 characters (a long one is split, no value dropped).
     function A.status_all_lines()
         local out = {};
         local function say(l) out[#out + 1] = l; end
+        local function onoff(v) return v == 1 and 'on' or 'off'; end
         local s = N.stats(10);
         local fps, worst = frames();
-        say(('%d fps; the worst frame in the last 5 s %.0f ms.'):format(fps, worst));
-        say(('encoder %s, compression %s; blocks DXT1 %d, DXT3 %d, DXT5 %d in %.1f ms; bump maps %d texels in %.1f ms; address space %.0f of %.0f MB; long frames %d')
-            :format(s[4] == 1 and 'ON' or 'off', s[7] == 1 and 'off' or 'ON', s[0], s[1], s[2], s[3], s[8], s[9], s[5], s[6], N.long_frames()));
+        say(('frames: %d fps, slowest in 5 s %.0f ms, %d long ones logged'):format(fps, worst, N.long_frames()));
+        say(('faster texture encoder: %s, blocks DXT1 %d, DXT3 %d, DXT5 %d in %.1f ms'):format(onoff(s[4]), s[0], s[1], s[2], s[3]));
+        say(('  bump maps: %d texels in %.1f ms'):format(s[8], s[9]));
+        say(('texture compression: %s, address space %.0f of %.0f MB'):format(s[7] == 1 and 'off' or 'on', s[5], s[6]));
         local wl = A.watch_line();
-        if (wl ~= nil) then say(wl:sub(1, 1):upper() .. wl:sub(2) .. '.'); end
+        if (wl ~= nil) then for part in (wl .. '; '):gmatch('(.-); ') do say('threads: ' .. part); end end
         local g = N.glare_stats(10);
-        say(('light glare without waiting %s: %d read last frame, %d in all, %d new lights%s'):format(g[0] == 1 and 'ON' or 'off', g[1], g[2], g[5],
-            g[3] ~= 0 and (' (last passed on: reason %d, formats %d)'):format(g[3], g[4]) or ''));
-        say(('  characters\' and doors\' checks: %d last frame, %d in all, %d new ones drawn at once (%d of 2 calls marked)'):format(g[7], g[8], g[9], g[6]));
+        say(('light glare: %s, %d read last frame, %d in all, %d new lights%s'):format(onoff(g[0]), g[1], g[2], g[5],
+            g[3] ~= 0 and (', last passed on: reason %d, formats %d'):format(g[3], g[4]) or ''));
+        say(('  characters and doors: %d checks last frame, %d in all, %d new drawn at once, %d of 2 calls marked'):format(g[7], g[8], g[9], g[6]));
         local t = N.texpool_stats(10);
-        say(('texture reuse %s: %d made, %d handed back, %d kept, %d let go of; %d kept now (%.1f of %.0f MB%s); %d not the game\'s (passed through)')
-            :format(t[0] == 1 and 'ON' or 'off', t[1], t[2], t[3], t[4], t[5], t[6], t[8], t[9] == 1 and ', none while the address space is low' or '', t[7]));
+        say(('reuse textures: %s, %d made, %d handed back, %d kept, %d let go of, %d not the game\'s'):format(onoff(t[0]), t[1], t[2], t[3], t[4], t[7]));
+        say(('  kept now: %d, %.1f of %.0f MB%s'):format(t[5], t[6], t[8], t[9] == 1 and ', none while the address space is low' or ''));
         local b = N.sbguard_stats(12);
-        say(('state-block guard %s: %d blocks, %d objects held now, %d references taken in all'):format(b[0] == 1 and 'ON' or 'off', b[1], b[2], b[3]));
-        say(act.priority());
+        say(('state-block guard: %s, %d blocks, %d objects held now, %d references taken in all'):format(onoff(b[0]), b[1], b[2], b[3]));
+        local h = held_by();
+        say('CPU priority: ' .. (h ~= nil and h:gsub('; ', ', ') or (st.priority and PRIORITY_SAID[st.priority] or 'as it was before xiperf')));
         local v = N.vb_stats(5);
-        say(('model buffers without waiting %s: %d locks, %d without waiting'):format(v[0] == 1 and 'ON' or 'off', v[1], v[2]));
+        say(('model buffers: %s, %d locks, %d without waiting'):format(onoff(v[0]), v[1], v[2]));
         local n = N.net_stats(4);
         local x = N.sse_stats(2);
-        say(('SSE skinning %s%s'):format(x[0] == 1 and 'ON' or 'off', x[0] == 1 and (x[1] == 0 and ' (the game had not found SSE: an AMD CPU)' or ' (the game had found it too)') or ''));
+        say(('SSE skinning: %s%s'):format(onoff(x[0]), x[0] == 1 and (x[1] == 0 and ', the game had not found SSE, an AMD CPU' or ', the game had found it too') or ''));
         local p = N.pads_stats(4);
-        say(('gamepad search %s: %d searches made, %d passed (nothing came or went), %d device changes'):format(p[0] == 1 and 'ON' or 'off', p[1], p[2], p[3]));
-        say(('network table from a copy %s: %d calls answered from it, %d asked of Windows, %d refreshes'):format(n[0] == 1 and 'ON' or 'off', n[1], n[2], n[3]));
-        for _, k in ipairs(FIXES) do if (known[k] == false) then say(('%s did not take: %s'):format(k, why[k] or '?')); end end
-        if (prof.running) then say(('profile running, %d s left.'):format(math.max(0, math.ceil(prof.left())))); end
-        if (bench.running) then say(('benchmark running, %d s left.'):format(math.ceil(bench.left()))); end
+        say(('gamepad search: %s, %d searches made, %d passed as nothing came or went, %d device changes'):format(onoff(p[0]), p[1], p[2], p[3]));
+        say(('network numbers: %s, %d calls answered from a copy, %d asked of Windows, %d refreshes'):format(onoff(n[0]), n[1], n[2], n[3]));
+        for _, k in ipairs(FIXES) do
+            if (known[k] == false) then say(('%s: did not take'):format(lc(NAME[k]))); say('  ' .. (why[k] or '?'):gsub('; ', ', '):gsub('%.$', '')); end
+        end
+        if (prof.running) then say(('profile: running, %d s left'):format(math.max(0, math.ceil(prof.left())))); end
+        if (bench.running) then say(('benchmark: running, %d s left'):format(math.ceil(bench.left()))); end
         if (at.running) then say('addon test: ' .. at.status()); end
         return out;
     end
 
-    -- `/xp status`: the first line, then at most five short lines a player needs (MESSAGES.md in the suite's notes):
-    -- the frames, what is on and off, the priority and the stall log, what isn't working, what is running.
+    -- `/xp status`: the first line, then a line each only for what a player would act on or ask about (the suite's
+    -- status spec): the frames, what is on, the stall log while it runs, what isn't working and why, what is running.
+    -- A hint (Type ...) only where something is off or wrong.
     local waiting_for = nil;   -- (the switches load is still trying again: a function, set below)
+    -- a list in words: 'a', 'a and b', 'a, b and c'
+    local function words(l)
+        if (#l < 2) then return l[1] or ''; end
+        return table.concat(l, ', ', 1, #l - 1) .. ' and ' .. l[#l];
+    end
+    local function sentence(t) return t:sub(1, 1):upper() .. t:sub(2) .. '.'; end
     function A.status_lines(all)
         -- (first, the build running and since when: install.ps1 stamps the entry with this checkout's build, so a picture
         -- or measurement of a fix can be checked against the build that has it)
-        local out = { ('xiperf %s running, loaded at %s.'):format(host.version, st.loaded_at or '?') };
+        local out = { ('%s, loaded at %s.'):format(host.version, st.loaded_at or '?') };
         if (all) then
             for _, l in ipairs(A.status_all_lines()) do out[#out + 1] = l; end
             return out;
         end
         local fps, worst = frames();
-        out[#out + 1] = ('Frames: %d fps, the worst in the last 5 s %.0f ms.'):format(fps, worst);
+        out[#out + 1] = ('%d fps. Slowest frame in 5 s: %.0f ms.'):format(fps, worst);
         local waits = waiting_for and waiting_for() or {};
         if (A.all_off()) then
-            out[#out + 1] = ('Fixes: all off. Type %s on to switch them back on.'):format(XP);
+            out[#out + 1] = ('Off. Type %s on to switch it on.'):format(XP);
         else
+            -- (fixes that did not take or are still being tried are left out here: their own lines say so)
             local on, off = {}, {};
             for _, k in ipairs(FIXES) do
-                if (known[k] ~= false and not waits[k]) then if (st[k]) then on[#on + 1] = k; else off[#off + 1] = k; end end
+                if (known[k] ~= false and not waits[k]) then
+                    if (st[k]) then on[#on + 1] = lc(NAME[k]); else off[#off + 1] = lc(NAME[k]); end
+                end
             end
-            out[#out + 1] = ('Fixes on: %s.%s'):format(#on > 0 and table.concat(on, ', ') or 'none', #off > 0 and (' Off: %s.'):format(table.concat(off, ', ')) or '');
+            if (#on == 0) then out[#out + 1] = 'On: no fix.';
+            elseif (#off == 0) then out[#out + 1] = 'On: every fix.';
+            elseif (#on < #off) then out[#out + 1] = ('On: only %s.'):format(words(on));
+            else out[#out + 1] = ('On: every fix but %s.'):format(words(off)); end
         end
-        out[#out + 1] = ('Priority: %s. Stall log: %s.'):format(st.priority and PRIORITY_SAID[st.priority] or 'as before xiperf',
-            st.sampler and ('frames over %d ms'):format(st.sample_ms or 50) or 'off');
-        local bad = {};
+        if (st.sampler) then out[#out + 1] = ('Stall log: frames over %d ms.'):format(st.sample_ms or 50); end
         for _, k in ipairs(FIXES) do
-            if (known[k] == false) then bad[#bad + 1] = ('%s, %s'):format(k, why_short[k] or '?');
-            elseif (waits[k]) then bad[#bad + 1] = ('%s, waiting for the game'):format(k); end
+            if (known[k] == false) then out[#out + 1] = ('Not working: %s. %s'):format(lc(NAME[k]), sentence(why_short[k] or '?')); end
         end
+        local wait = {};
+        for _, k in ipairs(FIXES) do if (known[k] ~= false and waits[k]) then wait[#wait + 1] = lc(NAME[k]); end end
+        if (#wait > 0) then out[#out + 1] = ('Not on yet: %s. Waiting for the game.'):format(words(wait)); end
         local h = held_by(true);
-        if (h ~= nil) then bad[#bad + 1] = 'priority, ' .. h; end
+        if (h ~= nil) then out[#out + 1] = ('CPU priority: %s.'):format(h); end
         local s = N.stats(10);
         if ((s[6] or 0) > 0 and (s[5] or 0) / s[6] > 0.85) then
-            bad[#bad + 1] = ('memory nearly full, type %s compression on'):format(XP);
+            out[#out + 1] = ('Memory nearly full. Type %s compression on.'):format(XP);
         end
-        if (#bad > 0) then out[#out + 1] = 'Problems: ' .. table.concat(bad, '; ') .. '.'; end
         if (prof.running) then out[#out + 1] = ('Profile: %d s left.'):format(math.max(0, math.ceil(prof.left())));
         elseif (bench.running) then out[#out + 1] = ('Benchmark: %d s left.'):format(math.ceil(bench.left()));
         elseif (at.running) then out[#out + 1] = ('Addon test: about %d s left.'):format(math.max(0, math.ceil(at.ends_all - now()))); end
@@ -679,7 +698,7 @@ function X.new(host, N)
             else say(msg); end
         end
         if (#failed > 0) then
-            say(('Not working: %s; the game wasn\'t ready in 2 minutes. Type %s on to try again.'):format(table.concat(failed, ', '), XP));
+            say(('Not working: %s. The game wasn\'t ready in 2 minutes. Type %s on to try again.'):format(table.concat(failed, ', '), XP));
         end
         retry = #left > 0 and { list = left, gap = gap, at = now() + gap } or nil;
     end
@@ -691,32 +710,32 @@ function X.new(host, N)
     function A.load(at_first_frame)
         if (at_first_frame) then load_pending = true; return; end
         load_pending = false;
-        st.loaded_at = os.date('%H:%M:%S');   -- (for /xp status)
+        st.loaded_at = os.date('%H:%M');   -- (for /xp status)
         remove_old_dlls();
         local c = read_cfg();
         local failed = {};
-        local function try(key, on, short)   -- (what did not take is said, on or off; what was not ready, tried later)
+        local function try(key, on)   -- (what did not take is said, on or off; what was not ready, tried later)
             act[key](on);
             if (st[key] == on) then
-            elseif (not_ready[key]) then retry_later(key, on, short);
-            else failed[#failed + 1] = short; end
+            elseif (not_ready[key]) then retry_later(key, on, lc(NAME[key]));
+            else failed[#failed + 1] = lc(NAME[key]); end
         end
-        if (c.blocks) then try('blocks', true, 'state-block guard'); else st.blocks = false; end   -- (first: before the game makes blocks)
-        try('encoder', true, 'faster texture encoder');
+        if (c.blocks) then try('blocks', true); else st.blocks = false; end   -- (first: before the game makes blocks)
+        try('encoder', true);
         if (not c.compression) then
-            try('compression', false, 'texture compression off');
+            try('compression', false);
             if (st.compression == nil) then st.compression = true; end   -- (not turned off: the game compresses as ever)
         else st.compression = true; end
-        try('glare', true, 'light glare');
-        try('buffers', true, 'model buffers');
-        try('net', true, 'network numbers');
-        try('sse', true, 'SSE skinning');
-        try('pads', true, 'gamepad search');
-        if (c.reuse) then try('reuse', true, 'texture reuse'); else st.reuse = false; end
+        try('glare', true);
+        try('buffers', true);
+        try('net', true);
+        try('sse', true);
+        try('pads', true);
+        if (c.reuse) then try('reuse', true); else st.reuse = false; end
         act.priority(c.priority, true);   -- (the remembered priority)
-        if (st.priority ~= c.priority) then failed[#failed + 1] = 'the CPU priority'; end
+        if (st.priority ~= c.priority) then failed[#failed + 1] = 'CPU priority'; end
         act.sampler(true, 50);
-        if (not st.sampler) then failed[#failed + 1] = 'the stall log'; end
+        if (not st.sampler) then failed[#failed + 1] = 'stall log'; end
         -- one line; what is still being tried says nothing unless it never takes (retry_now)
         say(('%s on. %s'):format(host.version, host.settings_hint or ''));
         if (#failed > 0) then
@@ -809,7 +828,7 @@ function X.new(host, N)
     function A.help()
         return (host.name == 'ashita' and (XP .. ' opens the settings; ' .. XP) or (XP .. ' takes'))
             .. ' on, off, status, report, priority, bench, profile' .. (host.name == 'ashita' and '' or ('; each fix by name, e.g. ' .. XP .. ' glare off'))
-            .. '. All commands: the README, under Commands.';
+            .. '. Every command is in the README\'s Commands.';
     end
     --[[ A command after /xiperf or /xp: args (the words, as typed: args[1] the command's own word), line (the whole
     * line, for a mark's label). Returns false for none given (the loader then opens its window, or says the list). --]]

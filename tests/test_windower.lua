@@ -73,7 +73,7 @@ frames(1);
 check(loadlib_path ~= nil and loadlib_path:find('xiperf%-' .. _addon.version:gsub('%.', '%%.') .. '%-windower%.dll$') ~= nil, 'the Windower DLL loaded by its versioned name (' .. tostring(loadlib_path) .. ')');
 check(not exists('xiperf-2.30-windower.dll') and not exists('xiperf-2.1.dll') and exists('other.dll'), 'older builds\' DLLs removed, others kept');
 check(on.sbguard == true and on.glare == true and on.vb == true and on.net == true and on.texpool == nil and on.sse == nil, 'every fix on at the first frame but the two not ready');
-check(#said == 1 and said[1] == '[xiperf] ' .. _addon.version .. ' on. //xp for commands.',
+check(#said == 1 and said[1] == '[xiperf] ' .. _addon.version .. ' on. //xp help for commands.',
       'load: one line, even with two switches still waiting for the game: ' .. table.concat(said, ' | '));
 frames(30);
 check(on.texpool == nil and not said_has('on now'), 'not ready: no change, nothing more said');
@@ -88,12 +88,12 @@ frames(120);
 local fc = 0; for _, c in ipairs(calls) do if (c == 'frame') then fc = fc + 1; end end
 check(fc == 271, 'each frame told to the DLL (' .. fc .. ')');
 cmd('status');
-check((said_has('Frames: 60 fps') or said_has('Frames: 61 fps')) and said_has('reuse') and #said <= 6 and not said_has('texture reuse ON'),
+check((said_has('60 fps. Slowest') or said_has('61 fps. Slowest')) and said_has('On: ') and #said <= 6 and not said_has('reuse textures: on'),
       'status: the frame rate and the fixes, at most 6 lines (' .. table.concat(said, ' | ') .. ')');
-check(said[1] ~= nil and said[1]:find('^%[xiperf%] xiperf ' .. _addon.version:gsub('%.', '%%.') .. ' running, loaded at %d%d:%d%d:%d%d%.$') ~= nil,
+check(said[1] ~= nil and said[1]:find('^%[xiperf%] ' .. _addon.version:gsub('%.', '%%.') .. ', loaded at %d%d:%d%d%.$') ~= nil,
       'status: the build and when it loaded, first (' .. tostring(said[1]) .. ')');
 cmd('status', 'all');
-check(said[1]:find(' running, loaded at ', 1, true) ~= nil and said_has('texture reuse ON: 7 made'), 'status all: the first line, then each fix\'s counters');
+check(said[1]:find(', loaded at ', 1, true) ~= nil and said_has('reuse textures: on, 7 made'), 'status all: the first line, then each fix\'s counters');
 cmd('glare', 'off');
 check(on.glare == false and said_has('the game\'s way'), 'glare off');
 cmd('glare');
@@ -148,9 +148,11 @@ cmd('bench', 'stop');
 check(said_has('not running'), 'bench stop with none: said so');
 cmd('bogus');
 check(#said == 1 and said_has('"bogus" isn\'t a command. //xp takes on, off, status'), 'an unknown command: one line, the list, with Windower\'s //xp');
+cmd('help');
+check(#said == 1 and said_has('//xp takes on, off, status, report, priority') and said_has('//xp glare off') and said_has('Every command is in the README\'s Commands.'),
+      'help: the main commands in one line, and where the rest are');
 cmd();
-check(#said == 1 and said_has('//xp takes on, off, status, report, priority') and said_has('//xp glare off') and said_has('under Commands'),
-      'nothing: the main commands in one line, and where the rest are');
+check(said[1] ~= nil and said[1]:find(', loaded at ', 1, true) ~= nil and said_has('On: '), '//xp alone: the status (' .. table.concat(said, ' | ') .. ')');
 
 calls = {};
 events.unload();

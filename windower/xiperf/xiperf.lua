@@ -6,10 +6,10 @@
 * this file is Windower's: the DLL (xiperf-<version>-windower.dll, a Lua module: Windower's Lua has no ffi) loaded,
 * Windower's events and commands. Windower has no settings window: every switch is a command.
 *
-*   //xp status                 the build running and when it loaded; the frame rate and the worst frame; which
+*   //xp, //xp status           the build running and when it loaded; the frame rate and the slowest frame; which
 *                               fixes are on; what isn't working
 *   //xp status all             the same first line, then each fix's counters and the threads sampled
-*   //xp, //xp help             the main commands in one line
+*   //xp help                   the main commands in one line
 *   //xp report                 what a bug report needs, in report.txt in this folder
 *   //xp off | on               every fix off (the game as without xiperf) / back as it was
 *   //xp priority [normal | above | high]   the game's CPU priority (remembered; above normal by default)
@@ -34,7 +34,7 @@ local function say(msg) windower.add_to_chat(207, '[xiperf] ' .. msg); end
 
 local host = { name = 'windower', version = _addon.version, dir = dir, say = say, cmd = '//xp',
                dll_name = ('xiperf-%s-windower.dll'):format(_addon.version), list_hint = 'Name one that scripts\\init.txt loads.',
-               settings_hint = '//xp for commands.' };
+               settings_hint = '//xp help for commands.' };
 -- (Windower cannot list the addons loaded: the addon test takes names, or those init.txt loads)
 function host.addons_loaded() return {}; end
 function host.script_addons(c)
@@ -124,9 +124,9 @@ end);
 
 windower.register_event('addon command', function (...)
     local args = { 'xp', ... };
-    if (A == nil) then say('xiperf isn\'t running: its DLL didn\'t load. Type //lua reload xiperf.'); return; end
+    if (A == nil) then say('Not running: its DLL didn\'t load. Type //lua reload xiperf.'); return; end
     add(function ()                          -- (made at the next frame, in its turn)
         if (A.command(args, table.concat(args, ' '))) then return; end
-        say(A.help());
+        A.status(false);   -- (//xp alone: the status, as every addon of the suite on Windower)
     end);
 end);

@@ -1,7 +1,7 @@
 # xiperf commands
 
-`/xp` is short for `/xiperf`; either works. On Windower, type `//xp`: it has no settings window (`//xp` alone lists
-the commands), no update check, and `//xp report` writes `report.txt` without the clipboard. A fix's command with no `on` or `off` after it says whether that fix is
+`/xp` is short for `/xiperf`; either works. On Windower, type `//xp`: it has no settings window (`//xp` alone says
+the status, `//xp help` the main commands), no update check, and `//xp report` writes `report.txt` without the clipboard. A fix's command with no `on` or `off` after it says whether that fix is
 on. A number out of a command's range is brought into it, and the answer says so; anything that isn't a number, or
 isn't `on` or `off`, is refused. Back to the [README](../README.md).
 
@@ -12,8 +12,8 @@ isn't `on` or `off`, is refused. Back to the [README](../README.md).
 | `/xp` | Opens the settings window |
 | `/xp off` | Turns all of xiperf off for now: every fix and the stall log, so the game runs as without it. Your remembered settings stay as they are |
 | `/xp on` | Puts back what `/xp off` turned off |
-| `/xp status` | Says in the chat log the build running and when it loaded (`xiperf 2.50 running, loaded at 10:41:07.`), then in a few short lines: the frame rate and the worst frame, which fixes are on and off, the CPU priority and the stall log, and anything not working, with why |
-| `/xp status all` | The same first line, then everything for a bug report: what each fix has done, the encoder's times, the address space, and which thread the stall log samples (and whether it's the one that draws). The report has these too |
+| `/xp status` | Says in the chat log the build running and when it loaded (`2.50.3, loaded at 10:41.`), then a short line for each part: the frame rate and the slowest frame, which fixes are on (`On: every fix but texture compression.`), the stall log while it runs, and anything not working, with why (`Not working: light glare. Its code isn't in this game version.`). A line says what to type only when something is off or wrong |
+| `/xp status all` | The same first line, then everything for a bug report, a short `label: values` line each: what each fix has done, the encoder's times, the address space, the CPU priority, and which thread the stall log samples (and whether it's the one that draws). The report has these too |
 | `/xp help` | The main commands in one line, and where this list is. A word xiperf doesn't know says the same |
 | `/xp update` | Says whether the daily check for a newer release is on, and the latest release. `/xp update on` or `off` switches the check; `/xp update now` checks again at once |
 | `/xp priority normal`, `above` or `high` | The game's share of the CPU when other programs are busy (remembered; above normal by default). Above normal runs the game before other programs; high also before much of Windows, for when you are playing. `/xp priority` alone says which it is |

@@ -45,7 +45,7 @@ exclusive full screen, Linux and Wine.
 3. Add `/addon load xiperf` to your Ashita script, so it loads every time. That's the `.txt` file in Ashita's `scripts`
    folder that your launcher profile runs (often `default.txt`). If the game is already running, also type
    `/addon load xiperf`.
-4. Check it works: `/xp status` says the version and **"Fixes on:"** with the fixes listed. If nothing happens, see
+4. Check it works: `/xp status` says the version and **"On: every fix"** (or which fixes are off). If nothing happens, see
    [Troubleshooting](#troubleshooting).
 
 ### Windower
@@ -54,7 +54,7 @@ exclusive full screen, Linux and Wine.
 2. Extract it into your Windower folder, the one with `Windower.exe` in it. The files land in `addons\xiperf`.
 3. Add `lua load xiperf` to `Windower\scripts\init.txt`, so it loads every time. If the game is already running, also
    type `//lua load xiperf`.
-4. Check it works: `//xp status` says the version and **"Fixes on:"** with the fixes listed. If nothing happens, see
+4. Check it works: `//xp status` says the version and **"On: every fix"** (or which fixes are off). If nothing happens, see
    [Troubleshooting](#troubleshooting).
 
 ## Update
@@ -81,7 +81,8 @@ Type `/xiperf` or `/xp` on Ashita, `//xiperf` or `//xp` on Windower.
 | `/xp bench` | Compares the game with the fixes on and off, for a minute |
 | `/xp report` | Makes a bug report (see [Troubleshooting](#troubleshooting)) |
 
-Windower has no settings window. There, `//xp` lists the commands, and each fix has its own (`//xp glare off`). Every
+Windower has no settings window. There, `//xp` alone says the status, `//xp help` lists the main commands, and each
+fix has its own (`//xp glare off`). Every
 command is in [docs/commands.md](docs/commands.md).
 
 ## Settings
@@ -140,7 +141,7 @@ With other addons:
 | **"`xiperf-<version>.dll` is missing"** (Windower: `xiperf-<version>-windower.dll`) | Extract the whole zip into your Ashita or Windower folder again: it was only partly extracted, or your antivirus removed the DLL. Then reload. |
 | **"`xiperf-<version>.dll` couldn't be loaded"** | Your antivirus probably blocked the DLL. Restore it, add an exception for `addons\xiperf`, then reload. |
 | **"Not working: light glare"** (or another fix) after a game update | `/xp status` says why. That fix stays off, and the game runs as it would without it, until a new xiperf release. Report it. |
-| The game runs out of memory in crowded areas, or `/xp status` says **"memory nearly full"** | Turn texture compression on: `/xp compression on`. |
+| The game runs out of memory in crowded areas, or `/xp status` says **"Memory nearly full"** | Turn texture compression on: `/xp compression on`. |
 
 To report a problem, type `/xp report` and open a [new issue](https://github.com/xirefined/xiperf/issues/new/choose).
 On Ashita the report is on your clipboard, so paste it in. On Windower, attach `addons\xiperf\report.txt`. The report

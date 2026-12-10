@@ -549,9 +549,9 @@ Every command also answers to `/xp`, the short form: `/xp` opens the window, `/x
 
 | Command | Effect |
 |---|---|
-| `/xiperf` | The settings window |
-| `/xiperf status` | Status: first the build running and when it loaded (`xiperf 2.50 running, loaded at 10:41:07.`), then at most five short lines: the frame rate and worst frame, the fixes on and off, the priority and stall log, what isn't working and why (a fix whose code was not found, one still waiting for the game, the priority held, the address space nearly full), and a profile, benchmark or addon test running |
-| `/xiperf status all` | The same first line, then the lines for a diagnosis: blocks encoded per format, time spent, bump-map texels, address space, long frames logged, which thread the stall log (and a profile running) samples and whether it is the one that draws, each fix's counts, and why each fix that did not take didn't. The report ends with these lines too |
+| `/xiperf` | The settings window (Windower, which has none: the status) |
+| `/xiperf status` | Status: first the build running and when it loaded (`2.50.3, loaded at 10:41.`), then a short line for each thing a player would act on or ask about: the frame rate and slowest frame, the fixes on (`On: every fix but texture compression.`, by the settings window's names), the stall log while it runs, a line for each fix that isn't working and why, the fixes still waiting for the game, the priority when Windows holds it, the address space nearly full, and a profile, benchmark or addon test running. A hint (Type ...) only where something is off or wrong. On Windower, `//xp` alone says the same |
+| `/xiperf status all` | The same first line, then the lines for a diagnosis, each a lowercase `label: values` fragment of at most about 100 characters: blocks encoded per format, time spent, bump-map texels, address space, long frames logged, which thread the stall log (and a profile running) samples and whether it is the one that draws, each fix's counts, and why each fix that did not take didn't. The report ends with these lines too |
 | `/xiperf help` | The main commands in one line, and where the full list is; an unknown word is refused with the same line |
 | `/xiperf report` | What a bug report needs, to `report.txt` and the clipboard (see [The report](#the-report)) |
 | `/xiperf bench [s]`, `/xiperf bench stop` | The fixes on against off in the same scene, every 5 s for s seconds (default 60, 20 to 600, rounded to a multiple of 10; see [The benchmark](#the-benchmark)) |
