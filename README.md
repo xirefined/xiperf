@@ -19,7 +19,8 @@ exclusive full screen, Linux and Wine.
 - New textures for models and gear cause hitches. xiperf reuses ones the game let go of.
 - The game waits for the graphics card before filling a model's buffer. xiperf gives it fresh memory.
 - Each light's glare check waits for the graphics card. In Al Zahbi that's about 60% of the game's time. xiperf uses
-  a check a few frames old, so a glare shows about 4 frames late.
+  a check a few frames old, so a glare shows about 4 frames late. The wait is longest with DXVK, so that's where the
+  fix gains most ([With DXVK](#with-dxvk)).
 - On AMD processors the game moves characters with slower code than on Intel. xiperf gives AMD the faster code.
 - With the gamepad set in the game's settings unplugged, the game looks for it about every 1.5 s, a hitch each time.
   xiperf looks only when a device is plugged in or out (Windows 8 or later).
@@ -31,6 +32,8 @@ exclusive full screen, Linux and Wine.
 ## Requirements
 
 - [Ashita v4](https://www.ashitaxi.com/) or [Windower 4](https://www.windower.net/).
+- Any Direct3D 8: the game's own (Windows'), DXVK, d3d8to9 or dgVoodoo2. DXVK with xiperf is the fastest
+  ([With DXVK](#with-dxvk)).
 - Like every addon that changes the game, it's outside Square Enix's terms of service: use it at your own risk.
   Private servers have their own rules for addons, so check yours first.
 
@@ -124,7 +127,25 @@ lua load xikeys
 ```
 <!-- /xirefined:load -->
 
-With other addons:
+### With DXVK
+
+DXVK runs the game's Direct3D 8 on Vulkan. Its own work per frame is much cheaper than Windows' Direct3D 8, but each
+light's glare check makes the game wait longer for the graphics card. So in a town full of lamps, DXVK alone is
+slower than Windows' own Direct3D 8. DXVK with xiperf is about twice as fast as Windows' Direct3D 8, with xiperf or
+without. If you use DXVK, keep xiperf's light glare fix on (`/xp glare on`, the default).
+
+In Al Zahbi at night, from the same spot, 10 s a reading:
+
+| | Windows' Direct3D 8 | DXVK 3.1.1 |
+|---|---|---|
+| Without xiperf | 92 fps | 75 fps |
+| With xiperf | 98 fps | 197-200 fps |
+| With xiperf, light glare fix off | 98 fps | 82 fps |
+
+These were taken with xiperf loaded through VanaCore's Ashita layer, not Ashita itself
+([TECHNICAL.md](TECHNICAL.md#dxvk-against-windows-direct3d-8) has how).
+
+### With other addons
 
 - TrueFPS (Ashita) sets the frame rate and keeps the game at normal speed. xiperf's fixes work inside each frame, so
   the two work together.

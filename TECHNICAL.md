@@ -21,7 +21,7 @@ pattern is not there, or is there more than once, the fix changes nothing. Addre
 ### Contents
 
 - [What it does](#what-it-does): each fix, its default, and how it works.
-- [Measured](#measured): the encoder's speed and quality, and frame times in the game.
+- [Measured](#measured): the encoder's speed and quality, frame times in the game, and DXVK against Windows' Direct3D 8.
 - [Leaving chains cleanly](#leaving-chains-cleanly): how xiperf's hooks share the device with the suite's.
 - [The settings window](#the-settings-window): its four tabs.
 - [The addon test](#the-addon-test): what each Lua addon costs the game's thread.
@@ -203,6 +203,13 @@ glare's does: one coming out from behind a wall is drawn about 4 frames later th
 moves each change once; it can't make a character flicker (that took another object's sample, which 1.9's samples by
 order gave lamps). Either call not found, or calling something else than the other: that one is left alone and its
 new ones get the blank, as before. `/xp status all` counts the checks and the new ones drawn at once.
+
+What the fix gains depends on the Direct3D 8 (see [Measured](#measured), DXVK against Windows' Direct3D 8). DXVK's
+own work is cheap, but its lock waits longest: in a lamp-lit Al Zahbi without xiperf, the game's own work per frame
+was 10.4 ms on DXVK against 4.3 ms on Windows' Direct3D 8, so DXVK alone was slower. With the rest of xiperf on, the fix
+took DXVK from 82 to about 200 fps. On Windows' Direct3D 8 the fix gained nothing there (98.3 fps off, 97.7 on): the wait moves from the
+game's lock into xiperf's own copy, CopyRects going from 0.12 to 1.65 ms a frame. It stays on with every Direct3D 8
+for now; leaving it off on Windows' would need measuring under Ashita and Windower first.
 
 ### Texture reuse
 
@@ -467,6 +474,31 @@ The slow frames that are left are the game creating textures as new models and g
 D3DX's call to CreateTexture). Uncompressed textures are 4x the data for DXVK to allocate and upload, so with
 compression the single-frame hitches came less than half as often, for more CPU spent encoding. No compression stays
 the default for its sharper textures; `/xiperf compression on` is the smoother one.
+
+### DXVK against Windows' Direct3D 8
+
+Al Zahbi, the same camera position facing the lamp-lit square, the game's clock held at 22:00 so the lamps stay lit
+(unheld, the readings drifted as lamps came on), no frame cap, vsync off. Each reading is the average over 10 s; the
+settings were alternated within one game session. xiperf 2.50.143 with every fix on but texture compression, loaded
+through VanaCore 0.9.46's Ashita layer (its `renderer=d3d8`), not Ashita itself; VanaCore's own stats gave the
+frame and call times. DXVK 3.1.1; an AMD processor (so SSE skinning applies).
+
+| Reading | Windows' Direct3D 8 | DXVK 3.1.1 |
+|---|---|---|
+| xiperf off | 92.2 fps (86.5 in an earlier session) | 75.1 fps (75.2, 75.2, 74.8) |
+| xiperf on | 97.3-98.4 fps | 196.7-200.5 fps |
+| xiperf on, light glare off | 97.9-99.0 fps | 81.9 fps |
+| xiperf on, SSE skinning off | not measured | 164.6 fps |
+| The game's own work a frame, xiperf off / on | 4.3 / 2.25 ms | 10.4 / 2.45 ms |
+| Draw calls a frame | 3.9-4.2 ms | 0.95-1.06 ms |
+| CopyRects a frame, xiperf off / on | 0.12 / 1.65 ms | 0.014 / 0.008 ms |
+
+- DXVK's own work is about 4 times cheaper (draw calls 1.0 against 4.1 ms a frame).
+- Without xiperf, DXVK is about 20% slower here: the game waits on its 16x16 glare read-backs, 10.4 ms of its own
+  work against 4.3 ([Light glare](#light-glare)).
+- With xiperf, DXVK is about twice as fast as Windows' Direct3D 8 (198 against 98 fps). The light glare fix alone
+  takes DXVK from 82 to 200 fps; SSE skinning adds about 22% on top (165 to 200).
+- On Windows' Direct3D 8, xiperf gains about 6% (92 to 98 fps), and the light glare fix none of it.
 
 ## Leaving chains cleanly
 
