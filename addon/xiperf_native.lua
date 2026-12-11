@@ -19,6 +19,7 @@ ffi.cdef[[
     void xiperf_sampler_stop(void);
     int xiperf_long_frames(void);
     int xiperf_glare(void* base, int on);
+    void xiperf_glare_device(void* dev);
     void xiperf_glare_stats(double* out);
     int xiperf_profile(const char* path, int ms, void* dev);
     int xiperf_profile_busy(void);
@@ -46,6 +47,8 @@ ffi.cdef[[
     int xiperf_unload_settle(void);
     void* xiperf_device(void);
     double xiperf_now(void);
+    int GetModuleHandleExA(uint32_t flags, const void* addr, void** out);
+    uint32_t GetModuleFileNameA(void* m, char* out, uint32_t n);
 ]]
 
 local M = {};
@@ -60,7 +63,8 @@ function M.load(path)
     function N.install() return lib.xiperf_install(nil); end
     function N.uninstall() return lib.xiperf_uninstall(); end
     function N.uncompressed(on) return lib.xiperf_uncompressed(nil, b(on)); end
-    function N.glare(on) return lib.xiperf_glare(nil, b(on)); end
+    -- (the glare fix judges by Ashita's device: the game's is a layer of Ashita's in front of it, in Ashita.dll)
+    function N.glare(on) lib.xiperf_glare_device(device()); return lib.xiperf_glare(nil, b(on)); end
     function N.vb(on) return lib.xiperf_vb(nil, b(on)); end
     function N.sse(on) return lib.xiperf_sse(nil, b(on)); end
     function N.pads(on) return lib.xiperf_pads(nil, b(on)); end
@@ -101,12 +105,23 @@ function M.load(path)
         if (p == 0) then return nil, nil; end
         return ashita.memory.read_float(ashita.memory.read_uint32(p + 0x07)), ashita.memory.read_float(ashita.memory.read_uint32(p + 0x0F));
     end
+    -- the file name of the module a device's methods table is in (no folder; '?' when it can't be read)
+    local function module_of(dev)
+        local ok, name = pcall(function ()
+            local m, p = ffi.new('void*[1]'), ffi.new('char[260]');
+            if (ffi.C.GetModuleHandleExA(6, ffi.cast('const void**', dev)[0], m) == 0) then return 'no module'; end   -- (6: from an address, refcount unchanged)
+            ffi.C.GetModuleFileNameA(m[0], p, 260);
+            return ffi.string(p):match('[^\\/]+$');
+        end);
+        return ok and name or '?';
+    end
     -- the report's line: the DLL's own device finder (the Windower build's way) against Ashita's device
     function N.device_note()
         local mine, ashitas = lib.xiperf_device(), device();
         if (mine == nil) then return 'device: not found in the game\'s code (the Windower build would not find it either)'; end
         -- (Ashita's and the game's can be two objects, one wrapping the other: the game is handed Ashita's layer)
-        return ('device: found in the game\'s code (%s Ashita\'s)'):format(tonumber(ffi.cast('uintptr_t', mine)) == tonumber(ffi.cast('uintptr_t', ashitas)) and 'the same object as' or 'a layer apart from');
+        return ('device: found in the game\'s code (%s Ashita\'s); the game\'s in %s, Ashita\'s in %s'):format(tonumber(ffi.cast('uintptr_t', mine)) == tonumber(ffi.cast('uintptr_t', ashitas)) and 'the same object as' or 'a layer apart from',
+            module_of(mine), module_of(ashitas));
     end
     return N;
 end

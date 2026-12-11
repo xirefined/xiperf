@@ -344,6 +344,18 @@ static int GlareTest(unsigned char* base, HMODULE m) {
             r = glare(base, 1);
             int in = gs[2] == 0xE8, out = glare(base, 0) == 1 && !memcmp(gs, g0, 7);   // (GCHECK reads its test twice)
             GCHECK(holder && r == 1 && in && out, "glare: goes in on a Direct3D 8's device (%d), and out", r);
+            // the device the loader gives, judged in place of the game's (Ashita's: the game's is Ashita's layer)
+            typedef void (*JudgeFn)(void*);
+            JudgeFn judge = (JudgeFn)GetProcAddress(m, "xiperf_glare_device");
+            if (judge) judge(own);
+            r = glare(base, 1);
+            GCHECK(judge && r == -1 && !memcmp(gs, g0, 7), "glare: judged by the loader's device, a renderer's own: stays out (%d)", r);
+            *(void**)(gfx + 0x0C) = own;
+            if (judge) judge(dev);
+            r = glare(base, 1);
+            in = gs[2] == 0xE8; out = glare(base, 0) == 1 && !memcmp(gs, g0, 7);
+            GCHECK(judge && r == 1 && in && out, "glare: judged by the loader's device, a Direct3D 8's: goes in (%d), and out", r);
+            if (judge) judge(NULL);
         }
         if (holder) *holder = was;
     }

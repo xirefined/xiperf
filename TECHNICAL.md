@@ -216,12 +216,16 @@ It stays out where the game's device is a renderer's own: VanaCore's D3D11 and D
 Direct3D 8 themselves, in `VanaCore.Core.dll`, and answer the check their own way (by default "visible", with no
 read-back). There the fix's copy only costs: on D3D12, 4 ms of CopyRects a frame, 99-102 fps with the fix off against
 69-77 with it on ([VanaCore's own renderers](#vanacores-own-renderers)). Switching it on, `xiperf_glare` looks up the
-module that holds the game's device's vtable (`xi_device`, then `GetModuleHandleEx`): when that isn't the `d3d8.dll`
-loaded, it writes nothing and returns -1. Windows' own, DXVK, d3d8to9 and dgVoodoo2 are each that `d3d8.dll` (the
-device test checks each one's device, and a stand-in whose methods are elsewhere). A device not made yet counts as a
-Direct3D 8's. `/xp status` then says `Off here: light glare.`, not `Not working`; the settings window greys the switch
-with the reason and doesn't count it under Problems; the load line leaves it out; and `/xp report` gives the module
-(`device: d3d8.dll`).
+module that holds the device's vtable (`GetModuleHandleEx`): when that isn't the `d3d8.dll` loaded, it writes nothing
+and returns -1. The device judged is the loader's: on Ashita its own (`xiperf_glare_device`, from
+`AshitaCore:GetDirect3DDevice()`), because the game is handed a layer of Ashita's in front of it, whose methods are in
+`Ashita.dll` (a test-server game, 2026-12-10: the game's in `Ashita.dll`, Ashita's in `d3d8.dll`); on Windower the
+game's (`xi_device`). A device not made yet, or one in a loader's layer (`Ashita.dll`, Windower's `Hook.dll`), counts as
+a Direct3D 8's. Windows' own, DXVK, d3d8to9 and dgVoodoo2 are each that `d3d8.dll`: the device test checks each one's
+device, and a stand-in whose methods are elsewhere, given both ways. `/xp status` then says `Off here: light glare.`,
+not `Not working`; the settings window greys the switch with the reason and doesn't count it under Problems; the load
+line leaves it out. `/xp report` names the modules: on Ashita both devices' (`the game's in Ashita.dll, Ashita's in
+d3d8.dll`), on Windower the game's (`device: d3d8.dll`).
 
 ### Texture reuse
 
@@ -628,7 +632,8 @@ addons loaded, xiperf's last fixes that did not take, Ashita's last logged error
 Lua; it takes paths, the Windows user name and your character's name out of every line. Then xiperf's own. In all: xiperf's version; the game's build (FFXiMain.dll's link time and image size, the same
 for everyone on one build); Windows' version (`RtlGetVersion`), and Wine's when it is Wine (`wine_get_version`); the
 CPU's brand string; which Direct3D 8 the game runs on (Windows' own or a replacement, and which of d3d9, d3d11, d3d12,
-Vulkan and DXGI it has loaded) and the module the game's device lives in (a file name); each fix's state (on, off,
+Vulkan and DXGI it has loaded) and the module the game's device lives in (a file name; on Ashita, Ashita's device's
+too); each fix's state (on, off,
 did not take and why, or stepped aside and why); the address space; the long
 frames logged; what the fixes have done so far (texture reuse's made, handed back, kept and let go of, and what
 it holds now; the lights the glare fix read; the model buffer locks without waiting; the encoder's blocks and bump

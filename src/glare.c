@@ -216,17 +216,35 @@ static void PatchCall(uint8_t* b, const Site* s, void* fn, uint8_t* mine) {
     Patch(b + s->off, c, s->n);
 }
 
-// Is the game's device a renderer's own, not a Direct3D 8's? Its methods then live in another module than the
-// d3d8.dll loaded (VanaCore's D3D11 and D3D12 renderers: VanaCore.Core.dll). Windows' own, DXVK, d3d8to9 and dgVoodoo2
-// are each the d3d8.dll. Such a renderer answers the game's copy its own way (VanaCore's D3D12: the copy costs 4 ms a
-// frame in Al Zahbi with this fix on, 99 -> 71 fps, and nothing waits on the lock without it), so the fix stays out.
-// 0 when the device isn't made yet: then it is taken for a Direct3D 8.
-static int OwnRenderer(uint8_t* image) {
-    void* dev = xi_device(image);
+// The device the loader holds, to judge by (Ashita's: the game is handed a layer of Ashita's in front of it, its
+// methods in Ashita.dll, 2026-12-10); NULL: the game's (Windower's build, the tests).
+static void* g_judge;
+EXPORT void xiperf_glare_device(void* dev) { g_judge = dev; }
+// the module a device's vtable is in (NULL: none, or no device); name: its file name, without the folder
+static HMODULE DeviceModule(uint8_t* image, char* name, int n) {
+    void* dev = g_judge ? g_judge : xi_device(image);
     HMODULE m = NULL;
-    if (!dev || !GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                                    *(LPCSTR*)dev, &m) || !m) return 0;
-    return m != GetModuleHandleA("d3d8.dll");
+    char p[MAX_PATH];
+    if (n) name[0] = 0;
+    if (!dev || IsBadReadPtr(dev, 4) || !GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+            GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, *(LPCSTR*)dev, &m) || !m) return NULL;
+    DWORD k = GetModuleFileNameA(m, p, MAX_PATH);
+    const char* b = p + k;
+    while (b > p && b[-1] != '\\' && b[-1] != '/') b--;
+    if (n) lstrcpynA(name, b, n);
+    return m;
+}
+// Is the device a renderer's own, not a Direct3D 8's? Its methods then live in another module than the d3d8.dll
+// loaded (VanaCore's D3D11 and D3D12 renderers: VanaCore.Core.dll). Windows' own, DXVK, d3d8to9 and dgVoodoo2 are each
+// the d3d8.dll. Such a renderer answers the game's copy its own way (VanaCore's D3D12: the copy costs 4 ms a frame in
+// Al Zahbi with this fix on, 99 -> 71 fps, and nothing waits on the lock without it), so the fix stays out. 0 when the
+// device isn't made yet, or is a loader's layer that hides what is behind it (Ashita.dll, Windower's Hook.dll: the game's
+// device, when no other was given): then it is taken for a Direct3D 8.
+static int OwnRenderer(uint8_t* image) {
+    char name[MAX_PATH];
+    HMODULE m = DeviceModule(image, name, sizeof name);
+    if (!m || m == GetModuleHandleA("d3d8.dll") || !lstrcmpiA(name, "Ashita.dll") || !lstrcmpiA(name, "Hook.dll")) return 0;
+    return 1;
 }
 
 // on 1 / off 0. Returns 1 done, 0 not this FFXiMain build, -1 the device is a renderer's own (OwnRenderer); nothing
@@ -294,16 +312,5 @@ EXPORT void xiperf_glare_stats(double* out) {
     out[0] = g_on; out[1] = g_last; out[2] = g_total; out[3] = g_why; out[4] = g_why_fmt; out[5] = g_new;
     out[6] = (g_actsite[0] != NULL) + (g_actsite[1] != NULL); out[7] = g_act_last; out[8] = g_act_total; out[9] = g_act_shown;
 }
-// (report.c) the file name of the module the game's device lives in (no folder), "" when it isn't made yet
-void xp_device_module(char* out, int n) {
-    void* dev = xi_device(NULL);
-    HMODULE m = NULL;
-    char p[MAX_PATH];
-    out[0] = 0;
-    if (!dev || !GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                                    *(LPCSTR*)dev, &m) || !m) return;
-    DWORD k = GetModuleFileNameA(m, p, MAX_PATH);
-    const char* b = p + k;
-    while (b > p && b[-1] != '\\' && b[-1] != '/') b--;
-    lstrcpynA(out, b, n);
-}
+// (report.c) the file name of the module the device judged by lives in (no folder), "" when it isn't made yet
+void xp_device_module(char* out, int n) { DeviceModule(NULL, out, n); }
