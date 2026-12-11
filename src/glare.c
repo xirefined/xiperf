@@ -216,8 +216,22 @@ static void PatchCall(uint8_t* b, const Site* s, void* fn, uint8_t* mine) {
     Patch(b + s->off, c, s->n);
 }
 
-// on 1 / off 0. Returns 1 done, 0 not this FFXiMain build (nothing changed). Called on the game thread, the only
-// one that runs this function of the game's, so no thread is inside the bytes while they change.
+// Is the game's device a renderer's own, not a Direct3D 8's? Its methods then live in another module than the
+// d3d8.dll loaded (VanaCore's D3D11 and D3D12 renderers: VanaCore.Core.dll). Windows' own, DXVK, d3d8to9 and dgVoodoo2
+// are each the d3d8.dll. Such a renderer answers the game's copy its own way (VanaCore's D3D12: the copy costs 4 ms a
+// frame in Al Zahbi with this fix on, 99 -> 71 fps, and nothing waits on the lock without it), so the fix stays out.
+// 0 when the device isn't made yet: then it is taken for a Direct3D 8.
+static int OwnRenderer(uint8_t* image) {
+    void* dev = xi_device(image);
+    HMODULE m = NULL;
+    if (!dev || !GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                    *(LPCSTR*)dev, &m) || !m) return 0;
+    return m != GetModuleHandleA("d3d8.dll");
+}
+
+// on 1 / off 0. Returns 1 done, 0 not this FFXiMain build, -1 the device is a renderer's own (OwnRenderer); nothing
+// changed for 0 and -1. Called on the game thread, the only one that runs this function of the game's, so no thread
+// is inside the bytes while they change.
 EXPORT int xiperf_glare(void* base, int on) {
     uint8_t* b = base ? (uint8_t*)base : (uint8_t*)GetModuleHandleA("FFXiMain.dll");
     if (!on) {
@@ -243,6 +257,7 @@ EXPORT int xiperf_glare(void* base, int on) {
     }
     if (g_on) return 1;
     if (!(b = xi_find(b, kGlare))) return 0;
+    if (OwnRenderer(base ? (uint8_t*)base : NULL)) return -1;
     HMODULE self;
     GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)&xiperf_glare, &self);
     g_gbase = b; g_idx = 0;
@@ -278,4 +293,17 @@ EXPORT int xiperf_glare(void* base, int on) {
 EXPORT void xiperf_glare_stats(double* out) {
     out[0] = g_on; out[1] = g_last; out[2] = g_total; out[3] = g_why; out[4] = g_why_fmt; out[5] = g_new;
     out[6] = (g_actsite[0] != NULL) + (g_actsite[1] != NULL); out[7] = g_act_last; out[8] = g_act_total; out[9] = g_act_shown;
+}
+// (report.c) the file name of the module the game's device lives in (no folder), "" when it isn't made yet
+void xp_device_module(char* out, int n) {
+    void* dev = xi_device(NULL);
+    HMODULE m = NULL;
+    char p[MAX_PATH];
+    out[0] = 0;
+    if (!dev || !GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                    *(LPCSTR*)dev, &m) || !m) return;
+    DWORD k = GetModuleFileNameA(m, p, MAX_PATH);
+    const char* b = p + k;
+    while (b > p && b[-1] != '\\' && b[-1] != '/') b--;
+    lstrcpynA(out, b, n);
 }

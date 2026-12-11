@@ -330,6 +330,21 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         }
         *(void**)(gfx + 0x0C) = gfx;   // (not a device: its "vtable" not code)
         GCHECK(devat && devat(base, NULL) == NULL, "device: something that is not a device refused");
+        {   // the glare fix stays out where the device is a renderer's own (its methods not in the d3d8.dll loaded: here
+            // a stand-in whose methods are this program's), and goes in on a Direct3D 8's
+            static void* ownvt[97];
+            static void* own[1];
+            for (int i = 0; i < 97; i++) ownvt[i] = (void*)GlareTest;
+            own[0] = ownvt;
+            uint8_t* gs = base + 0x6c8f9; uint8_t g0[7]; memcpy(g0, gs, 7);
+            *(void**)(gfx + 0x0C) = own;
+            int r = glare(base, 1);
+            GCHECK(holder && r == -1 && !memcmp(gs, g0, 7), "glare: stays out on a renderer's own device (%d), nothing written", r);
+            *(void**)(gfx + 0x0C) = dev;
+            r = glare(base, 1);
+            int in = gs[2] == 0xE8, out = glare(base, 0) == 1 && !memcmp(gs, g0, 7);   // (GCHECK reads its test twice)
+            GCHECK(holder && r == 1 && in && out, "glare: goes in on a Direct3D 8's device (%d), and out", r);
+        }
         if (holder) *holder = was;
     }
     // texture reuse serves only the game's code (FFXiMain.dll's): here this program stands for it

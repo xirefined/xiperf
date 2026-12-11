@@ -46,8 +46,10 @@ local function head(imgui, name) imgui.Spacing(); colored(imgui, HEAD, name); im
 local function note(imgui, t) imgui.PushTextWrapPos(0); imgui.TextDisabled(esc(t)); imgui.PopTextWrapPos(); end
 
 local NOT_THIS_BUILD = 'Its code isn\'t in this game version: an update changed it.';   -- (the words /xp status uses)
+local OFF_HERE = 'Off here: the game draws through a renderer\'s own Direct3D 8, where it would only slow the game.';
 
--- a switch: key in env.st (on or off), env.known[key] false greys it with the reason
+-- a switch: key in env.st (on or off), env.known[key] false greys it with the reason (env.aside[key]: it stays out on
+-- purpose, where it would only cost)
 local function switch(imgui, env, key, label, t)
     local c = cell(key, false);
     c[1] = env.st[key] == true;
@@ -56,7 +58,7 @@ local function switch(imgui, env, key, label, t)
     if (imgui.Checkbox(label .. '##xiperf_' .. key, c)) then ui.last = env.act[key](c[1]); end
     if (off and imgui.EndDisabled ~= nil) then imgui.EndDisabled(); end
     tip(imgui, t);
-    if (off) then imgui.Indent(px(imgui, 16)); note(imgui, NOT_THIS_BUILD); imgui.Unindent(px(imgui, 16)); end
+    if (off) then imgui.Indent(px(imgui, 16)); note(imgui, (env.aside or {})[key] and OFF_HERE or NOT_THIS_BUILD); imgui.Unindent(px(imgui, 16)); end
 end
 
 local function draw_settings(imgui, env)
@@ -114,7 +116,7 @@ local function draw_settings(imgui, env)
     note(imgui, ui.last or 'Nothing changed yet.');
     head(imgui, 'Problems');
     local missing = 0;
-    for _, v in pairs(env.known) do if (v == false) then missing = missing + 1; end end
+    for k, v in pairs(env.known) do if (v == false and not (env.aside or {})[k]) then missing = missing + 1; end end
     if (missing > 0) then
         colored(imgui, { 1.0, 0.5, 0.4, 1.0 }, ('%d %s not take. A report helps get %s working again.'):format(missing,
             missing == 1 and 'fix did' or 'fixes did', missing == 1 and 'it' or 'them'));
