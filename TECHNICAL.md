@@ -216,13 +216,17 @@ It stays out where the game's device is a renderer's own: VanaCore's D3D11 and D
 Direct3D 8 themselves, in `VanaCore.Core.dll`, and answer the check their own way (by default "visible", with no
 read-back). There the fix's copy only costs: on D3D12, 4 ms of CopyRects a frame, 99-102 fps with the fix off against
 69-77 with it on ([VanaCore's own renderers](#vanacores-own-renderers)). Switching it on, `xiperf_glare` looks up the
-module that holds the device's vtable (`GetModuleHandleEx`): when that isn't the `d3d8.dll` loaded, it writes nothing
-and returns -1. The device judged is the loader's: on Ashita its own (`xiperf_glare_device`, from
-`AshitaCore:GetDirect3DDevice()`), because the game is handed a layer of Ashita's in front of it, whose methods are in
-`Ashita.dll` (a test-server game, 2026-12-10: the game's in `Ashita.dll`, Ashita's in `d3d8.dll`); on Windower the
-game's (`xi_device`). A device not made yet, or one in a loader's layer (`Ashita.dll`, Windower's `Hook.dll`), counts as
-a Direct3D 8's. Windows' own, DXVK, d3d8to9 and dgVoodoo2 are each that `d3d8.dll`: the device test checks each one's
-device, and a stand-in whose methods are elsewhere, given both ways. `/xp status` then says `Off here: light glare.`,
+module most of the device's 97 methods are in (`GetModuleHandleEx` on each vtable entry; a hook moves only a few, such
+as xihdui's CopyRects). When that isn't the `d3d8.dll` loaded, or most are in no module (made at run time), it writes
+nothing and returns -1. It goes by the methods, not by where the vtable is: Windows' own Direct3D 8 makes its device's
+vtable in heap memory, with its entries in `d3d8.dll`. The device judged is the loader's: on Ashita its own
+(`xiperf_glare_device`, from `AshitaCore:GetDirect3DDevice()`), because the game is handed a layer of Ashita's in front
+of it, whose methods are in `Ashita.dll`; on Windower the game's (`xi_device`). A device not made yet, or one in a
+loader's layer (`Ashita.dll`, Windower's `Hook.dll`), counts as a Direct3D 8's. Windows' own, DXVK, d3d8to9 and
+dgVoodoo2 each have their methods in that `d3d8.dll`: the device test checks each one's device, a heap vtable with a
+Direct3D 8's methods and two hooked elsewhere, and stand-ins whose methods are in another module or none. On the test
+server under Ashita (2026-12-10), with DXVK and with Windows' own, the fix stayed on, and the report said the game's
+device is in `Ashita.dll` and Ashita's in `d3d8.dll`. `/xp status` then says `Off here: light glare.`,
 not `Not working`; the settings window greys the switch with the reason and doesn't count it under Problems; the load
 line leaves it out. `/xp report` names the modules: on Ashita both devices' (`the game's in Ashita.dll, Ashita's in
 d3d8.dll`), on Windower the game's (`device: d3d8.dll`).
