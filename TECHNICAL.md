@@ -21,7 +21,7 @@ pattern is not there, or is there more than once, the fix changes nothing. Addre
 ### Contents
 
 - [What it does](#what-it-does): each fix, its default, and how it works.
-- [Measured](#measured): the encoder's speed and quality, frame times in the game, and the Direct3D 8s compared.
+- [Measured](#measured): the encoder's speed and quality, frame times in the game, the Direct3D 8s compared, and VanaCore's own renderers.
 - [Leaving chains cleanly](#leaving-chains-cleanly): how xiperf's hooks share the device with the suite's.
 - [The settings window](#the-settings-window): its four tabs.
 - [The addon test](#the-addon-test): what each Lua addon costs the game's thread.
@@ -211,6 +211,17 @@ cheap, but its lock waits longest: under VanaCore, in a lamp-lit Al Zahbi withou
 frame was 10.4 ms on DXVK against 4.3 ms on Windows' Direct3D 8. On Windows' Direct3D 8 the wait only moves, from the
 game's lock into xiperf's own copy (CopyRects 0.12 to 1.65 ms a frame there). The fix stays on with every Direct3D 8:
 it gains on all the others, and costs about 1% on Windows' own, measured with one graphics driver.
+
+It stays out where the game's device is a renderer's own: VanaCore's D3D11 and D3D12 renderers implement the game's
+Direct3D 8 themselves, in `VanaCore.Core.dll`, and answer the check their own way (by default "visible", with no
+read-back). There the fix's copy only costs: on D3D12, 4 ms of CopyRects a frame, 99-102 fps with the fix off against
+69-77 with it on ([VanaCore's own renderers](#vanacores-own-renderers)). Switching it on, `xiperf_glare` looks up the
+module that holds the game's device's vtable (`xi_device`, then `GetModuleHandleEx`): when that isn't the `d3d8.dll`
+loaded, it writes nothing and returns -1. Windows' own, DXVK, d3d8to9 and dgVoodoo2 are each that `d3d8.dll` (the
+device test checks each one's device, and a stand-in whose methods are elsewhere). A device not made yet counts as a
+Direct3D 8's. `/xp status` then says `Off here: light glare.`, not `Not working`; the settings window greys the switch
+with the reason and doesn't count it under Problems; the load line leaves it out; and `/xp report` gives the module
+(`device: d3d8.dll`).
 
 ### Texture reuse
 
@@ -525,6 +536,29 @@ VanaCore 0.9.46's Ashita layer (its `renderer=d3d8`); VanaCore's own stats gave 
   takes DXVK from 82 to 200 fps; SSE skinning adds about 22% on top (165 to 200).
 - On Windows' Direct3D 8, xiperf gains about 6% (92 to 98 fps), and the light glare fix none of it.
 
+### VanaCore's own renderers
+
+The same scene and method later that day on a quieter PC (so every number is higher than the table above: compare
+within this one), VanaCore 0.9.46, xiperf 2.50.143 (before the glare fix stayed out by itself), a restart between
+renderers. Each reading is the average over 10 s.
+
+| Renderer | xiperf | fps | The game's own work | Draw calls |
+|---|---|---|---|---|
+| Original (`renderer=d3d8`) with DXVK 3.1.1 | on | 234, 238, 238 | 2.05 ms | 0.68 ms |
+| Original with DXVK 3.1.1 | off | 115 | 6.37 ms | 0.73 ms |
+| D3D11 | off | 127, 134, 134 | 2.05 ms | 4.0 ms |
+| D3D12, DLSS off | off | 111, 112, 112 | 3.02 ms | 4.15 ms |
+| D3D12, DLSS off | on, light glare off | 111.5 | 2.86 ms | 4.29 ms |
+| D3D12, DLSS on (quality 100) | off | 100, 98 | 3.2 ms | 4.9 ms |
+| D3D12, DLSS on | on | 71, 69, 77 | 3.1 ms | 5.5 ms, and CopyRects 4 ms |
+| D3D12, DLSS on | on, light glare off | 102, 99, 101 | 3.0 ms | 4.9 ms |
+
+- With xiperf, the original renderer on DXVK is about twice as fast as VanaCore's own (237 against 112-133 fps). Most
+  of the gap is the draw calls: 4.0-4.2 ms a frame against 0.7.
+- On D3D12 the light glare fix only costs (about 25%), and the rest of xiperf changes nothing (111.5 against 112). So
+  the glare fix now stays out by itself under VanaCore's own renderers ([Light glare](#light-glare)). D3D11 with
+  xiperf on wasn't measured.
+
 ## Leaving chains cleanly
 
 xiperf, xihdui and ximap each hook a few Direct3D vtable entries, so their hooks chain. Each DLL answers two
@@ -554,7 +588,8 @@ so imguiscale scales it). Four tabs:
 - **Settings**: each fix on or off (texture compression, texture reuse, the faster encoder, light glare, model buffers)
   and the stall log with its threshold. The same actions as the commands; compression and reuse are remembered in
   `xiperf.cfg` the same way. A fix that did not take (its code not found) is greyed, with the reason, and counted
-  under Problems, beside the Copy report button (`/xiperf report`).
+  under Problems, beside the Copy report button (`/xiperf report`). The light glare fix staying out under a renderer's
+  own Direct3D 8 is greyed with that reason, and not counted.
 - **Live**: frames a second and the worst frame in the last 5 s (measured at each Present), lights read without
   waiting, textures reused and made anew, model buffer locks without waiting, address space used.
 - **Addons**: the addon test (below).
@@ -593,7 +628,8 @@ addons loaded, xiperf's last fixes that did not take, Ashita's last logged error
 Lua; it takes paths, the Windows user name and your character's name out of every line. Then xiperf's own. In all: xiperf's version; the game's build (FFXiMain.dll's link time and image size, the same
 for everyone on one build); Windows' version (`RtlGetVersion`), and Wine's when it is Wine (`wine_get_version`); the
 CPU's brand string; which Direct3D 8 the game runs on (Windows' own or a replacement, and which of d3d9, d3d11, d3d12,
-Vulkan and DXGI it has loaded); each fix's state (on, off, or did not take and why); the address space; the long
+Vulkan and DXGI it has loaded) and the module the game's device lives in (a file name); each fix's state (on, off,
+did not take and why, or stepped aside and why); the address space; the long
 frames logged; what the fixes have done so far (texture reuse's made, handed back, kept and let go of, and what
 it holds now; the lights the glare fix read; the model buffer locks without waiting; the encoder's blocks and bump
 map texels), so a test, or a report, shows a fix that is on is also doing something; then what `/xp status all` says.
@@ -607,7 +643,7 @@ Every command also answers to `/xp`, the short form: `/xp` opens the window, `/x
 | Command | Effect |
 |---|---|
 | `/xiperf` | The settings window (Windower, which has none: the status) |
-| `/xiperf status` | Status: first the build running and when it loaded (`2.50.3, loaded at 10:41.`), then a short line for each thing a player would act on or ask about: the frame rate and slowest frame, the fixes on (`On: every fix but texture compression.`, by the settings window's names), the stall log while it runs, a line for each fix that isn't working and why, the fixes still waiting for the game, the priority when Windows holds it, the address space nearly full, and a profile, benchmark or addon test running. A hint (Type ...) only where something is off or wrong. On Windower, `//xp` alone says the same |
+| `/xiperf status` | Status: first the build running and when it loaded (`2.50.3, loaded at 10:41.`), then a short line for each thing a player would act on or ask about: the frame rate and slowest frame, the fixes on (`On: every fix but texture compression.`, by the settings window's names), the stall log while it runs, a line for each fix that isn't working and why (`Off here:` for the light glare fix staying out under a renderer's own Direct3D 8), the fixes still waiting for the game, the priority when Windows holds it, the address space nearly full, and a profile, benchmark or addon test running. A hint (Type ...) only where something is off or wrong. On Windower, `//xp` alone says the same |
 | `/xiperf status all` | The same first line, then the lines for a diagnosis, each a lowercase `label: values` fragment of at most about 100 characters: blocks encoded per format, time spent, bump-map texels, address space, long frames logged, which thread the stall log (and a profile running) samples and whether it is the one that draws, each fix's counts, and why each fix that did not take didn't. The report ends with these lines too |
 | `/xiperf help` | The main commands in one line, and where the full list is; an unknown word is refused with the same line |
 | `/xiperf report` | What a bug report needs, to `report.txt` and the clipboard (see [The report](#the-report)) |

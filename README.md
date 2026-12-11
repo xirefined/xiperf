@@ -136,6 +136,11 @@ With xiperf, DXVK was the fastest by far. Without xiperf it was no faster than W
 glare check makes the game wait for the graphics card, and with DXVK that wait is longest. xiperf's light glare fix
 takes the wait out. If you use DXVK, keep that fix on (`/xp glare on`, the default).
 
+VanaCore's own renderers (its D3D11 and D3D12) aren't a `d3d8.dll`: they answer the game's glare check their own
+way, and there the light glare fix would only slow the game (about 25% in Al Zahbi on D3D12). xiperf sees that and
+leaves that fix off by itself: `/xp status` says `Off here: light glare`. With VanaCore's original renderer and a
+Direct3D 8 beside the game, the fix works as above.
+
 In Al Zahbi at night, from the same spot, under Ashita with the other xirefined addons loaded (fps, the middle of 3
 readings):
 
@@ -169,6 +174,7 @@ comparison under VanaCore.
 | **"`xiperf-<version>.dll` is missing"** (Windower: `xiperf-<version>-windower.dll`) | Extract the whole zip into your Ashita or Windower folder again: it was only partly extracted, or your antivirus removed the DLL. Then reload. |
 | **"`xiperf-<version>.dll` couldn't be loaded"** | Your antivirus probably blocked the DLL. Restore it, add an exception for `addons\xiperf`, then reload. |
 | **"Not working: light glare"** (or another fix) after a game update | `/xp status` says why. That fix stays off, and the game runs as it would without it, until a new xiperf release. Report it. |
+| **"Off here: light glare"** | Nothing is wrong. The game draws through a renderer's own Direct3D 8 (VanaCore's D3D11 or D3D12), where that fix would only slow it, so it stays off ([Which Direct3D 8](#which-direct3d-8)). |
 | The game runs out of memory in crowded areas, or `/xp status` says **"Memory nearly full"** | Turn texture compression on: `/xp compression on`. |
 
 To report a problem, type `/xp report` and open a [new issue](https://github.com/xirefined/xiperf/issues/new/choose).
