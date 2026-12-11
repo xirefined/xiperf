@@ -355,6 +355,20 @@ static int GlareTest(unsigned char* base, HMODULE m) {
             r = glare(base, 1);
             in = gs[2] == 0xE8; out = glare(base, 0) == 1 && !memcmp(gs, g0, 7);
             GCHECK(judge && r == 1 && in && out, "glare: judged by the loader's device, a Direct3D 8's: goes in (%d), and out", r);
+            // judged by where its methods are, not its vtable: one in heap memory with a Direct3D 8's methods (as Windows'
+            // own makes it) goes in, a few hooked elsewhere; with methods in no module (made at run time) it stays out
+            void** heapvt = (void**)HeapAlloc(GetProcessHeap(), 0, 97 * sizeof(void*));
+            void* heapdev[1] = { heapvt };
+            void** devvt = *(void***)dev;
+            for (int i = 0; heapvt && i < 97; i++) heapvt[i] = (i == 15 || i == 28) ? (void*)GlareTest : devvt[i];
+            if (judge) judge(heapvt ? heapdev : NULL);
+            r = glare(base, 1);
+            in = gs[2] == 0xE8; out = glare(base, 0) == 1 && !memcmp(gs, g0, 7);
+            GCHECK(judge && heapvt && r == 1 && in && out, "glare: a vtable in heap memory, its methods a Direct3D 8's (two hooked): goes in (%d), and out", r);
+            for (int i = 0; heapvt && i < 97; i++) heapvt[i] = (uint8_t*)heapvt + 4096;   // (no module's)
+            r = glare(base, 1);
+            GCHECK(judge && heapvt && r == -1 && !memcmp(gs, g0, 7), "glare: its methods in no module: stays out (%d)", r);
+            if (heapvt) HeapFree(GetProcessHeap(), 0, heapvt);
             if (judge) judge(NULL);
         }
         if (holder) *holder = was;

@@ -220,31 +220,47 @@ static void PatchCall(uint8_t* b, const Site* s, void* fn, uint8_t* mine) {
 // methods in Ashita.dll, 2026-12-10); NULL: the game's (Windower's build, the tests).
 static void* g_judge;
 EXPORT void xiperf_glare_device(void* dev) { g_judge = dev; }
-// the module a device's vtable is in (NULL: none, or no device); name: its file name, without the folder
+// Where a device's methods are, by most of its vtable's 97 entries (a hook moves only a few: xihdui's CopyRects, for
+// one). Not where the vtable itself is: Windows' own Direct3D 8 makes its device's vtable in heap memory, its entries
+// in d3d8.dll (a test program, 2026-12-10). Returns the module most entries are in (NULL: no device, or most are in no
+// module, made at run time); name: its file name without the folder, or what was found instead.
+#define DEV_SLOTS 97
 static HMODULE DeviceModule(uint8_t* image, char* name, int n) {
     void* dev = g_judge ? g_judge : xi_device(image);
-    HMODULE m = NULL;
+    void** vt;
+    HMODULE seen[DEV_SLOTS], best = NULL;
+    int count[DEV_SLOTS], kinds = 0, most = 0, none = 0;
+    if (n) lstrcpynA(name, "not made yet", n);
+    if (!dev || IsBadReadPtr(dev, 4) || !(vt = *(void***)dev) || IsBadReadPtr(vt, DEV_SLOTS * sizeof(void*))) return NULL;
+    for (int i = 0; i < DEV_SLOTS; i++) {
+        HMODULE m = NULL;
+        if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                (LPCSTR)vt[i], &m) || !m) { none++; continue; }
+        int k = 0;
+        while (k < kinds && seen[k] != m) k++;
+        if (k == kinds) { seen[kinds] = m; count[kinds++] = 0; }
+        if (++count[k] > most) { most = count[k]; best = seen[k]; }
+    }
+    if (none >= most) { if (n) lstrcpynA(name, "no module (made at run time)", n); return NULL; }
     char p[MAX_PATH];
-    if (n) name[0] = 0;
-    if (!dev || IsBadReadPtr(dev, 4) || !GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-            GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, *(LPCSTR*)dev, &m) || !m) return NULL;
-    DWORD k = GetModuleFileNameA(m, p, MAX_PATH);
-    const char* b = p + k;
-    while (b > p && b[-1] != '\\' && b[-1] != '/') b--;
-    if (n) lstrcpynA(name, b, n);
-    return m;
+    DWORD k = GetModuleFileNameA(best, p, MAX_PATH);
+    const char* f = p + k;
+    while (f > p && f[-1] != '\\' && f[-1] != '/') f--;
+    if (n) lstrcpynA(name, f, n);
+    return best;
 }
-// Is the device a renderer's own, not a Direct3D 8's? Its methods then live in another module than the d3d8.dll
-// loaded (VanaCore's D3D11 and D3D12 renderers: VanaCore.Core.dll). Windows' own, DXVK, d3d8to9 and dgVoodoo2 are each
-// the d3d8.dll. Such a renderer answers the game's copy its own way (VanaCore's D3D12: the copy costs 4 ms a frame in
-// Al Zahbi with this fix on, 99 -> 71 fps, and nothing waits on the lock without it), so the fix stays out. 0 when the
-// device isn't made yet, or is a loader's layer that hides what is behind it (Ashita.dll, Windower's Hook.dll: the game's
-// device, when no other was given): then it is taken for a Direct3D 8.
+// Is the device a renderer's own, not a Direct3D 8's? Its methods are then elsewhere than in the d3d8.dll loaded: in
+// another module, or in none (VanaCore's own renderers make the game's Direct3D 8 themselves; 0.9.49's D3D12 device's
+// are in no module). Windows' own, DXVK, d3d8to9 and dgVoodoo2 each have theirs in the d3d8.dll. Such a renderer answers
+// the game's copy its own way (VanaCore 0.9.46's D3D12: the copy costs 4 ms a frame in Al Zahbi with this fix on,
+// 99 -> 71 fps; 0.9.49's: 2.1 ms, about 80 -> 67), so the fix stays out. 0 when the device isn't made yet, or is a
+// loader's layer that hides what is behind it (Ashita.dll, Windower's Hook.dll: the game's device, when no other was
+// given): then it is taken for a Direct3D 8.
 static int OwnRenderer(uint8_t* image) {
     char name[MAX_PATH];
     HMODULE m = DeviceModule(image, name, sizeof name);
-    if (!m || m == GetModuleHandleA("d3d8.dll") || !lstrcmpiA(name, "Ashita.dll") || !lstrcmpiA(name, "Hook.dll")) return 0;
-    return 1;
+    if (!m) return lstrcmpiA(name, "not made yet") != 0;
+    return m != GetModuleHandleA("d3d8.dll") && lstrcmpiA(name, "Ashita.dll") && lstrcmpiA(name, "Hook.dll");
 }
 
 // on 1 / off 0. Returns 1 done, 0 not this FFXiMain build, -1 the device is a renderer's own (OwnRenderer); nothing

@@ -105,12 +105,23 @@ function M.load(path)
         if (p == 0) then return nil, nil; end
         return ashita.memory.read_float(ashita.memory.read_uint32(p + 0x07)), ashita.memory.read_float(ashita.memory.read_uint32(p + 0x0F));
     end
-    -- the file name of the module a device's methods table is in (no folder; '?' when it can't be read)
+    -- the file name of the module most of a device's 97 methods are in (no folder; as the DLL judges the glare fix by:
+    -- not where the table is, which Windows' own Direct3D 8 makes in heap memory); '?' when it can't be read
     local function module_of(dev)
         local ok, name = pcall(function ()
+            local vt = ffi.cast('const void***', dev)[0];
             local m, p = ffi.new('void*[1]'), ffi.new('char[260]');
-            if (ffi.C.GetModuleHandleExA(6, ffi.cast('const void**', dev)[0], m) == 0) then return 'no module'; end   -- (6: from an address, refcount unchanged)
-            ffi.C.GetModuleFileNameA(m[0], p, 260);
+            local count, best, most, none = {}, nil, 0, 0;
+            for i = 0, 96 do
+                if (ffi.C.GetModuleHandleExA(6, vt[i], m) == 0) then none = none + 1;   -- (6: from an address, refcount unchanged)
+                else
+                    local k = tonumber(ffi.cast('uintptr_t', m[0]));
+                    count[k] = (count[k] or 0) + 1;
+                    if (count[k] > most) then most, best = count[k], m[0]; end
+                end
+            end
+            if (none >= most) then return 'no module (made at run time)'; end
+            ffi.C.GetModuleFileNameA(best, p, 260);
             return ffi.string(p):match('[^\\/]+$');
         end);
         return ok and name or '?';
