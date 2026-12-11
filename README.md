@@ -47,6 +47,8 @@ exclusive full screen, Linux and Wine.
 ## Requirements
 
 - [Ashita v4](https://www.ashitaxi.com/) or [Windower 4](https://www.windower.net/).
+- Not needed with [VanaCore](https://github.com/CatsAndBoats/VanaCore) 0.9.49 or later, which has these fixes built in.
+  xiperf is for Ashita and Windower without VanaCore.
 - Like every addon that changes the game, it's outside Square Enix's terms of service: use it at your own risk.
   Private servers have their own rules for addons, so check yours first.
 
@@ -147,6 +149,9 @@ With other addons:
 - LimitBreak (Ashita) raises the game's memory for HD texture packs when the game starts. xiperf doesn't touch that,
   but the two haven't been tested together yet.
 - MipmapFix (Windower) works on textures too. If anything looks wrong with both on, report it.
+- VanaCore 0.9.49 or later makes the same fixes itself. On VanaCore 0.9.50, xiperf gained nothing on any of its
+  renderers and cost 1 to 4% on some, so leave it out there. With VanaCore 0.9.46 or earlier, xiperf still helps on
+  DXVK.
 - FrameFix, PacketFlow and drawcull haven't been tested with xiperf.
 
 ## Troubleshooting
