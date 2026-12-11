@@ -226,7 +226,9 @@ loader's layer (`Ashita.dll`, Windower's `Hook.dll`), counts as a Direct3D 8's. 
 dgVoodoo2 each have their methods in that `d3d8.dll`: the device test checks each one's device, a heap vtable with a
 Direct3D 8's methods and two hooked elsewhere, and stand-ins whose methods are in another module or none. On the test
 server under Ashita (2026-12-10), with DXVK and with Windows' own, the fix stayed on, and the report said the game's
-device is in `Ashita.dll` and Ashita's in `d3d8.dll`. `/xp status` then says `Off here: light glare.`,
+device is in `Ashita.dll` and Ashita's in `d3d8.dll`. Under VanaCore 0.9.49 (2.50.150, the same day) it stayed out on
+D3D12 (`Off here: light glare.`; the game's device not found by xiperf's finder, Ashita's methods in no module) and
+stayed on with the original renderer on DXVK (both devices the same object, in `d3d8.dll`). `/xp status` then says `Off here: light glare.`,
 not `Not working`; the settings window greys the switch with the reason and doesn't count it under Problems; the load
 line leaves it out. `/xp report` names the modules: on Ashita both devices' (`the game's in Ashita.dll, Ashita's in
 d3d8.dll`), on Windower the game's (`device: d3d8.dll`).
@@ -563,9 +565,24 @@ renderers. Each reading is the average over 10 s.
 
 - With xiperf, the original renderer on DXVK is about twice as fast as VanaCore's own (237 against 112-133 fps). Most
   of the gap is the draw calls: 4.0-4.2 ms a frame against 0.7.
-- On D3D12 the light glare fix only costs (about 25%), and the rest of xiperf changes nothing (111.5 against 112). So
-  the glare fix now stays out by itself under VanaCore's own renderers ([Light glare](#light-glare)). D3D11 with
-  xiperf on wasn't measured.
+- On D3D12 the light glare fix only costs (about 25%), and the rest of xiperf changes nothing (111.5 against 112).
+
+VanaCore 0.9.49 the same evening, the same scene and method, xiperf 2.50.148 (whose glare fix didn't yet stay out
+there), xiperf off and on alternated twice in one session per renderer; the PC was 22-30% busy:
+
+| Renderer | xiperf off | xiperf on | CopyRects a frame, off / on |
+|---|---|---|---|
+| D3D12, DLSS on | 84, 77 fps | 66, 67 fps | 0.06 / 2.1 ms |
+| D3D11 | 129, 127 fps | 87, 84 fps | 0.005 / 3.5-3.7 ms |
+| Original with DXVK, `dxvk.fixes=0` | 114, 115 fps | 225, 230 fps | |
+| Original with DXVK, `dxvk.fixes=1` (0.9.49's default) | 206, 232 fps | 228, 227 fps | |
+
+- On VanaCore's own renderers xiperf's glare fix costs 15-33%, all of it its copy. So it now stays out by itself
+  there ([Light glare](#light-glare)). Ashita's device there has its methods in no module (made at run time), and
+  xiperf's own finder doesn't find the game's.
+- On the original renderer the devices are DXVK's (their methods in `d3d8.dll`), and the fix doubles the frame rate
+  as under Ashita. With `dxvk.fixes=1`, VanaCore 0.9.49 patches the same code itself: xiperf's glare fix doesn't find
+  its code and says it isn't working, while the game already runs without the wait.
 
 ## Leaving chains cleanly
 

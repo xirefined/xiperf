@@ -137,7 +137,7 @@ glare check makes the game wait for the graphics card, and with DXVK that wait i
 takes the wait out. If you use DXVK, keep that fix on (`/xp glare on`, the default).
 
 VanaCore's own renderers (its D3D11 and D3D12) aren't a `d3d8.dll`: they answer the game's glare check their own
-way, and there the light glare fix would only slow the game (about 25% in Al Zahbi on D3D12). xiperf sees that and
+way, and there the light glare fix would only slow the game (15-33% slower in Al Zahbi). xiperf sees that and
 leaves that fix off by itself: `/xp status` says `Off here: light glare`. With VanaCore's original renderer and a
 Direct3D 8 beside the game, the fix works as above.
 

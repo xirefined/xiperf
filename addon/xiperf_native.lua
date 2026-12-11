@@ -129,7 +129,7 @@ function M.load(path)
     -- the report's line: the DLL's own device finder (the Windower build's way) against Ashita's device
     function N.device_note()
         local mine, ashitas = lib.xiperf_device(), device();
-        if (mine == nil) then return 'device: not found in the game\'s code (the Windower build would not find it either)'; end
+        if (mine == nil) then return ('device: not found in the game\'s code (the Windower build would not find it either); Ashita\'s in %s'):format(module_of(ashitas)); end
         -- (Ashita's and the game's can be two objects, one wrapping the other: the game is handed Ashita's layer)
         return ('device: found in the game\'s code (%s Ashita\'s); the game\'s in %s, Ashita\'s in %s'):format(tonumber(ffi.cast('uintptr_t', mine)) == tonumber(ffi.cast('uintptr_t', ashitas)) and 'the same object as' or 'a layer apart from',
             module_of(mine), module_of(ashitas));
