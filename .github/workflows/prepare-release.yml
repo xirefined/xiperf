@@ -41,7 +41,7 @@ jobs:
         if: github.ref != 'refs/heads/main'
         run: |
           echo "::error::a release is made from main (this was run on $GITHUB_REF_NAME)"; exit 1
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: main
           # (the whole history, without old files' contents: the tags, and the order the change files came in)
@@ -87,7 +87,7 @@ jobs:
       # (a dry run's zips, exactly as GitHub packed them, kept a week as the run's artifact: to test them on Windows)
       - name: The zips kept (a dry run)
         if: ${{ inputs.dry_run }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-zips
           path: build/release/*.zip
