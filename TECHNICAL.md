@@ -35,6 +35,7 @@ Every fix finds the code it patches by a pattern of that code's bytes, not at a 
 | `src/glare.c` | light glare without waiting |
 | `src/vblock.c` | model buffers without waiting |
 | `src/sse.c` | SSE skinning |
+| `src/skinbuf.c` | skinned vertices made in ordinary memory |
 | `src/padscan.c` | the gamepad search |
 | `src/addonevents.c` | Ashita's per-draw addon events, asked only while an addon has a handler (Ashita only) |
 | `src/netcache.c` | network numbers from a copy |
@@ -95,6 +96,7 @@ Every fix finds the code it patches by a pattern of that code's bytes, not at a 
 | Faster bump maps | on | The height-map to normal-map generator (0x1e0a0) is replaced by an SSE copy giving identical texels, about 3-4x faster |
 | Compression off | on (remembered; `/xiperf compression on` turns compression back on) | Textures stay uncompressed: no encoding at all, sharper, 4x the memory per texture (2x for 16-bit) |
 | Model buffers without waiting | on | The game's model vertex buffer is locked with DISCARD and refilled from the game's own copy, instead of waiting for the GPU |
+| Skinned vertices | on (`/xiperf skin off` puts the game's way back) | Characters' skinned vertices are written into ordinary memory and copied into the game's locked vertex buffers in one pass, instead of straight into them (see [Skinned vertices](#skinned-vertices)) |
 | SSE skinning | on | Sets the game's own "CPU has SSE" flag, which its 2000s detection only sets on Intel CPUs, so characters are skinned with its SSE code instead of x87 |
 | Network numbers from a copy | on | Windows' GetIfTable, which PlayOnline's core calls from the game's thread for the Network window, answered from a copy refreshed every 500 ms off it |
 | Texture reuse | on (remembered) | A texture the game lets go of, of the kinds it makes (managed, 32x32 and up), is kept and handed back the next time it makes one of that kind, instead of DXVK making one anew |
@@ -207,6 +209,16 @@ The device test runs each sequence with the guard off first, for the counts that
 FFXI moves every visible character's vertices by their bones on the CPU, each frame, and has two versions of that: x87 code (FFXiMain 0x2f200) and SSE code Square Enix wrote for CPUs with SSE (0x300b0, through SSE routines at 0x309b0 and 0x30a40). The dispatcher (0x2f1d0) takes the SSE one when the game's CPU table (`[0x104566e8]`) says SSE (byte 9) or SSE2 (byte 0xc). The table is filled at start-up (0xd400): the vendor string first, then the SSE bit only for Intel (and a third vendor); for AMD only 3DNow!, which Athlons of the time had and Ryzens no longer do. Byte 0xc is never set. So on any AMD CPU the game skins with x87: 31% of the game thread's time in Bastok Markets, a CPU-bound spot (92 fps).
 
 xiperf sets byte 9 when CPUID reports SSE, after the game's detection has run (before addons load; a loader that runs addons before the table is made gets "not ready", and the addon tries again: see [Not ready at load](#ashita-and-windower)). Exactly two places read it, both through 0xd680: the skinning dispatcher and another vertex routine of the same kind (0x311a0); each then takes its own SSE version, as on an Intel CPU. No code is patched; `/xiperf sse off` puts the byte back. The names come from xi-on-anything's build metadata (`geometry_parent`, `geometry_feature_sse`, `geometry_rigid`, `geometry_weighted`), a static recompilation of FFXiMain; nothing of its code is used.
+
+### Skinned vertices
+
+For each character it draws, FFXiMain 0x2dc10 locks the model's vertex buffers with `D3DLOCK_DISCARD`: two (positions and normals, the buffers at the model's +0x44 and +0x48, their pointers kept at +0x8E and +0x92), or four for a character with two bones a vertex (the object's +0x34 bit 0: also +0x50 and +0x54, pointers at +0x96 and +0x9A), each for the model's vertex count (+0x58) times 12 bytes. Then it calls the skinning (the dispatcher 0x2f1d0, the call at 0x2ddf4), which writes each vertex straight into those buffers: per vertex, 12 bytes to each stream as a 4-byte and an 8-byte store, two or four streams at once. Memory locked from a dynamic buffer is usually write-combined (DXVK's is), where small stores to several streams are slow. The game's own skinning code (0x303b0), mapped in a test program on synthetic characters, took 39-41 ns a vertex writing into write-combined memory and 7 ns into ordinary memory. With 100 characters around, skinning was about 22% of the game's thread.
+
+xiperf points that call at its own function, which points the model's locked pointers at buffers of its own in ordinary memory, calls the game's skinning, puts the pointers back and copies each locked range (its vertex count times 12 bytes) into its buffer with one `memcpy`: 8.3-8.8 ns a vertex in all in the same test, the output byte for byte the game's (`tests/test.c` checks it on the game's code at both load addresses). The skinning, the locks and the unlocks are the game's own. Everything is found by its bytes: the call with the code after it, the dispatcher it goes to, the four locks before it with their offsets and the two-bone test, and the model's field (`mov ebp,[ebx+5Eh]`).
+
+The portfix plugin already has that call: its function reads the character and calls the game's dispatcher through a pointer it kept. xiperf then wraps portfix's function the same way, as the skinning still writes through the model's pointers. A function of any other module there is left alone (it might draw the characters another way and not write, and xiperf would copy its own stale buffers back).
+
+Measured on the test server (build 2.50.167, Ashita on DXVK, portfix loaded, Al Zahbi, 100 NPCs around, `/xiperf skin` switched in the same scene, `/xiperf profile 5` each, 2026-12-12): the median frame was 11.28 and 11.24 ms on against 13.64 and 13.64 ms off (87.7 and 88.0 FPS against 72.7 and 72.8). `/xiperf status all` counted 10.4 million vertices of 19,795 characters made through xiperf's buffers in 65 ms (about 6 ns a vertex, skinning and copy).
 
 ### Gamepad search
 
@@ -390,6 +402,7 @@ Every command also answers to `/xp`, the short form: `/xp` opens the window, `/x
 | `/xiperf sample [ms]`, `/xiperf sample off` | Log frames longer than `ms` (5 to 10000; 50 at load; without a number, the last one set), or stop logging |
 | `/xiperf glare off`, `/xiperf glare on` | The light glare read back the game's way (waiting for the GPU), or without waiting (the default); not remembered |
 | `/xiperf buffers off`, `/xiperf buffers on` | The model vertex buffer locked the game's way (waiting), or without waiting (the default); not remembered |
+| `/xiperf skin off`, `/xiperf skin on` | Characters' skinned vertices written straight into the game's locked buffers (the game's way), or into ordinary memory and copied in one pass (the default); not remembered |
 | `/xiperf sse off`, `/xiperf sse on` | Characters skinned with the game's x87 code, or its SSE code (the default); not remembered |
 | `/xiperf pads off`, `/xiperf pads on` | The missing gamepad looked for every 91 polls (the game's way), or only after a device came or went (the default); not remembered |
 | `/xiperf events off`, `/xiperf events on` | Ashita only: every draw given to Ashita's addons plugin (Ashita's way), or only while an addon has a handler for that draw event (the default); not remembered |
