@@ -56,6 +56,7 @@ static const Site kUnlock = { 0x81, 6, { 0x8b, 0x07, 0x57, 0xff, 0x50, 0x28 } };
 
 static IDirect3DSurface8* g_stage[GL_LAG + 1][GL_MAX];
 static const void* g_stkey[GL_LAG + 1][GL_MAX];      // whose sample each is (the light)
+static IDirect3DDevice8* g_stage_dev;                // the device g_stage's surfaces were made with (NULL: none made)
 static int g_n[GL_LAG + 1], g_slot, g_idx, g_last;
 static unsigned g_fr;
 // each light's latest sample read back (fmt 0: none yet)
@@ -86,6 +87,18 @@ EXPORT __attribute__((naked)) void xiperf_glare_actor(void) {
     __asm__ volatile ("movl %%ecx, %0\n\tjmp *%1" :: "m"(g_actor_probe), "m"(g_probe_entry));
 }
 static int g_why;                    // why the last call was passed on unchanged (0 none; see xiperf_glare_copy)
+
+// xiperf's own surfaces let go of (made again as needed), and what was queued in them forgotten
+static void ReleaseStages(void) {
+    for (int k = 0; k <= GL_LAG; k++) {
+        for (int i = 0; i < GL_MAX; i++) {
+            if (g_stage[k][i]) { IDirect3DSurface8_Release(g_stage[k][i]); g_stage[k][i] = NULL; }
+            g_stkey[k][i] = NULL;
+        }
+        g_n[k] = 0;
+    }
+    g_stage_dev = NULL;
+}
 
 static int Bpp(D3DFORMAT f) {
     if (f == D3DFMT_A8R8G8B8 || f == D3DFMT_X8R8G8B8) return 4;
@@ -135,6 +148,10 @@ __attribute__((used)) static HRESULT __stdcall glare_copy(IDirect3DDevice8* dev,
               (FAILED(IDirect3DSurface8_GetDesc(src, &sd)) || FAILED(IDirect3DSurface8_GetDesc(dst, &dd))) ? 4 :
               (dd.Width != 16 || dd.Height != 16) ? 5 : dd.Format != sd.Format ? 6 : !(bpp = Bpp(dd.Format)) ? 7 : g_idx >= GL_MAX ? 8 : 0;
     if (why) { g_why = why; g_why_fmt = (double)sd.Format * 1000 + dd.Format; return IDirect3DDevice8_CopyRects(dev, src, r, n, dst, pt); }
+    // another device than the one xiperf's surfaces were made with (the game made its device again): they are the old
+    // device's, and a copy into them from this one fails (every light would fall back to the game's waiting copy for
+    // the rest of the session), and they keep the old device alive. Let go of, made again with this one.
+    if (dev != g_stage_dev) { ReleaseStages(); g_stage_dev = dev; }
     int i = g_idx++;
     g_total++;
     int actor = g_glare_light && g_glare_light == g_actor_probe;   // (a character's or door's check)
@@ -281,11 +298,7 @@ EXPORT int xiperf_glare(void* base, int on) {
         g_on = 0;
         ClearLights();
         g_cur = NULL;
-        // xiperf's own surfaces let go of (made again when it is turned on)
-        for (int k = 0; k <= GL_LAG; k++) {
-            for (int i = 0; i < GL_MAX; i++) if (g_stage[k][i]) { IDirect3DSurface8_Release(g_stage[k][i]); g_stage[k][i] = NULL; }
-            g_n[k] = 0;
-        }
+        ReleaseStages();   // (made again when it is turned on)
         g_idx = 0;
         return 1;
     }

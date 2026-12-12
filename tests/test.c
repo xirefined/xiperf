@@ -466,6 +466,48 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         GCHECK(a0 == 0xffffff && l0 == 0 && a1 == 0 && st2[8] == 2 && st2[9] == 1,
                "glare: a new character drawn at once, a new light still blank, then each its own (%06x %06x %06x; %g checks, %g new)", a0, l0, a1, st2[8], st2[9]);
     }
+    // the game's device made again (a second device here, on a window of its own): xiperf's surfaces were the first
+    // one's; they are let go of, and made again with the new one, so its lights come back read without waiting (not
+    // the first device's last sample for ever), and the first device is no longer held by them
+    {
+        HWND w2 = CreateWindowA("fdxg", "fdxg2", WS_OVERLAPPEDWINDOW, 0, 0, 320, 240, NULL, NULL, wc.hInstance, NULL);
+        D3DPRESENT_PARAMETERS pp2 = pp; pp2.hDeviceWindow = w2;
+        IDirect3DDevice8* dev2 = NULL;
+        IDirect3DSurface8 *rt3 = NULL, *sys2 = NULL, *bb2 = NULL;
+        IDirect3DDevice8_AddRef(dev);
+        ULONG held = IDirect3DDevice8_Release(dev);   // (the first device's references, xiperf's surfaces among them)
+        int made = SUCCEEDED(IDirect3D8_CreateDevice(d3d, 0, D3DDEVTYPE_HAL, w2, D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp2, &dev2)) &&
+                   SUCCEEDED(IDirect3DDevice8_CreateRenderTarget(dev2, 16, 16, D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, FALSE, &rt3)) &&
+                   SUCCEEDED(IDirect3DDevice8_CreateImageSurface(dev2, 16, 16, D3DFMT_X8R8G8B8, &sys2)) &&
+                   SUCCEEDED(IDirect3DDevice8_GetRenderTarget(dev2, &bb2));
+        uint32_t c2[8] = { 0 };
+        double s0[10] = { 0 }, s1[10] = { 0 };
+        stats(s0);
+        for (int f = 0; made && f < 8; f++) {
+            IDirect3DDevice8_SetRenderTarget(dev2, rt3, NULL);
+            IDirect3DDevice8_Clear(dev2, 0, NULL, D3DCLEAR_TARGET, 0xffff8000, 1, 0);
+            IDirect3DDevice8_SetRenderTarget(dev2, bb2, NULL);
+            CopyArgs ca2 = { &lightA, dev2, rt3, &r, sys2, (void*)copy };
+            D3DLOCKED_RECT l2;
+            if (SUCCEEDED(CopyAs(&ca2)) && SUCCEEDED(lock(sys2, &l2, &r, D3DLOCK_READONLY))) { c2[f] = ((uint32_t*)((uint8_t*)l2.pBits + 7 * l2.Pitch))[9] & 0xffffff; unlock(sys2); }
+            IDirect3DDevice8_Present(dev2, NULL, NULL, NULL, NULL);
+            frame();
+        }
+        stats(s1);
+        IDirect3DDevice8_AddRef(dev);
+        ULONG now = IDirect3DDevice8_Release(dev);
+        printf("     (the first device's references: %lu with xiperf's surfaces, %lu after)\n", held, now);
+        GCHECK(made && c2[0] != 0xff8000 && c2[7] == 0xff8000 && s1[2] - s0[2] == 8,
+               "glare: the device made again: the new one's light read back, not waited for (first %06x, last %06x)", c2[0], c2[7]);
+        GCHECK(made && now <= held, "glare: the device made again: the first one not held by xiperf's surfaces (%lu -> %lu)", held, now);
+        GCHECK(glare(base, 0) == 1, "glare off: after the device was made again");
+        if (bb2) IDirect3DSurface8_Release(bb2);
+        if (sys2) IDirect3DSurface8_Release(sys2);
+        if (rt3) IDirect3DSurface8_Release(rt3);
+        if (dev2) IDirect3DDevice8_Release(dev2);
+        DestroyWindow(w2);
+        glare(base, 1);   // (on again with the first device, for the checks below)
+    }
     GCHECK(glare(base, 0) == 1 && memcmp(site, orig, 7) == 0 && memcmp(lsite, lorig, 7) == 0 && memcmp(usite, uorig, 6) == 0 &&
            crel + 4 + *(int32_t*)crel == check && drel + 4 + *(int32_t*)drel == check,
            "glare off: the game's three calls back exactly, and the character and door checks' calls");
