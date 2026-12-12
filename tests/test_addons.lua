@@ -29,7 +29,7 @@ local held = false;       -- (a Windows job holds the game's priority: set, but 
 local glare_on = false;   -- (the benchmark's test: the game is 1 ms slower a frame with the glare fix off)
 local libfake = setmetatable({ xiperf_thread_ms = function () return cpu_ms; end, xiperf_install = function () return 1; end,
     xiperf_uncompressed = function () uncomp_calls = uncomp_calls + 1; return 1; end, xiperf_glare = function (_, on) glare_on = on == 1; return 1; end, xiperf_vb = function () return 1; end,
-    xiperf_net = function () return 1; end, xiperf_texpool = function () return 1; end, xiperf_events = function () return 0; end, xiperf_skin = function () return 1; end,   -- (a changed Ashita plugin: steps aside, not in "Not working")
+    xiperf_net = function () return 1; end, xiperf_texpool = function () return 1; end, xiperf_events = function () return 0; end, xiperf_skin = function () return 1; end, xiperf_shadows = function () return 1; end,   -- (a changed Ashita plugin: steps aside, not in "Not working")
     xiperf_sbguard = function (_, on) sbguard_on = on == 1; return 1; end, xiperf_priority = function (l) prio = l; return held and -1 or 1; end, xiperf_priority_held = function () return held and 5 or 0; end, xiperf_sampler_start = function (_, ms) sample_ms = ms; return 1; end,
     xiperf_profile_busy = function () return 0; end, xiperf_now = function () return clock_us / 1e6; end,
     -- (the unload handed to the DLL: here made at once, as the DLL does at its next Present)

@@ -90,6 +90,8 @@ local function draw_settings(imgui, env)
         'Characters moved by their bones with the game\'s own SSE code. Its CPU check only picks it on Intel CPUs.');
     switch(imgui, env, 'skin', 'Skinned vertices',
         'Characters\' moved vertices made in ordinary memory, then copied into the game\'s buffers in one pass. Written straight into them, a few bytes at a time, it was several times slower.');
+    switch(imgui, env, 'shadows', 'Character shadows',
+        'The round shadow under each character made only from the ground it falls on. The game makes it from all the ground 6 yalms around, though only a yalm or so of it shows.');
     head(imgui, 'No waiting on Windows');
     switch(imgui, env, 'pads', 'Gamepad search',
         'The gamepad looked for only when a device comes or goes. With the one set in the game settings missing, the game looks for it every 1.5 s: measured on Windower, a hitch of 0.1 to 0.4 s each time; on Ashita, under 17 ms a frame.');

@@ -1034,10 +1034,11 @@ int main(int argc, char** argv) {
         if (uncomp(base, 1) == 1) clean &= uncomp(base, 0) == 1 && !memcmp(before, text, len);
         if (glare(base, 1) == 1) clean &= glare(base, 0) == 1 && !memcmp(before, text, len);
         if (vb(base, 1) == 1) clean &= vb(base, 0) == 1 && !memcmp(before, text, len);
-        OnFn skin = (OnFn)GetProcAddress(m, "xiperf_skin");
+        OnFn skin = (OnFn)GetProcAddress(m, "xiperf_skin"), shadows = (OnFn)GetProcAddress(m, "xiperf_shadows");
         if (skin && skin(base, 1) == 1) clean &= skin(base, 0) == 1 && !memcmp(before, text, len);
-        printf("%d of 7 fixes find their code in this build%s\n", found, clean ? "" : "; FAIL: one left the code changed");
-        return found == 7 && clean ? 0 : 1;
+        if (shadows && shadows(base, 1) == 1) clean &= shadows(base, 0) == 1 && !memcmp(before, text, len);
+        printf("%d of 8 fixes find their code in this build%s\n", found, clean ? "" : "; FAIL: one left the code changed");
+        return found == 8 && clean ? 0 : 1;
     }
     int fails = 0;
 #define CHECK(ok, ...) do { printf("%s ", (ok) ? "ok  " : "FAIL"); printf(__VA_ARGS__); printf("\n"); if (!(ok)) fails++; } while (0)
@@ -1372,6 +1373,47 @@ int main(int argc, char** argv) {
         *tp = was; *mp = mwas; c1[0] = c1was; c1[1] = c2was;
         _aligned_free(mats);
     }
+    // character shadows: before each ground mesh's triangles (a site found by its bytes), a mesh whose box falls wholly
+    // beside the shadow's texture is passed over. The question, on frames laid out as the game's: the projection a
+    // 4x4 at +0x1C (u its column 0, v its column 2, rows of 16 bytes), the mesh's triangles at +0x6C (vertices +0,
+    // indices +8, count +0xC); and the patch in and out.
+    {
+        typedef int (*ShOn)(void*, int);
+        typedef int (*ShSite)(void*);
+        typedef int (*ShAsk)(void*);
+        ShOn sh = (ShOn)GetProcAddress(m, "xiperf_shadows");
+        ShSite shsite = (ShSite)GetProcAddress(m, "xiperf_shadows_site");
+        ShAsk ask = (ShAsk)GetProcAddress(m, "xiperf_shadows_ask");
+        CHECK(sh && shsite && ask, "shadows: exported");
+        static float frame[0x100 / 4];
+        static float verts[4 * 3];
+        static uint16_t idx[2 * 4] = { 0, 1, 2, 0, 1, 2, 3, 0 };   // (two triangles; the 4th word the game's normal)
+        static uint8_t tris[16];
+        memset(frame, 0, sizeof frame);
+        float* mx = (float*)((uint8_t*)frame + 0x1c);
+        mx[0] = 0.25f; mx[12] = 0.5f;   // u = x/4 + 0.5
+        mx[10] = 0.25f; mx[14] = 0.5f;  // v = z/4 + 0.5
+        uint32_t p;
+        p = (uint32_t)(uintptr_t)verts; memcpy(tris, &p, 4);
+        p = (uint32_t)(uintptr_t)idx; memcpy(tris + 8, &p, 4);
+        int16_t two = 2; memcpy(tris + 0xc, &two, 2);
+        p = (uint32_t)(uintptr_t)tris; memcpy((uint8_t*)frame + 0x6c, &p, 4);
+        float under[12] = { -1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1 };        // (u and v 0.25 to 0.75: under the shadow)
+        float beside[12] = { 5, 0, -1, 6, 0, -1, 6, 0, 1, 5, 0, 1 };         // (u 1.75 to 2: beside it)
+        float across[12] = { -1, 0, -1, 9, 0, -1, 9, 0, 1, -1, 0, 1 };       // (u 0.25 to 2.75: partly under)
+        float below[12] = { -1, 0, -9, 1, 0, -9, 1, 0, -7, -1, 0, -7 };      // (v -1.75 to -1.25: beside it the other way)
+        memcpy(verts, under, sizeof verts);  int a = ask(frame);
+        memcpy(verts, beside, sizeof verts); int b2 = ask(frame);
+        memcpy(verts, across, sizeof verts); int c = ask(frame);
+        memcpy(verts, below, sizeof verts);  int d = ask(frame);
+        CHECK(a == 0 && c == 0, "shadows: a mesh under the shadow, or partly under it, made the game's way (%d, %d)", a, c);
+        CHECK(b2 == 1 && d == 1, "shadows: a mesh wholly beside it passed over (%d, %d)", b2, d);
+        int off = shsite(base);
+        CHECK(off > 0 && base[off] == 0x8B && base[off + 1] == 0x54 && base[off + 2] == 0x24 && base[off + 3] == 0x6C, "shadows: the site found (0x%x)", off);
+        int r = sh(base, 1);
+        CHECK(r == 1 && off > 0 && base[off] == 0xE9 && base[off + 5] == 0x90 && base[off + 11] == 0x90, "shadows: in (%d)", r);
+        CHECK(sh(base, 0) == 1 && memcmp(before, base + 0x1000, textLen) == 0, "shadows: out, code identical to before");
+    }
     // a game update that moves the code: every fix finds its code by its bytes, not at a fixed address. The game's code
     // moved up by D bytes (as code added before it would; the calls within it still meet, the data stays put): each
     // fix goes in at its new place, and comes out leaving the code exactly as it was.
@@ -1411,6 +1453,11 @@ int main(int argc, char** argv) {
             OnFn skin = (OnFn)GetProcAddress(m, "xiperf_skin");
             int s = skin && skin(base, 1) == 1 && base[0x2ddf4 + D] == 0xE8 && DIFFS_ONLY_AT(0x2ddf4 + D + 1, 4);
             CHECK(s && skin(base, 0) == 1 && !memcmp(text, moved, textLen), "moved code: skinned vertices in at the new place, and out");
+            OnFn shadows = (OnFn)GetProcAddress(m, "xiperf_shadows");
+            int (*shsite)(void*) = (int (*)(void*))GetProcAddress(m, "xiperf_shadows_site");
+            int so = shsite ? shsite(base) : -1;
+            int sh = shadows && so > 0 && shadows(base, 1) == 1 && base[so] == 0xE9 && DIFFS_ONLY_AT((uint32_t)so, 12);
+            CHECK(sh && shadows(base, 0) == 1 && !memcmp(text, moved, textLen), "moved code: character shadows in at the new place, and out");
         }
         // code it is not sure of: a byte changed inside what glare looks for, or what the buffers fix looks for twice over
         base[0x6c93b + D] ^= 0xff;

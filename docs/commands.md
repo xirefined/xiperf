@@ -29,6 +29,7 @@ Each is on by default except texture compression. Only texture compression, text
 | `/xp buffers on` or `off` | Character and object models without waiting on the graphics card |
 | `/xp sse on` or `off` | The game's faster code for moving characters, on AMD processors too |
 | `/xp events on` or `off` | Ashita only: Ashita's addons asked about each draw only while one of them has a handler for it. Ashita looks every draw up in every loaded addon, about 2 ms a frame with 17 addons |
+| `/xp shadows on` or `off` | The round shadow under each character made only from the ground it falls on, instead of from all the ground around it |
 | `/xp skin on` or `off` | Characters' moved vertices made in ordinary memory, then copied into the game's buffers in one pass, instead of written straight into them a few bytes at a time |
 | `/xp pads on` or `off` | The gamepad looked for only when a device is plugged in or out. While the one set in the game's settings is missing, the game looks for it every second and a half, a hitch each time |
 | `/xp net on` or `off` | The Network window's numbers without waiting on Windows |

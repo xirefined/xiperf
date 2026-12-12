@@ -108,7 +108,7 @@ passed() { grep -q "^0 failed" "$1"; }
 if [ $oswin = 1 ]; then grep -E "FAIL|all passed" "$out/test_render_call.log" || true; grep -q "all passed" "$out/test_render_call.log" || bad=1; fi
 if [ -n "$gimg" ]; then
     sed 's/^/installed game: /' "$out/test_check.log"
-    tr -d '\r' < "$out/test_check.log" | grep -qx "7 of 7 fixes find their code in this build" || bad=1   # (the whole line: a fix that left the code changed adds "; FAIL: ...")
+    tr -d '\r' < "$out/test_check.log" | grep -qx "8 of 8 fixes find their code in this build" || bad=1   # (the whole line: a fix that left the code changed adds "; FAIL: ...")
 fi
 if [ -n "$img" ]; then
     for at in "" 0e8e0000; do grep -E "FAIL|failed|faster|cannot" "$out/test$at.log" || true; passed "$out/test$at.log" || bad=1; done
