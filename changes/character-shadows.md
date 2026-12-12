@@ -1,0 +1,2 @@
+- Character shadows: the round shadow under each character was made from every ground triangle 6 yalms around it, though only a yalm or so of it shows. xiperf leaves out the ground meshes it doesn't fall on, with the same shadows. With 100 people around in Al Zahbi the frame went from 11.3 to 9.5 ms (87 to 102 FPS). `/xp shadows off` puts the game's way back.
+- For contributors: `src/shadows.c` asks before each ground mesh whether its box falls wholly beside the shadow's texture; `tests/test.c` checks the question and the patch.

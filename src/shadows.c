@@ -7,8 +7,9 @@
 // FPU's control word twice), and the triangle kept unless all three vertices are too far above or below; then each
 // mesh's kept triangles are drawn (DrawPrimitiveUP, up to 1,501 a mesh). Nothing is left out for being beside the
 // shadow: on flat ground every triangle of the 12x12 yalms is made and drawn, though the shadow covers about a yalm,
-// and the rest draws nothing (the shadow's texture is only drawn where u and v are within 0 to 1; the rest of the
-// projected ground showed no change on screen, which the in-game check below compares pixel by pixel). With 100
+// and the rest draws nothing: the shadow shows only where its texture's u and v are within 0 to 1 (with the game's
+// own drawing, every one of those triangles is drawn on flat ground and only the round spot under each character
+// darkens). With 100
 // characters around in Al Zahbi this routine was 17% of the game's thread, and the frame was 11.17 ms with it, 8.98
 // ms with it skipped entirely (xiperf's profile, Ashita on DXVK, 2026-12-12).
 //
