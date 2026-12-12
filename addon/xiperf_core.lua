@@ -195,7 +195,8 @@ function X.new(host, N)
     function act.events(on)
         local r = N.events(on);
         if (r == -1) then aside.events = true; return nope('events', 'Ashita\'s addons plugin is not in this game (it is Ashita\'s, not Windower\'s); nothing changed.', 'it is for Ashita\'s addons'); end
-        if (r == 0) then return nope('events', 'its code was not found in this Ashita\'s addons plugin (an Ashita update changed it); nothing changed.', 'its code isn\'t in this Ashita version'); end
+        -- (not found: Ashita changed its plugin, perhaps to skip these itself (AshitaXI/Ashita#78): stepped aside, not a fault)
+        if (r == 0) then aside.events = true; return nope('events', 'Ashita\'s addons plugin changed (perhaps doing this itself); nothing changed.', 'this Ashita\'s addons plugin changed'); end
         st.events = on;
         return on and 'Addon draw events: on, given to Ashita\'s addons only while one has a handler.' or 'Addon draw events: off, every draw given to Ashita\'s addons, as Ashita does.';
     end
@@ -600,7 +601,7 @@ function X.new(host, N)
         say(('network numbers: %s, %d calls answered from a copy, %d asked of Windows, %d refreshes'):format(onoff(n[0]), n[1], n[2], n[3]));
         if (host.name == 'ashita') then
             local e = N.events_stats(5);
-            say(('addon draw events: %s, %d draws not given to the addons (none had a handler), %d given, %d checks'):format(onoff(e[0]), e[1], e[2], e[3]));
+            say(('addon draw events: %s, %d draws skipped (no addon handled them), %d passed on, %d checks'):format(onoff(e[0]), e[1], e[2], e[3]));
         end
         for _, k in ipairs(FIXES) do
             if (known[k] == false) then say(('%s: %s'):format(lc(NAME[k]), aside[k] and 'stepped aside' or 'did not take')); say('  ' .. (why[k] or '?'):gsub('; ', ', '):gsub('%.$', '')); end
