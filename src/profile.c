@@ -1,6 +1,6 @@
 // xiperf: /xiperf profile - where the game's frame time goes, sampled from inside the game (an outside tool
-// cannot open a game run as administrator). A background thread suspends the game thread (the one that called
-// xiperf_profile: the addon's command handler runs on it) about once a millisecond, reads where it is (EIP) and the
+// cannot open a game run as administrator). A background thread suspends the game thread (the one that draws:
+// xp_game_tid) about once a millisecond, reads where it is (EIP) and the
 // return addresses on its stack, and resumes it; nothing is changed. Between suspend and resume nothing that could
 // take a lock (the heap, stdio) is called: the suspended thread may hold it. The report (CPU per thread, time by
 // module, the busiest addresses, who called into each module, and the game's code under each sample) is written
@@ -681,7 +681,7 @@ static DWORD WINAPI prof_thread(void *unused) {
     char b[96];
     qsort(h_ip, HN, sizeof h_ip[0], cmp); qsort(h_call, HN, sizeof h_call[0], cmp); qsort(h_game, HN, sizeof h_game[0], cmp);
     for (int j = 0; j < 3; j++) qsort(h_wait[j], HN, sizeof h_wait[j][0], cmp);
-    double gs[6]; xiperf_glare_stats(gs);
+    double gs[10]; xiperf_glare_stats(gs);   /* (it writes 10) */
     fprintf(f, "\nlight glare: %s, %g read last frame, %g in all, %g new lights, last passed on: reason %g formats %g\n", gs[0] ? "on" : "off", gs[1], gs[2], gs[5], gs[3], gs[4]);
     for (int j = 0; j < 3; j++) {
         fprintf(f, "\nwhile waiting, the nearest return address in %s:\n", kWaitIn[j]);
@@ -698,21 +698,21 @@ static DWORD WINAPI prof_thread(void *unused) {
     return 0;
 }
 
-/* starts a profile of the calling (game) thread for ms milliseconds, written to path when done. 0, or -1 (one
- * already running) */
 /* the calling thread's CPU time so far, in ms (user and kernel): from the game thread, what each frame costs it */
 EXPORT double xiperf_thread_ms(void) {
     FILETIME c, e, k, u;
     if (!GetThreadTimes(GetCurrentThread(), &c, &e, &k, &u)) return 0;
     return (double)(((ULONGLONG)k.dwHighDateTime << 32 | k.dwLowDateTime) + ((ULONGLONG)u.dwHighDateTime << 32 | u.dwLowDateTime)) / 1e4;
 }
-/* 1 while a profile runs (its report not yet written), else 0 */
 /* the profile's hooks out now (game thread: the addon unloading) */
 EXPORT void xiperf_profile_unhook(void) { tex_hooks_off(); }
+/* 1 while a profile runs (its report not yet written), else 0 */
 EXPORT int xiperf_profile_busy(void) { return g_prof_busy != 0; }
 /* 1 while a profile's run counts frames (from when its thread has started sampling: the tests wait for it) */
 EXPORT int xiperf_profile_running(void) { return g_pf_on != 0; }
 DWORD profile_tid(void) { return g_prof_busy ? g_prof_tid : 0; }   /* (xiperf_stats: the thread a profile running samples) */
+/* starts a profile of the thread that draws for ms milliseconds, written to path when done. 0, or -1 (one already
+ * running, or its thread could not start) */
 EXPORT int xiperf_profile(const char *path, int ms, void *dev) {
     if (InterlockedExchange(&g_prof_busy, 1)) return -1;
     g_prof_tid = xp_game_tid();                    /* the thread that draws, not a command's (Ashita) */
@@ -720,7 +720,7 @@ EXPORT int xiperf_profile(const char *path, int ms, void *dev) {
     tex_hooks_on(dev);                              /* (on the game thread: before any frame of the run) */
     strncpy(g_prof_path, path, MAX_PATH - 1); g_prof_ms = ms < 500 ? 500 : ms > 60000 ? 60000 : ms;
     HANDLE h = CreateThread(NULL, 0, prof_thread, NULL, 0, NULL);
-    if (!h) { InterlockedExchange(&g_prof_busy, 0); return -1; }
+    if (!h) { tex_hooks_off(); InterlockedExchange(&g_prof_busy, 0); return -1; }   /* (called on the game thread) */
     CloseHandle(h);
     return 0;
 }

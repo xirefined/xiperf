@@ -29,7 +29,7 @@ It has been tested on Windows with Ashita and Windower, in a window at 16:9, 4:3
 - The game compresses each texture as it loads. xiperf leaves them uncompressed, so textures are sharper and zoning freezes shorter, 127-129 ms in place of 322-355 ms in Port Bastok. They take 4 times the memory.
 - New textures for models and gear cause hitches. xiperf reuses ones the game let go of.
 - The game waits for the graphics card before filling a model's buffer. xiperf gives it fresh memory.
-- Each light's glare check waits for the graphics card. In Al Zahbi that's about 60% of the game's time. xiperf uses a check a few frames old, so a glare shows about 4 frames late.
+- Each light's glare check waits for the graphics card. In Al Zahbi that's about 60% of the game's time. xiperf uses a check a few frames old, so a glare shows about 4 frames late. How much that gains depends on your Direct3D 8: most with DXVK ([Which Direct3D 8](#which-direct3d-8)).
 - On AMD processors the game moves characters with slower code than on Intel. xiperf gives AMD the faster code.
 - With the gamepad set in the game's settings unplugged, the game looks for it about every 1.5 s, a hitch each time. xiperf looks only when a device is plugged in or out (Windows 8 or later).
 - At Windows' normal priority the game waits behind other busy programs. xiperf runs it at above normal.
@@ -39,6 +39,7 @@ It has been tested on Windows with Ashita and Windower, in a window at 16:9, 4:3
 ## Requirements
 
 - [Ashita v4](https://www.ashitaxi.com/) or [Windower 4](https://www.windower.net/).
+- Any Direct3D 8: the game's own (Windows'), DXVK, d3d8to9 or dgVoodoo2. DXVK with xiperf is the fastest ([Which Direct3D 8](#which-direct3d-8)).
 - Not needed with [VanaCore](https://github.com/CatsAndBoats/VanaCore) 0.9.49 or later, which has these fixes built in. xiperf is for Ashita and Windower without VanaCore.
 - Like every addon that changes the game, it's outside Square Enix's terms of service: use it at your own risk. Private servers have their own rules for addons, so check yours first.
 
@@ -119,7 +120,28 @@ lua load xikeys
 ```
 <!-- /xirefined:load -->
 
-With other addons:
+### Which Direct3D 8
+
+FFXI draws with Direct3D 8. You can keep Windows' own, or put a replacement's `d3d8.dll` beside the game: DXVK (on Vulkan), d3d8to9 (on Direct3D 9) or dgVoodoo2 (on Direct3D 11 or 12). xiperf works with all of them.
+
+With xiperf, DXVK was the fastest by far. Without xiperf it was no faster than Windows' own Direct3D 8: each light's glare check makes the game wait for the graphics card, and with DXVK that wait is longest. xiperf's light glare fix takes the wait out. If you use DXVK, keep that fix on (`/xp glare on`, the default).
+
+VanaCore's own renderers (its D3D11 and D3D12) aren't a `d3d8.dll`: they answer the game's glare check their own way, and there the light glare fix would only slow the game (15-33% slower in Al Zahbi). xiperf sees that and leaves that fix off by itself: `/xp status` says `Off here: light glare`. With VanaCore's original renderer and a Direct3D 8 beside the game, the fix works as above.
+
+In Al Zahbi at night, from the same spot, under Ashita with the other xirefined addons loaded (fps, the middle of 3 readings):
+
+| Direct3D 8 | Without xiperf | With xiperf |
+|---|---|---|
+| Windows' own | 71 | 74 |
+| DXVK 3.1.1 | 72 | 141 |
+| d3d8to9 1.16 on Windows' Direct3D 9 | 65 | 77 |
+| d3d8to9 1.16 on DXVK's Direct3D 9 | 76 | 131 |
+| dgVoodoo2 2.87.6 on Direct3D 11 | 79 | 86 |
+| dgVoodoo2 2.87.6 on Direct3D 12 | 82 | 91 |
+
+These are from one PC. Yours can differ, above all with another make of graphics card: `/xp bench` compares xiperf on and off on yours. [TECHNICAL.md](TECHNICAL.md#direct3d-8s-compared) has how they were measured, and the same comparison under VanaCore.
+
+### With other addons
 
 - TrueFPS (Ashita) sets the frame rate and keeps the game at normal speed. xiperf's fixes work inside each frame, so the two work together.
 - LimitBreak (Ashita) raises the game's memory for HD texture packs when the game starts. xiperf doesn't touch that, but the two haven't been tested together yet.
@@ -135,6 +157,7 @@ With other addons:
 | **"`xiperf-<version>.dll` is missing"** (Windower: `xiperf-<version>-windower.dll`) | Extract the whole zip into your Ashita or Windower folder again: it was only partly extracted, or your antivirus removed the DLL. Then reload. |
 | **"`xiperf-<version>.dll` couldn't be loaded"** | Your antivirus probably blocked the DLL. Restore it, add an exception for `addons\xiperf`, then reload. |
 | **"Not working: light glare"** (or another fix) after a game update | `/xp status` says why. That fix stays off, and the game runs as it would without it, until a new xiperf release. Report it. |
+| **"Off here: light glare"** | Nothing is wrong. The game draws through a renderer's own Direct3D 8 (VanaCore's D3D11 or D3D12), where that fix would only slow it, so it stays off ([Which Direct3D 8](#which-direct3d-8)). |
 | The game runs out of memory in crowded areas, or `/xp status` says **"Memory nearly full"** | Turn texture compression on: `/xp compression on`. |
 
 To report a problem, type `/xp report` and open a [new issue](https://github.com/xirefined/xiperf/issues/new/choose). On Ashita the report is on your clipboard, so paste it in. On Windower, attach `addons\xiperf\report.txt`. The report holds the versions, your graphics setup and each fix's state, and no paths or names.

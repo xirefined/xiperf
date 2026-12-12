@@ -330,6 +330,47 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         }
         *(void**)(gfx + 0x0C) = gfx;   // (not a device: its "vtable" not code)
         GCHECK(devat && devat(base, NULL) == NULL, "device: something that is not a device refused");
+        {   // the glare fix stays out where the device is a renderer's own (its methods not in the d3d8.dll loaded: here
+            // a stand-in whose methods are this program's), and goes in on a Direct3D 8's
+            static void* ownvt[97];
+            static void* own[1];
+            for (int i = 0; i < 97; i++) ownvt[i] = (void*)GlareTest;
+            own[0] = ownvt;
+            uint8_t* gs = base + 0x6c8f9; uint8_t g0[7]; memcpy(g0, gs, 7);
+            *(void**)(gfx + 0x0C) = own;
+            int r = glare(base, 1);
+            GCHECK(holder && r == -1 && !memcmp(gs, g0, 7), "glare: stays out on a renderer's own device (%d), nothing written", r);
+            *(void**)(gfx + 0x0C) = dev;
+            r = glare(base, 1);
+            int in = gs[2] == 0xE8, out = glare(base, 0) == 1 && !memcmp(gs, g0, 7);   // (GCHECK reads its test twice)
+            GCHECK(holder && r == 1 && in && out, "glare: goes in on a Direct3D 8's device (%d), and out", r);
+            // the device the loader gives, judged in place of the game's (Ashita's: the game's is Ashita's layer)
+            typedef void (*JudgeFn)(void*);
+            JudgeFn judge = (JudgeFn)GetProcAddress(m, "xiperf_glare_device");
+            if (judge) judge(own);
+            r = glare(base, 1);
+            GCHECK(judge && r == -1 && !memcmp(gs, g0, 7), "glare: judged by the loader's device, a renderer's own: stays out (%d)", r);
+            *(void**)(gfx + 0x0C) = own;
+            if (judge) judge(dev);
+            r = glare(base, 1);
+            in = gs[2] == 0xE8; out = glare(base, 0) == 1 && !memcmp(gs, g0, 7);
+            GCHECK(judge && r == 1 && in && out, "glare: judged by the loader's device, a Direct3D 8's: goes in (%d), and out", r);
+            // judged by where its methods are, not its vtable: one in heap memory with a Direct3D 8's methods (as Windows'
+            // own makes it) goes in, a few hooked elsewhere; with methods in no module (made at run time) it stays out
+            void** heapvt = (void**)HeapAlloc(GetProcessHeap(), 0, 97 * sizeof(void*));
+            void* heapdev[1] = { heapvt };
+            void** devvt = *(void***)dev;
+            for (int i = 0; heapvt && i < 97; i++) heapvt[i] = (i == 15 || i == 28) ? (void*)GlareTest : devvt[i];
+            if (judge) judge(heapvt ? heapdev : NULL);
+            r = glare(base, 1);
+            in = gs[2] == 0xE8; out = glare(base, 0) == 1 && !memcmp(gs, g0, 7);
+            GCHECK(judge && heapvt && r == 1 && in && out, "glare: a vtable in heap memory, its methods a Direct3D 8's (two hooked): goes in (%d), and out", r);
+            for (int i = 0; heapvt && i < 97; i++) heapvt[i] = (uint8_t*)heapvt + 4096;   // (no module's)
+            r = glare(base, 1);
+            GCHECK(judge && heapvt && r == -1 && !memcmp(gs, g0, 7), "glare: its methods in no module: stays out (%d)", r);
+            if (heapvt) HeapFree(GetProcessHeap(), 0, heapvt);
+            if (judge) judge(NULL);
+        }
         if (holder) *holder = was;
     }
     // texture reuse serves only the game's code (FFXiMain.dll's): here this program stands for it
@@ -424,6 +465,48 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         stats(st2);
         GCHECK(a0 == 0xffffff && l0 == 0 && a1 == 0 && st2[8] == 2 && st2[9] == 1,
                "glare: a new character drawn at once, a new light still blank, then each its own (%06x %06x %06x; %g checks, %g new)", a0, l0, a1, st2[8], st2[9]);
+    }
+    // the game's device made again (a second device here, on a window of its own): xiperf's surfaces were the first
+    // one's; they are let go of, and made again with the new one, so its lights come back read without waiting (not
+    // the first device's last sample for ever), and the first device is no longer held by them
+    {
+        HWND w2 = CreateWindowA("fdxg", "fdxg2", WS_OVERLAPPEDWINDOW, 0, 0, 320, 240, NULL, NULL, wc.hInstance, NULL);
+        D3DPRESENT_PARAMETERS pp2 = pp; pp2.hDeviceWindow = w2;
+        IDirect3DDevice8* dev2 = NULL;
+        IDirect3DSurface8 *rt3 = NULL, *sys2 = NULL, *bb2 = NULL;
+        IDirect3DDevice8_AddRef(dev);
+        ULONG held = IDirect3DDevice8_Release(dev);   // (the first device's references, xiperf's surfaces among them)
+        int made = SUCCEEDED(IDirect3D8_CreateDevice(d3d, 0, D3DDEVTYPE_HAL, w2, D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp2, &dev2)) &&
+                   SUCCEEDED(IDirect3DDevice8_CreateRenderTarget(dev2, 16, 16, D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, FALSE, &rt3)) &&
+                   SUCCEEDED(IDirect3DDevice8_CreateImageSurface(dev2, 16, 16, D3DFMT_X8R8G8B8, &sys2)) &&
+                   SUCCEEDED(IDirect3DDevice8_GetRenderTarget(dev2, &bb2));
+        uint32_t c2[8] = { 0 };
+        double s0[10] = { 0 }, s1[10] = { 0 };
+        stats(s0);
+        for (int f = 0; made && f < 8; f++) {
+            IDirect3DDevice8_SetRenderTarget(dev2, rt3, NULL);
+            IDirect3DDevice8_Clear(dev2, 0, NULL, D3DCLEAR_TARGET, 0xffff8000, 1, 0);
+            IDirect3DDevice8_SetRenderTarget(dev2, bb2, NULL);
+            CopyArgs ca2 = { &lightA, dev2, rt3, &r, sys2, (void*)copy };
+            D3DLOCKED_RECT l2;
+            if (SUCCEEDED(CopyAs(&ca2)) && SUCCEEDED(lock(sys2, &l2, &r, D3DLOCK_READONLY))) { c2[f] = ((uint32_t*)((uint8_t*)l2.pBits + 7 * l2.Pitch))[9] & 0xffffff; unlock(sys2); }
+            IDirect3DDevice8_Present(dev2, NULL, NULL, NULL, NULL);
+            frame();
+        }
+        stats(s1);
+        IDirect3DDevice8_AddRef(dev);
+        ULONG now = IDirect3DDevice8_Release(dev);
+        printf("     (the first device's references: %lu with xiperf's surfaces, %lu after)\n", held, now);
+        GCHECK(made && c2[0] != 0xff8000 && c2[7] == 0xff8000 && s1[2] - s0[2] == 8,
+               "glare: the device made again: the new one's light read back, not waited for (first %06x, last %06x)", c2[0], c2[7]);
+        GCHECK(made && now < held, "glare: the device made again: the first one not held by xiperf's surfaces (%lu -> %lu)", held, now);
+        GCHECK(glare(base, 0) == 1, "glare off: after the device was made again");
+        if (bb2) IDirect3DSurface8_Release(bb2);
+        if (sys2) IDirect3DSurface8_Release(sys2);
+        if (rt3) IDirect3DSurface8_Release(rt3);
+        if (dev2) IDirect3DDevice8_Release(dev2);
+        DestroyWindow(w2);
+        glare(base, 1);   // (on again with the first device, for the checks below)
     }
     GCHECK(glare(base, 0) == 1 && memcmp(site, orig, 7) == 0 && memcmp(lsite, lorig, 7) == 0 && memcmp(usite, uorig, 6) == 0 &&
            crel + 4 + *(int32_t*)crel == check && drel + 4 + *(int32_t*)drel == check,

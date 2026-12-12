@@ -1,0 +1,2 @@
+- The README says which Direct3D 8 to use, measured on six: DXVK with xiperf is the fastest by far (141 fps in Al Zahbi against 74-91 for Windows' own, d3d8to9 and dgVoodoo2), and DXVK without xiperf is no faster than Windows' own. Keep the light glare fix on with DXVK.
+- For contributors: TECHNICAL.md's "Measured" compares Windows' Direct3D 8, DXVK, d3d8to9 (on Windows' Direct3D 9 and on DXVK's) and dgVoodoo2 (Direct3D 11 and 12) under Ashita, and Windows' Direct3D 8 against DXVK under VanaCore; "Light glare" says what the fix gains on each.

@@ -297,6 +297,26 @@ check(said[#said]:find('No loaded addon called x', 1, true) ~= nil, '/xp addons 
 cmd('/xiperf addons 5 gamma');
 check(said[#said]:find('Testing 1 addon, 5 s each: about 48 s', 1, true) ~= nil, '/xp addons 5 gamma: one addon, its time: ' .. said[#said]);
 cmd('/xiperf addons stop');
+-- the game's device a renderer's own (the DLL's -1: VanaCore's D3D11 or D3D12): the glare fix stays out, said as on
+-- purpose, not as something broken
+local realglare = libfake.xiperf_glare;
+libfake.xiperf_glare = function (_, on) if (on == 1) then return -1; end glare_on = false; return 1; end
+dofile('addon/xiperf.lua'); cb['load'](); said = {}; frame();
+check(said[2] == 'Not working: SSE skinning, gamepad search. Type /xp status for why.',
+      'a renderer\'s own device: the load doesn\'t list the glare fix as not working: ' .. table.concat(said, ' | '));
+said = {}; cmd('/xp status');
+local offhere, broken = false, false;
+for _, l in ipairs(said) do
+    if (l == 'Off here: light glare. The game draws through a renderer\'s own Direct3D 8 here, where it would only slow the game.') then offhere = true; end
+    if (l:find('Not working: light glare', 1, true)) then broken = true; end
+end
+check(offhere and not broken, '/xp status: the glare fix off here, and why: ' .. table.concat(said, ' | '));
+cmd('/xp glare on');
+check(said[#said]:find('renderer\'s own Direct3D 8', 1, true) ~= nil, '/xp glare on: refused, and why: ' .. said[#said]);
+said = {}; cmd('/xp status all');
+local sa = false; for _, l in ipairs(said) do if (l == 'light glare: stepped aside') then sa = true; end end
+check(sa, '/xp status all: the glare fix stepped aside: ' .. table.concat(said, ' | '));
+libfake.xiperf_glare = realglare;
 -- the DLL not loaded: there but refused (an antivirus), or missing (not extracted), each said so a player can act
 local realload = package.loaded.ffi.load;
 package.loaded.ffi.load = function () error('access denied'); end

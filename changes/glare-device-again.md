@@ -1,0 +1,2 @@
+- If the game's graphics device is made again during a session, the light glare fix keeps working with the new one. Before, on Windows' own Direct3D 8 every light went back to waiting for the graphics card until the game was restarted, and the old device was kept in memory.
+- For contributors: the device test makes a second device and checks that the glare fix's own surfaces follow it.

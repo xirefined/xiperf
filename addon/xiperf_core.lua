@@ -51,7 +51,8 @@ function X.new(host, N)
     local known = {};
     local why = {};   -- (what each fix that did not take said: for the report)
     local why_short = {};   -- (the same in a few words: for /xp status's Not working lines)
-    A.st, A.known = st, known;
+    local aside = {};   -- (a fix that stays out on purpose where it would only cost: said as such, not as a fault)
+    A.st, A.known, A.aside = st, known, aside;
     -- Each fix's name in what a player reads (the replies, /xp status, the load's problem line): the settings window's
     -- labels, kept the same as xiperf_ui.lua's.
     local NAME = { encoder = 'Faster texture encoder', compression = 'Texture compression', reuse = 'Reuse textures', blocks = 'State-block guard',
@@ -154,7 +155,13 @@ function X.new(host, N)
         return ('CPU priority: %s (remembered).'):format(PRIORITY_SAID[level]);
     end
     function act.glare(on)
-        if (N.glare(on) ~= 1) then return nope('glare', NOT_KNOWN); end
+        local r = N.glare(on);
+        if (r == -1) then   -- (the game's device isn't a d3d8.dll's: a renderer's own, VanaCore's D3D11 or D3D12)
+            aside.glare = true;
+            return nope('glare', 'the game draws through a renderer\'s own Direct3D 8 here (as VanaCore\'s D3D11 and D3D12), which handles the lights its own way: the fix would only slow it; it stays off.',
+                'the game draws through a renderer\'s own Direct3D 8 here, where it would only slow the game');
+        end
+        if (r ~= 1) then return nope('glare', NOT_KNOWN); end
         st.glare = on;
         return on and 'Light glare: on, read without waiting.' or 'Light glare: off, read the game\'s way.';
     end
@@ -191,7 +198,7 @@ function X.new(host, N)
         local s = N.stats(10);
         local lines = {};
         for _, k in ipairs(FIXES) do
-            local state = known[k] == false and ('did not take: ' .. (why[k] or '?')) or (st[k] and 'on' or 'off');
+            local state = known[k] == false and ((aside[k] and 'stepped aside: ' or 'did not take: ') .. (why[k] or '?')) or (st[k] and 'on' or 'off');
             lines[#lines + 1] = ('%s: %s'):format(k, state);
         end
         lines[#lines + 1] = ('priority: %s (Windows says %s%s)'):format(st.priority or 'not set', ({ [0] = 'another', 'normal', 'above normal', 'high' })[N.priority_now()] or '?',
@@ -584,7 +591,7 @@ function X.new(host, N)
         say(('gamepad search: %s, %d searches made, %d passed as nothing came or went, %d device changes'):format(onoff(p[0]), p[1], p[2], p[3]));
         say(('network numbers: %s, %d calls answered from a copy, %d asked of Windows, %d refreshes'):format(onoff(n[0]), n[1], n[2], n[3]));
         for _, k in ipairs(FIXES) do
-            if (known[k] == false) then say(('%s: did not take'):format(lc(NAME[k]))); say('  ' .. (why[k] or '?'):gsub('; ', ', '):gsub('%.$', '')); end
+            if (known[k] == false) then say(('%s: %s'):format(lc(NAME[k]), aside[k] and 'stepped aside' or 'did not take')); say('  ' .. (why[k] or '?'):gsub('; ', ', '):gsub('%.$', '')); end
         end
         if (prof.running) then say(('profile: running, %d s left'):format(math.max(0, math.ceil(prof.left())))); end
         if (bench.running) then say(('benchmark: running, %d s left'):format(math.ceil(bench.left()))); end
@@ -629,7 +636,7 @@ function X.new(host, N)
             else out[#out + 1] = ('On: every fix but %s.'):format(words(off)); end
         end
         for _, k in ipairs(FIXES) do
-            if (known[k] == false) then out[#out + 1] = ('Not working: %s. %s'):format(lc(NAME[k]), sentence(why_short[k] or '?')); end
+            if (known[k] == false) then out[#out + 1] = ('%s: %s. %s'):format(aside[k] and 'Off here' or 'Not working', lc(NAME[k]), sentence(why_short[k] or '?')); end
         end
         local wait = {};
         for _, k in ipairs(FIXES) do if (known[k] ~= false and waits[k]) then wait[#wait + 1] = lc(NAME[k]); end end
@@ -686,6 +693,10 @@ function X.new(host, N)
         for i = #retry.list, 1, -1 do if (key == nil or retry.list[i].key == key) then table.remove(retry.list, i); end end
         if (#retry.list == 0) then retry = nil; end
     end
+    -- the switches as the settings window uses them: as a command does, a retry waiting for that switch is dropped
+    A.ui_act = setmetatable({}, { __index = function (_, key)
+        return function (...) cancel_retry(key); return act[key](...); end
+    end });
     local function retry_now()
         local left, gap = {}, retry.gap * 2;
         local failed = {};
@@ -717,7 +728,7 @@ function X.new(host, N)
             act[key](on);
             if (st[key] == on) then
             elseif (not_ready[key]) then retry_later(key, on, lc(NAME[key]));
-            else failed[#failed + 1] = lc(NAME[key]); end
+            elseif (not aside[key]) then failed[#failed + 1] = lc(NAME[key]); end
         end
         if (c.blocks) then try('blocks', true); else st.blocks = false; end   -- (first: before the game makes blocks)
         try('encoder', true);

@@ -21,6 +21,7 @@ static int Add(char* out, int n, int at, const char* fmt, const char* a, const c
 uint8_t* xp_find_encoder(uint8_t* b);   // xiperf.c
 uint8_t* xp_find_formats(uint8_t* b);
 uint8_t* xp_find_glare(uint8_t* b);     // glare.c
+void xp_device_module(char* out, int n);
 uint8_t* xp_find_vb(uint8_t* b);        // vblock.c
 uint8_t* xp_find_sse(uint8_t* b);       // sse.c
 uint8_t* xp_find_pads(uint8_t* b);      // padscan.c
@@ -96,5 +97,9 @@ EXPORT int xiperf_env(char* out, int n) {
               GetModuleHandleA("d3d12.dll") ? "; d3d12" : "", GetModuleHandleA("vulkan-1.dll") ? "; vulkan" : "",
               GetModuleHandleA("dxgi.dll") ? "; dxgi" : "");
     at = Add(out, n, at, "d3d8: %s%s\n", buf, "");
+    // the module the game's device lives in (a file name: d3d8.dll, or a renderer's own, where the glare fix stays out)
+    char dm[MAX_PATH];
+    xp_device_module(dm, sizeof dm);
+    at = Add(out, n, at, "device: %s%s\n", dm[0] ? dm : "not made yet", "");
     return at;
 }

@@ -13,7 +13,7 @@ Every fix finds the code it patches by a pattern of that code's bytes, not at a 
 ### Contents
 
 - [What it does](#what-it-does): each fix, its default, and how it works.
-- [Measured](#measured): the encoder's speed and quality, and frame times in the game.
+- [Measured](#measured): the encoder's speed and quality, frame times in the game, the Direct3D 8s compared, and VanaCore's own renderers.
 - [Leaving chains cleanly](#leaving-chains-cleanly): how xiperf's hooks share the device with the suite's.
 - [The settings window](#the-settings-window): its four tabs.
 - [The addon test](#the-addon-test): what each Lua addon costs the game's thread.
@@ -151,7 +151,13 @@ xiperf rewrites the three calls, each keeping its pushes and calling xiperf dire
 
 The copy goes into a surface of xiperf's own (DXVK only queues it). For the game's surface, xiperf keeps that light's sample from 3 frames before in its own memory, and the lock hands the game that memory: the game's surface is not touched, so nothing waits. xiperf's own surfaces are read 3 frames later, when the GPU is done with them. A glare's brightness follows about 4 frames late; nothing else changes. Samples are kept per light: the game's function runs with the light's object in ebp, which `xiperf_glare_copy` (a two-instruction stub) notes before the copy. A light seen for the first time gets a blank sample (not visible) until its own comes back, so it too appears about 4 frames late instead of making the game wait. That's right for the effects: their glare draws without a depth test, so "visible" at once could flash it through a wall.
 
+xiperf's own surfaces belong to the device they were made with. If the game is seen copying with another device (made again), they are all let go of and made again with the new one, as texture reuse does with its pool: a copy from one device's surface into another's fails on Windows' Direct3D 8, so every light would fall back to the game's waiting copy for the rest of the session, and the old surfaces would keep the old device alive. On DXVK such a copy happened to work in the device test. The device test makes a second device, and checks that its lights are read back without waiting and that the first device is no longer held. Whether the game makes its device again at all: in FFXiMain.dll (2026-12-03), its only CreateDevice calls are in the start-up code that makes the window and its graphics object, which tries a second time only when the first fails, and no Reset of its device was found; a Present that returns D3DERR_DEVICELOST is logged and tried again. Not yet checked in a running game (alt-tab out of exclusive full screen, a loader or wrapper that makes the device again).
+
 For a character or a door a blank sample would mean not drawn until its next check, a cadence late. So the calls from the character's OnDraw and from the door actor (found by their bytes: `lea ecx,[esi+8f0h]; call ...; cmp eax,ebp; mov [esi+9f4h],eax` and `lea ecx,[esi+88ch]; call ...; test eax,eax; je`) are pointed at `xiperf_glare_actor`, which notes the check's object (ecx) and jumps on to 0x6c280. A new one of theirs gets a full sample: drawn at once, and where a wall is in front, the depth test hides it. After that a character's answer follows about 4 frames late, as a glare's does: one coming out from behind a wall is drawn about 4 frames later than the game alone would. A late answer moves each change once; it can't make a character flicker (that took another object's sample, which 1.9's samples by order gave lamps). Either call not found, or calling something else than the other: that one is left alone and its new ones get the blank, as before. `/xp status all` counts the checks and the new ones drawn at once.
+
+What the fix gains depends on the Direct3D 8 ([Direct3D 8s compared](#direct3d-8s-compared)). Under Ashita, with the rest of xiperf on: DXVK 78 to 141 fps (+81%), d3d8to9 on DXVK's Direct3D 9 +73%, d3d8to9 on Windows' Direct3D 9 +21%, dgVoodoo2 +9% on Direct3D 11 and +12% on Direct3D 12, and Windows' own Direct3D 8 about -1%. DXVK's own work is cheap, but its lock waits longest: under VanaCore, in a lamp-lit Al Zahbi without xiperf, the game's own work per frame was 10.4 ms on DXVK against 4.3 ms on Windows' Direct3D 8. On Windows' Direct3D 8 the wait only moves, from the game's lock into xiperf's own copy (CopyRects 0.12 to 1.65 ms a frame there). The fix stays on with every Direct3D 8: it gains on all the others, and costs about 1% on Windows' own, measured with one graphics driver.
+
+It stays out where the game's device is a renderer's own: VanaCore's D3D11 and D3D12 renderers implement the game's Direct3D 8 themselves, in `VanaCore.Core.dll`, and answer the check their own way (by default "visible", with no read-back). There the fix's copy only costs: on D3D12, 4 ms of CopyRects a frame, 99-102 fps with the fix off against 69-77 with it on ([VanaCore's own renderers](#vanacores-own-renderers)). Switching it on, `xiperf_glare` looks up the module most of the device's 97 methods are in (`GetModuleHandleEx` on each vtable entry; a hook moves only a few, such as xihdui's CopyRects). When that isn't the `d3d8.dll` loaded, or most are in no module (made at run time), it writes nothing and returns -1. It goes by the methods, not by where the vtable is: Windows' own Direct3D 8 makes its device's vtable in heap memory, with its entries in `d3d8.dll`. The device judged is the loader's: on Ashita its own (`xiperf_glare_device`, from `AshitaCore:GetDirect3DDevice()`), because the game is handed a layer of Ashita's in front of it, whose methods are in `Ashita.dll`; on Windower the game's (`xi_device`). A device not made yet, or one in a loader's layer (`Ashita.dll`, Windower's `Hook.dll`), counts as a Direct3D 8's. Windows' own, DXVK, d3d8to9 and dgVoodoo2 each have their methods in that `d3d8.dll`: the device test checks each one's device, a heap vtable with a Direct3D 8's methods and two hooked elsewhere, and stand-ins whose methods are in another module or none. On the test server under Ashita (2026-12-10), with DXVK and with Windows' own, the fix stayed on, and the report said the game's device is in `Ashita.dll` and Ashita's in `d3d8.dll`. Under VanaCore 0.9.49 (2.50.150, the same day) it stayed out on D3D12 (`Off here: light glare.`; the game's device not found by xiperf's finder, Ashita's methods in no module) and stayed on with the original renderer on DXVK (both devices the same object, in `d3d8.dll`). `/xp status` then says `Off here: light glare.`, not `Not working`; the settings window greys the switch with the reason and doesn't count it under Problems; the load line leaves it out. `/xp report` names the modules: on Ashita both devices' (`the game's in Ashita.dll, Ashita's in d3d8.dll`), on Windower the game's (`device: d3d8.dll`).
 
 ### Texture reuse
 
@@ -258,6 +264,72 @@ Walking in Al Zahbi with the light glare fix on (`/xiperf profile 30`, 120 fps c
 
 The slow frames that are left are the game creating textures as new models and gear load (FFXiMain 0x2d3033: D3DX's call to CreateTexture). Uncompressed textures are 4x the data for DXVK to allocate and upload, so with compression the single-frame hitches came less than half as often, for more CPU spent encoding. No compression stays the default for its sharper textures; `/xiperf compression on` is the smoother one.
 
+### Direct3D 8s compared
+
+On the test server on 2026-12-10, under Ashita v4 with the other xirefined addons and the usual plugins loaded: xiperf 2.50.143 with every fix on but texture compression, Al Zahbi where `!zone 48` lands, the camera left as it was, the game's clock held at 22:00 so the lamps stay lit (unheld, readings drift as lamps come on; held by turning the game's timer off and setting its clock, as a cutscene does), no frame cap. A fresh game for each Direct3D 8, its files beside the loader, checked in `/xp report`. Each did three rounds of xiperf on, the light glare fix off, xiperf off, a `/xp profile 10` each. An AMD processor (so SSE skinning applies) and an NVIDIA graphics card. dgVoodoo2 windowed, with its VRAM set to 2048 MB (256 by default).
+
+| Direct3D 8 | xiperf on | Light glare fix off | xiperf off |
+|---|---|---|---|
+| Windows' own | 74.0 (58.6, 74.0, 75.8) | 75.0 (59.5, 75.0, 76.4) | 71.1 (69.9, 73.8, 71.1) |
+| DXVK 3.1.1 | 140.9 (148.6, 139.3, 140.9) | 77.6 (77.6, 79.3, 74.7) | 72.1 (72.1, 76.9, 67.9) |
+| d3d8to9 1.16.0 on Windows' Direct3D 9 | 77.1 (64.1, 82.8, 77.1) | 63.7 (52.9, 66.1, 63.7) | 65.0 (55.0, 65.0, 75.2) |
+| d3d8to9 1.16.0 on DXVK 3.1.1's Direct3D 9 | 131.2 (132.3, 127.8, 131.2) | 75.7 (75.6, 75.7, 77.1) | 75.9 (75.9, 76.1, 73.1) |
+| dgVoodoo2 2.87.6 on Direct3D 11 | 86.0 (88.5, 83.4, 86.0) | 79.0 (83.2, 79.0, 78.8) | 78.6 (78.6, 77.9, 77.1) |
+| dgVoodoo2 2.87.6 on Direct3D 12 | 91.0 (98.2, 91.0, 87.7) | 81.1 (84.2, 80.8, 81.1) | 82.3 (82.5, 77.0, 82.3) |
+
+fps: the middle reading, then the three in order. The first round on Windows' Direct3D 8 and on d3d8to9 read low (just after the zone-in), so compare within a round.
+
+- With xiperf, DXVK is fastest by far (141 fps), then d3d8to9 on DXVK (131); the rest are 74-91.
+- Without xiperf, DXVK is no faster than Windows' Direct3D 8 (72 against 71 fps).
+- The light glare fix is most of xiperf's gain on DXVK (+81%) and on d3d8to9 on DXVK (+73%); it gains 20-25% in every round on d3d8to9 on Windows' Direct3D 9, 9-12% on dgVoodoo2, and costs 0.6-1.5% in every round on Windows' own.
+
+Under VanaCore the same day, Windows' Direct3D 8 against DXVK only: Al Zahbi, the same free-camera position facing the lamp-lit square, the clock held at 22:00, no frame cap, vsync off. Each reading is the average over 10 s; the settings were alternated within one game session. xiperf 2.50.143 with every fix on but texture compression, loaded through VanaCore 0.9.46's Ashita layer (its `renderer=d3d8`); VanaCore's own stats gave the frame and call times.
+
+| Reading | Windows' Direct3D 8 | DXVK 3.1.1 |
+|---|---|---|
+| xiperf off | 92.2 fps (86.5 in an earlier session) | 75.1 fps (75.2, 75.2, 74.8) |
+| xiperf on | 97.3-98.4 fps | 196.7-200.5 fps |
+| xiperf on, light glare off | 97.9-99.0 fps | 81.9 fps |
+| xiperf on, SSE skinning off | not measured | 164.6 fps |
+| The game's own work a frame, xiperf off / on | 4.3 / 2.25 ms | 10.4 / 2.45 ms |
+| Draw calls a frame | 3.9-4.2 ms | 0.95-1.06 ms |
+| CopyRects a frame, xiperf off / on | 0.12 / 1.65 ms | 0.014 / 0.008 ms |
+
+- DXVK's own work is about 4 times cheaper (draw calls 1.0 against 4.1 ms a frame).
+- Without xiperf, DXVK is about 20% slower here: the game waits on its 16x16 glare read-backs, 10.4 ms of its own work against 4.3 ([Light glare](#light-glare)).
+- With xiperf, DXVK is about twice as fast as Windows' Direct3D 8 (198 against 98 fps). The light glare fix alone takes DXVK from 82 to 200 fps; SSE skinning adds about 22% on top (165 to 200).
+- On Windows' Direct3D 8, xiperf gains about 6% (92 to 98 fps), and the light glare fix none of it.
+
+### VanaCore's own renderers
+
+The same scene and method later that day on a quieter PC (so every number is higher than the table above: compare within this one), VanaCore 0.9.46, xiperf 2.50.143 (before the glare fix stayed out by itself), a restart between renderers. Each reading is the average over 10 s.
+
+| Renderer | xiperf | fps | The game's own work | Draw calls |
+|---|---|---|---|---|
+| Original (`renderer=d3d8`) with DXVK 3.1.1 | on | 234, 238, 238 | 2.05 ms | 0.68 ms |
+| Original with DXVK 3.1.1 | off | 115 | 6.37 ms | 0.73 ms |
+| D3D11 | off | 127, 134, 134 | 2.05 ms | 4.0 ms |
+| D3D12, DLSS off | off | 111, 112, 112 | 3.02 ms | 4.15 ms |
+| D3D12, DLSS off | on, light glare off | 111.5 | 2.86 ms | 4.29 ms |
+| D3D12, DLSS on (quality 100) | off | 100, 98 | 3.2 ms | 4.9 ms |
+| D3D12, DLSS on | on | 71, 69, 77 | 3.1 ms | 5.5 ms, and CopyRects 4 ms |
+| D3D12, DLSS on | on, light glare off | 102, 99, 101 | 3.0 ms | 4.9 ms |
+
+- With xiperf, the original renderer on DXVK is about twice as fast as VanaCore's own (237 against 112-133 fps). Most of the gap is the draw calls: 4.0-4.2 ms a frame against 0.7.
+- On D3D12 the light glare fix only costs (about 25%), and the rest of xiperf changes nothing (111.5 against 112).
+
+VanaCore 0.9.49 the same evening, the same scene and method, xiperf 2.50.148 (whose glare fix didn't yet stay out there), xiperf off and on alternated twice in one session per renderer; the PC was 22-30% busy:
+
+| Renderer | xiperf off | xiperf on | CopyRects a frame, off / on |
+|---|---|---|---|
+| D3D12, DLSS on | 84, 77 fps | 66, 67 fps | 0.06 / 2.1 ms |
+| D3D11 | 129, 127 fps | 87, 84 fps | 0.005 / 3.5-3.7 ms |
+| Original with DXVK, `dxvk.fixes=0` | 114, 115 fps | 225, 230 fps | |
+| Original with DXVK, `dxvk.fixes=1` (0.9.49's default) | 206, 232 fps | 228, 227 fps | |
+
+- On VanaCore's own renderers xiperf's glare fix costs 15-33%, all of it its copy. So it now stays out by itself there ([Light glare](#light-glare)). Ashita's device there has its methods in no module (made at run time), and xiperf's own finder doesn't find the game's.
+- On the original renderer the devices are DXVK's (their methods in `d3d8.dll`), and the fix doubles the frame rate as under Ashita. With `dxvk.fixes=1`, VanaCore 0.9.49 patches the same code itself: xiperf's glare fix doesn't find its code and says it isn't working, while the game already runs without the wait.
+
 ## Leaving chains cleanly
 
 xiperf, xihdui and ximap each hook a few Direct3D vtable entries, so their hooks chain. Each DLL answers two exports for its own hook functions: `int xi_chain_next(void *hook, void **next)` (1 and what the hook calls next, or 0 if it is not one of its own) and `int xi_chain_relink(void *hook, void *next)` (1 once it calls `next` instead). Leaving a slot it is not on top of, xiperf walks the chain from the vtable down and has the hook above its own call past it; a hook of a DLL without the protocol ends the walk, and xiperf's then stays as a pass-through. The chain code is the suite's shared `src/xi_chain.c` (xihdui's master copy, synced by its `tools/suite.py`; the contract is xihdui's `docs/PROTOCOL.md`), included once in `src/chain.c` with its registry of xiperf's hooks; the other files reach it through `xp_chain_register`, `xp_chain_place` and `xp_chain_unhook`.
@@ -270,7 +342,7 @@ Every hook is put in and taken out on the game thread, so xiperf never changes a
 
 `/xiperf` opens it (`addon/xiperf_ui.lua`, Ashita's imgui, laid out as xihdui's window is; its sizes follow the font, so imguiscale scales it). Four tabs:
 
-- **Settings**: each fix on or off (texture compression, texture reuse, the faster encoder, light glare, model buffers) and the stall log with its threshold. The same actions as the commands; compression and reuse are remembered in `xiperf.cfg` the same way. A fix that did not take (its code not found) is greyed, with the reason, and counted under Problems, beside the Copy report button (`/xiperf report`).
+- **Settings**: each fix on or off (texture compression, texture reuse, the faster encoder, light glare, model buffers) and the stall log with its threshold. The same actions as the commands; compression and reuse are remembered in `xiperf.cfg` the same way. A fix that did not take (its code not found) is greyed, with the reason, and counted under Problems, beside the Copy report button (`/xiperf report`). The light glare fix staying out under a renderer's own Direct3D 8 is greyed with that reason, and not counted.
 - **Live**: frames a second and the worst frame in the last 5 s (measured at each Present), lights read without waiting, textures reused and made anew, model buffer locks without waiting, address space used.
 - **Addons**: the addon test (below).
 - **Profile**: the benchmark (below) and a 30 s profile; when either is done, its headline lines show in the window, with the file's path.
@@ -285,7 +357,7 @@ Every hook is put in and taken out on the game thread, so xiperf never changes a
 
 ## The report
 
-`/xiperf report` (or Copy report in the Settings tab) writes `report.txt` in the addon's folder and puts it on the clipboard, for a GitHub issue. Its first part is the suite's, the same in every addon (`addon/xireport.lua`, with `tests/test_xireport.lua`; copied unchanged from xihdui, edit it there): Ashita's version, the suite's DLLs and the addons loaded, xiperf's last fixes that did not take, Ashita's last logged errors, and the PC's part as below, read in Lua; it takes paths, the Windows user name and your character's name out of every line. Then xiperf's own. In all: xiperf's version; the game's build (FFXiMain.dll's link time and image size, the same for everyone on one build); Windows' version (`RtlGetVersion`), and Wine's when it is Wine (`wine_get_version`); the CPU's brand string; which Direct3D 8 the game runs on (Windows' own or a replacement, and which of d3d9, d3d11, d3d12, Vulkan and DXGI it has loaded); each fix's state (on, off, or did not take and why); the address space; the long frames logged; what the fixes have done so far (texture reuse's made, handed back, kept and let go of, and what it holds now; the lights the glare fix read; the model buffer locks without waiting; the encoder's blocks and bump map texels), so a test, or a report, shows a fix that is on is also doing something; then what `/xp status all` says. It has no paths and no names. `xiperf_env` in `src/report.c` still gives the PC's part for the benchmark's file (the tests check it has no backslash and not the user's name).
+`/xiperf report` (or Copy report in the Settings tab) writes `report.txt` in the addon's folder and puts it on the clipboard, for a GitHub issue. Its first part is the suite's, the same in every addon (`addon/xireport.lua`, with `tests/test_xireport.lua`; copied unchanged from xihdui, edit it there): Ashita's version, the suite's DLLs and the addons loaded, xiperf's last fixes that did not take, Ashita's last logged errors, and the PC's part as below, read in Lua; it takes paths, the Windows user name and your character's name out of every line. Then xiperf's own. In all: xiperf's version; the game's build (FFXiMain.dll's link time and image size, the same for everyone on one build); Windows' version (`RtlGetVersion`), and Wine's when it is Wine (`wine_get_version`); the CPU's brand string; which Direct3D 8 the game runs on (Windows' own or a replacement, and which of d3d9, d3d11, d3d12, Vulkan and DXGI it has loaded) and the module the game's device lives in (a file name; on Ashita, Ashita's device's too); each fix's state (on, off, did not take and why, or stepped aside and why); the address space; the long frames logged; what the fixes have done so far (texture reuse's made, handed back, kept and let go of, and what it holds now; the lights the glare fix read; the model buffer locks without waiting; the encoder's blocks and bump map texels), so a test, or a report, shows a fix that is on is also doing something; then what `/xp status all` says. It has no paths and no names. `xiperf_env` in `src/report.c` still gives the PC's part for the benchmark's file (the tests check it has no backslash and not the user's name).
 
 ## Commands
 
@@ -294,7 +366,7 @@ Every command also answers to `/xp`, the short form: `/xp` opens the window, `/x
 | Command | Effect |
 |---|---|
 | `/xiperf` | The settings window (Windower, which has none: the status) |
-| `/xiperf status` | Status: first the build running and when it loaded (`2.50.3, loaded at 10:41.`), then a short line for each thing a player would act on or ask about: the frame rate and slowest frame, the fixes on (`On: every fix but texture compression.`, by the settings window's names), the stall log while it runs, a line for each fix that isn't working and why, the fixes still waiting for the game, the priority when Windows holds it, the address space nearly full, and a profile, benchmark or addon test running. A hint (Type ...) only where something is off or wrong. On Windower, `//xp` alone says the same |
+| `/xiperf status` | Status: first the build running and when it loaded (`2.50.3, loaded at 10:41.`), then a short line for each thing a player would act on or ask about: the frame rate and slowest frame, the fixes on (`On: every fix but texture compression.`, by the settings window's names), the stall log while it runs, a line for each fix that isn't working and why (`Off here:` for the light glare fix staying out under a renderer's own Direct3D 8), the fixes still waiting for the game, the priority when Windows holds it, the address space nearly full, and a profile, benchmark or addon test running. A hint (Type ...) only where something is off or wrong. On Windower, `//xp` alone says the same |
 | `/xiperf status all` | The same first line, then the lines for a diagnosis, each a lowercase `label: values` fragment of at most about 100 characters: blocks encoded per format, time spent, bump-map texels, address space, long frames logged, which thread the stall log (and a profile running) samples and whether it is the one that draws, each fix's counts, and why each fix that did not take didn't. The report ends with these lines too |
 | `/xiperf help` | The main commands in one line, and where the full list is; an unknown word is refused with the same line |
 | `/xiperf report` | What a bug report needs, to `report.txt` and the clipboard (see [The report](#the-report)) |

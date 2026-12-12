@@ -56,6 +56,7 @@ static const Site kUnlock = { 0x81, 6, { 0x8b, 0x07, 0x57, 0xff, 0x50, 0x28 } };
 
 static IDirect3DSurface8* g_stage[GL_LAG + 1][GL_MAX];
 static const void* g_stkey[GL_LAG + 1][GL_MAX];      // whose sample each is (the light)
+static IDirect3DDevice8* g_stage_dev;                // the device g_stage's surfaces were made with (NULL: none made)
 static int g_n[GL_LAG + 1], g_slot, g_idx, g_last;
 static unsigned g_fr;
 // each light's latest sample read back (fmt 0: none yet)
@@ -86,6 +87,18 @@ EXPORT __attribute__((naked)) void xiperf_glare_actor(void) {
     __asm__ volatile ("movl %%ecx, %0\n\tjmp *%1" :: "m"(g_actor_probe), "m"(g_probe_entry));
 }
 static int g_why;                    // why the last call was passed on unchanged (0 none; see xiperf_glare_copy)
+
+// xiperf's own surfaces let go of (made again as needed), and what was queued in them forgotten
+static void ReleaseStages(void) {
+    for (int k = 0; k <= GL_LAG; k++) {
+        for (int i = 0; i < GL_MAX; i++) {
+            if (g_stage[k][i]) { IDirect3DSurface8_Release(g_stage[k][i]); g_stage[k][i] = NULL; }
+            g_stkey[k][i] = NULL;
+        }
+        g_n[k] = 0;
+    }
+    g_stage_dev = NULL;
+}
 
 static int Bpp(D3DFORMAT f) {
     if (f == D3DFMT_A8R8G8B8 || f == D3DFMT_X8R8G8B8) return 4;
@@ -135,6 +148,10 @@ __attribute__((used)) static HRESULT __stdcall glare_copy(IDirect3DDevice8* dev,
               (FAILED(IDirect3DSurface8_GetDesc(src, &sd)) || FAILED(IDirect3DSurface8_GetDesc(dst, &dd))) ? 4 :
               (dd.Width != 16 || dd.Height != 16) ? 5 : dd.Format != sd.Format ? 6 : !(bpp = Bpp(dd.Format)) ? 7 : g_idx >= GL_MAX ? 8 : 0;
     if (why) { g_why = why; g_why_fmt = (double)sd.Format * 1000 + dd.Format; return IDirect3DDevice8_CopyRects(dev, src, r, n, dst, pt); }
+    // another device than the one xiperf's surfaces were made with (the game made its device again): they are the old
+    // device's, and a copy into them from this one fails (every light would fall back to the game's waiting copy for
+    // the rest of the session), and they keep the old device alive. Let go of, made again with this one.
+    if (dev != g_stage_dev) { ReleaseStages(); g_stage_dev = dev; }
     int i = g_idx++;
     g_total++;
     int actor = g_glare_light && g_glare_light == g_actor_probe;   // (a character's or door's check)
@@ -216,8 +233,56 @@ static void PatchCall(uint8_t* b, const Site* s, void* fn, uint8_t* mine) {
     Patch(b + s->off, c, s->n);
 }
 
-// on 1 / off 0. Returns 1 done, 0 not this FFXiMain build (nothing changed). Called on the game thread, the only
-// one that runs this function of the game's, so no thread is inside the bytes while they change.
+// The device the loader holds, to judge by (Ashita's: the game is handed a layer of Ashita's in front of it, its
+// methods in Ashita.dll, 2026-12-10); NULL: the game's (Windower's build, the tests).
+static void* g_judge;
+EXPORT void xiperf_glare_device(void* dev) { g_judge = dev; }
+// Where a device's methods are, by most of its vtable's 97 entries (a hook moves only a few: xihdui's CopyRects, for
+// one). Not where the vtable itself is: Windows' own Direct3D 8 makes its device's vtable in heap memory, its entries
+// in d3d8.dll (a test program, 2026-12-10). Returns the module most entries are in (NULL: no device, or most are in no
+// module, made at run time); name: its file name without the folder, or what was found instead.
+#define DEV_SLOTS 97
+static HMODULE DeviceModule(uint8_t* image, char* name, int n) {
+    void* dev = g_judge ? g_judge : xi_device(image);
+    void** vt;
+    HMODULE seen[DEV_SLOTS], best = NULL;
+    int count[DEV_SLOTS], kinds = 0, most = 0, none = 0;
+    if (n) lstrcpynA(name, "not made yet", n);
+    if (!dev || IsBadReadPtr(dev, 4) || !(vt = *(void***)dev) || IsBadReadPtr(vt, DEV_SLOTS * sizeof(void*))) return NULL;
+    for (int i = 0; i < DEV_SLOTS; i++) {
+        HMODULE m = NULL;
+        if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                (LPCSTR)vt[i], &m) || !m) { none++; continue; }
+        int k = 0;
+        while (k < kinds && seen[k] != m) k++;
+        if (k == kinds) { seen[kinds] = m; count[kinds++] = 0; }
+        if (++count[k] > most) { most = count[k]; best = seen[k]; }
+    }
+    if (none >= most) { if (n) lstrcpynA(name, "no module (made at run time)", n); return NULL; }
+    char p[MAX_PATH];
+    DWORD k = GetModuleFileNameA(best, p, MAX_PATH);
+    const char* f = p + k;
+    while (f > p && f[-1] != '\\' && f[-1] != '/') f--;
+    if (n) lstrcpynA(name, f, n);
+    return best;
+}
+// Is the device a renderer's own, not a Direct3D 8's? Its methods are then elsewhere than in the d3d8.dll loaded: in
+// another module, or in none (VanaCore's own renderers make the game's Direct3D 8 themselves; 0.9.49's D3D12 device's
+// are in no module). Windows' own, DXVK, d3d8to9 and dgVoodoo2 each have theirs in the d3d8.dll. Such a renderer answers
+// the game's copy its own way (VanaCore 0.9.46's D3D12: the copy costs 4 ms a frame in Al Zahbi with this fix on,
+// 99 -> 71 fps; 0.9.49's: 2.1 ms, about 80 -> 67), so the fix stays out. 0 when the device isn't made yet, or is a
+// loader's layer that hides what is behind it (Ashita.dll, Windower's Hook.dll: the game's device, when no other was
+// given): then it is taken for a Direct3D 8.
+static int OwnRenderer(uint8_t* image) {
+    char name[MAX_PATH];
+    HMODULE m = DeviceModule(image, name, sizeof name);
+    if (!m) return lstrcmpiA(name, "not made yet") != 0;
+    return m != GetModuleHandleA("d3d8.dll") && lstrcmpiA(name, "Ashita.dll") && lstrcmpiA(name, "Hook.dll");
+}
+
+// on 1 / off 0. Returns 1 done, 0 not this FFXiMain build, -1 the device is a renderer's own (OwnRenderer); nothing
+// changed for 0 and -1. Called on the game thread, the only one that runs this function of the game's, so no thread
+// is inside the bytes while they change.
 EXPORT int xiperf_glare(void* base, int on) {
     uint8_t* b = base ? (uint8_t*)base : (uint8_t*)GetModuleHandleA("FFXiMain.dll");
     if (!on) {
@@ -233,16 +298,13 @@ EXPORT int xiperf_glare(void* base, int on) {
         g_on = 0;
         ClearLights();
         g_cur = NULL;
-        // xiperf's own surfaces let go of (made again when it is turned on)
-        for (int k = 0; k <= GL_LAG; k++) {
-            for (int i = 0; i < GL_MAX; i++) if (g_stage[k][i]) { IDirect3DSurface8_Release(g_stage[k][i]); g_stage[k][i] = NULL; }
-            g_n[k] = 0;
-        }
+        ReleaseStages();   // (made again when it is turned on)
         g_idx = 0;
         return 1;
     }
     if (g_on) return 1;
     if (!(b = xi_find(b, kGlare))) return 0;
+    if (OwnRenderer(base ? (uint8_t*)base : NULL)) return -1;
     HMODULE self;
     GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)&xiperf_glare, &self);
     g_gbase = b; g_idx = 0;
@@ -279,3 +341,5 @@ EXPORT void xiperf_glare_stats(double* out) {
     out[0] = g_on; out[1] = g_last; out[2] = g_total; out[3] = g_why; out[4] = g_why_fmt; out[5] = g_new;
     out[6] = (g_actsite[0] != NULL) + (g_actsite[1] != NULL); out[7] = g_act_last; out[8] = g_act_total; out[9] = g_act_shown;
 }
+// (report.c) the file name of the module the device judged by lives in (no folder), "" when it isn't made yet
+void xp_device_module(char* out, int n) { DeviceModule(NULL, out, n); }

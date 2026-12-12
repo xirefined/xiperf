@@ -9,7 +9,7 @@
 | `/xp` | Opens the settings window |
 | `/xp off` | Turns all of xiperf off for now: every fix and the stall log, so the game runs as without it. Your remembered settings stay as they are |
 | `/xp on` | Puts back what `/xp off` turned off |
-| `/xp status` | Says in the chat log the build running and when it loaded (`2.50.3, loaded at 10:41.`), then a short line for each part: the frame rate and the slowest frame, which fixes are on (`On: every fix but texture compression.`), the stall log while it runs, and anything not working, with why (`Not working: light glare. Its code isn't in this game version.`). A line says what to type only when something is off or wrong |
+| `/xp status` | Says in the chat log the build running and when it loaded (`2.50.3, loaded at 10:41.`), then a short line for each part: the frame rate and the slowest frame, which fixes are on (`On: every fix but texture compression.`), the stall log while it runs, and anything not working, with why (`Not working: light glare. Its code isn't in this game version.`). A fix that stays off on purpose says so (`Off here: light glare.`, under a renderer's own Direct3D 8). A line says what to type only when something is off or wrong |
 | `/xp status all` | The same first line, then everything for a bug report, a short `label: values` line each: what each fix has done, the encoder's times, the address space, the CPU priority, and which thread the stall log samples (and whether it's the one that draws). The report has these too |
 | `/xp help` | The main commands in one line, and where this list is. A word xiperf doesn't know says the same |
 | `/xp update` | Says whether the daily check for a newer release is on, and the latest release. `/xp update on` or `off` switches the check; `/xp update now` checks again at once |
@@ -25,7 +25,7 @@ Each is on by default except texture compression. Only texture compression, text
 | `/xp compression on` or `off` | Texture compression: on gives fewer small hitches and softer textures; off (the default) gives sharper textures and shorter loading freezes, and uses more memory. Changes the textures loaded from then on |
 | `/xp reuse on` or `off` | Reuse textures the game has finished with, instead of making new ones (fewer hitches walking) |
 | `/xp blocks on` or `off` | The state-block guard, on Ashita: keeps the textures and buffers the game's saved graphics states point to until the game is done with them (with DXVK, the game could otherwise crash, rarely, on a zone change). It covers the states the game saves after xiperf loads; on Windower the game saves none then. Off keeps no new ones, and lets go of what it keeps as the game deletes each state |
-| `/xp glare on` or `off` | The game's check of what is hidden (street lamps' glare, characters, doors) without waiting on the graphics card (towns full of lamps) |
+| `/xp glare on` or `off` | The game's check of what is hidden (street lamps' glare, characters, doors) without waiting on the graphics card (towns full of lamps). Stays off under a renderer's own Direct3D 8 (VanaCore's D3D11 and D3D12), where it would only slow the game |
 | `/xp buffers on` or `off` | Character and object models without waiting on the graphics card |
 | `/xp sse on` or `off` | The game's faster code for moving characters, on AMD processors too |
 | `/xp pads on` or `off` | The gamepad looked for only when a device is plugged in or out. While the one set in the game's settings is missing, the game looks for it every second and a half, a hitch each time |
