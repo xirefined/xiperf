@@ -105,9 +105,9 @@ static int post_op(lua_State* L, int op, int on, int ms, const char* s, int keep
 
 // a switch: the export called on the render thread, with on (true or false); the export's result
 enum { OP_INSTALL, OP_UNINSTALL, OP_UNCOMPRESSED, OP_GLARE, OP_VB, OP_SSE, OP_NET, OP_TEXPOOL, OP_SBGUARD, OP_PROFILE,
-       OP_PROFILE_UNHOOK, OP_THREAD_MS, OP_PADS, OP_SAMPLER };
+       OP_PROFILE_UNHOOK, OP_PADS, OP_SAMPLER };
 static const char* const OP_NAME[] = { "install", "uninstall", "uncompressed", "glare", "vb", "sse", "net", "texpool",
-                                       "sbguard", "profile", "profile_unhook", "thread_ms", "pads", "sampler_start" };
+                                       "sbguard", "profile", "profile_unhook", "pads", "sampler_start" };
 typedef struct { int op, on, ms, r; char s[1]; } Call;   // s: its string, copied
 static void run_op(void* p) {
     Call* c = (Call*)p;
@@ -141,7 +141,7 @@ static int post_op(lua_State* L, int op, int on, int ms, const char* s, int keep
     c->op = op; c->on = on; c->ms = ms; c->r = 0;
     memcpy(c->s, s ? s : "", sl);
     if (!xp_post(dev, p, run_op, keep)) {
-        if (keep) xp_post_free(p);
+        if (keep) { xp_post_free(p); xp_post_free(p); }   // (keep's holds two: the caller's and the render thread's)
         return luaL_error(L, "no device: %s not made (the game's graphics device was not found)", OP_NAME[op]);
     }
     if (!keep) return 0;

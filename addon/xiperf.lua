@@ -167,7 +167,7 @@ ashita.events.register('d3d_present', 'present_cb', function ()
         end
     end
     A.frame(ui.open[1]);
-    ui_env = ui_env or { st = A.st, known = A.known, act = A.act, live = A.live, prof = A.prof, at = A.at, bench = A.bench, version = addon.version };
+    ui_env = ui_env or { st = A.st, known = A.known, act = A.ui_act, live = A.live, prof = A.prof, at = A.at, bench = A.bench, version = addon.version };
     ui.render(imgui, ui_env);
 end);
 

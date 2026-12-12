@@ -686,6 +686,10 @@ function X.new(host, N)
         for i = #retry.list, 1, -1 do if (key == nil or retry.list[i].key == key) then table.remove(retry.list, i); end end
         if (#retry.list == 0) then retry = nil; end
     end
+    -- the switches as the settings window uses them: as a command does, a retry waiting for that switch is dropped
+    A.ui_act = setmetatable({}, { __index = function (_, key)
+        return function (...) cancel_retry(key); return act[key](...); end
+    end });
     local function retry_now()
         local left, gap = {}, retry.gap * 2;
         local failed = {};

@@ -19,7 +19,7 @@
 // (0x1e0a0) replaced by an exact faster copy, the switch that turns texture compression off, and the stall sampler.
 //
 // Exports (cdecl), from this file: xiperf_install(base) 1 = patched, 0 = not this FFXiMain build (nothing
-// changed), -1 = could not write; xiperf_uninstall(); xiperf_uncompressed(base, on); xiperf_stats(double[10]);
+// changed), -1 = could not write; xiperf_uninstall(); xiperf_uncompressed(base, on); xiperf_stats(double[13]);
 // xiperf_frame() (at every Present); xiperf_sampler_start(log, ms), xiperf_sampler_stop(), xiperf_long_frames();
 // xiperf_encode(fmt, out, in) for tests. The others: xiperf_glare*, xiperf_texpool*, xiperf_vb*, xiperf_sse*,
 // xiperf_net*, xiperf_profile*, xiperf_thread_ms, xi_chain_next/xi_chain_relink (each in its file).
@@ -206,7 +206,7 @@ static void ColorBlock(uint8_t* out, const int px[16][3], const uint8_t* use, in
     uint16_t bc0, bc1;
     uint8_t bidx[16];
     int best = Try(px, use, e0, e1, four, &bc0, &bc1, bidx);
-    // least-squares refinement of the endpoints for the chosen indices (two rounds)
+    // least-squares refinement of the endpoints for the chosen indices (XN_ROUNDS rounds)
     for (int round = 0; round < XN_ROUNDS && best > 16 * 3 * 4; round++) {   // blocks already within ~2 levels per channel keep their fit
         uint16_t c0, c1;
         uint8_t tidx[16];
@@ -910,7 +910,7 @@ EXPORT int xiperf_sampler_start(const char* logPath, int thresholdMs) {
         SamplerClose();
     }
     lstrcpynA(g_logPath, logPath, MAX_PATH);
-    g_thresholdMs = thresholdMs > 5 ? thresholdMs : 50;
+    g_thresholdMs = thresholdMs >= 5 ? thresholdMs : 50;   // (5 is the least /xp sample takes)
     g_watch[0].id = xp_game_tid();
     g_watch[0].h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, g_watch[0].id);
     if (!g_watch[0].h) return 0;
