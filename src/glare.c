@@ -280,6 +280,8 @@ static int OwnRenderer(uint8_t* image) {
     return m != GetModuleHandleA("d3d8.dll") && lstrcmpiA(name, "Ashita.dll") && lstrcmpiA(name, "Hook.dll");
 }
 
+int xp_own_renderer(uint8_t* image) { return OwnRenderer(image); }   // (the skinned vertices fix asks it too)
+
 // on 1 / off 0. Returns 1 done, 0 not this FFXiMain build, -1 the device is a renderer's own (OwnRenderer); nothing
 // changed for 0 and -1. Called on the game thread, the only one that runs this function of the game's, so no thread
 // is inside the bytes while they change.

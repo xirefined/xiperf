@@ -20,6 +20,11 @@
 // the call [0x1004206c]): the skinning still writes through the model's pointers, so xiperf wraps portfix's
 // function the same way. A function of any other module there is not taken over: it might draw the characters
 // another way and never write, and then what xiperf copied back would be its own stale buffers.
+//
+// A renderer's own Direct3D 8 (VanaCore's D3D11 and D3D12, judged as the glare fix judges it) hands the game ordinary
+// memory at the lock already (VanaCore's Buffer_Lock: _aligned_malloc), so the copy would only cost: under VanaCore
+// 0.9.52's D3D12, 100 NPCs, 59.3 against 56.7 FPS with it on. There it stays off. On VanaCore's renderer=d3d8 with
+// DXVK it gains as on Ashita (/vana stats: 116-121 FPS off, 155-158 on).
 #include <windows.h>
 #include <stdint.h>
 #include <string.h>
@@ -28,6 +33,7 @@
 #define EXPORT __declspec(dllexport)
 int xp_write(void* at, const void* b, int n);         // util.c
 int xp_unpatch(void* at, const void* orig, const void* mine, int n);
+int xp_own_renderer(uint8_t* image);                   // glare.c
 
 // the call: mov ecx,ebx; call <skinning>; mov edx,[esp+68h]; mov esi,[<Sleep>]; mov byte [edx+0B8h],1
 static const char* kCall = "8b cb e8 ? ? ? ? 8b 54 24 68 8b 35 ? ? ? ? c6 82 b8 00 00 00 01";
@@ -114,7 +120,8 @@ uint8_t* xp_find_skin(uint8_t* b) {
     return call;
 }
 
-// on 1 / off 0. Returns 1 done (or already as asked), 0 not this FFXiMain build (nothing changed).
+// on 1 / off 0. Returns 1 done (or already as asked), 0 not this FFXiMain build, -1 a renderer's own Direct3D 8
+// (nothing changed for 0 and -1).
 EXPORT int xiperf_skin(void* base, int on) {
     uint8_t* b = base ? (uint8_t*)base : (uint8_t*)GetModuleHandleA("FFXiMain.dll");
     if (!on) {
@@ -127,6 +134,7 @@ EXPORT int xiperf_skin(void* base, int on) {
     if (g_on) return 1;
     uint8_t* call = xp_find_skin(b);
     if (!call) return 0;
+    if (xp_own_renderer(b)) return -1;
     int32_t rel = *(int32_t*)(call + 1);
     if (call + 5 + rel == (uint8_t*)skin_call) return 0;   // (another copy of xiperf's: not taken over)
     HMODULE self;

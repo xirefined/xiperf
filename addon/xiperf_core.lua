@@ -180,7 +180,13 @@ function X.new(host, N)
         return on and 'SSE skinning: on.' or 'SSE skinning: off, the game\'s x87 code.';
     end
     function act.skin(on)
-        if (N.skin(on) ~= 1) then return nope('skin', NOT_KNOWN); end
+        local r = N.skin(on);
+        if (r == -1) then   -- (a renderer's own Direct3D 8, VanaCore's D3D11 or D3D12: its locks hand out ordinary memory already)
+            aside.skin = true;
+            return nope('skin', 'the game draws through a renderer\'s own Direct3D 8 here (as VanaCore\'s D3D11 and D3D12), whose buffers are ordinary memory already: the copy would only slow it; it stays off.',
+                'the game draws through a renderer\'s own Direct3D 8 here, where it would only slow the game');
+        end
+        if (r ~= 1) then return nope('skin', NOT_KNOWN); end
         st.skin = on;
         return on and 'Skinned vertices: on, made in ordinary memory, then copied in one pass.' or 'Skinned vertices: off, written straight into the game\'s buffers.';
     end
