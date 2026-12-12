@@ -4,7 +4,7 @@
 //                             at +0x0C in it (1595 of the game's device calls read it, 2026-10-05's FFXiMain.dll). The
 //                             global is found by the game's own code that reads it (SetTexture(0, NULL) at the end of
 //                             a function; a second site if that one moved). NULL before the game has made it, or when
-//                             what is there is not a device (its vtable not in a loaded module's code).
+//                             what is there is not a device (its vtable not in code).
 //   xiperf_now()              seconds, from the high-resolution counter (the frame clock).
 //   xiperf_draw_distance(o)   the game's world and entity draw-distance multipliers (o[0], o[1]; what Ashita's
 //                             drawdistance addon writes, 1.0 at start): 1 found, 0 not.
