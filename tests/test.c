@@ -499,7 +499,7 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         printf("     (the first device's references: %lu with xiperf's surfaces, %lu after)\n", held, now);
         GCHECK(made && c2[0] != 0xff8000 && c2[7] == 0xff8000 && s1[2] - s0[2] == 8,
                "glare: the device made again: the new one's light read back, not waited for (first %06x, last %06x)", c2[0], c2[7]);
-        GCHECK(made && now <= held, "glare: the device made again: the first one not held by xiperf's surfaces (%lu -> %lu)", held, now);
+        GCHECK(made && now < held, "glare: the device made again: the first one not held by xiperf's surfaces (%lu -> %lu)", held, now);
         GCHECK(glare(base, 0) == 1, "glare off: after the device was made again");
         if (bb2) IDirect3DSurface8_Release(bb2);
         if (sys2) IDirect3DSurface8_Release(sys2);
