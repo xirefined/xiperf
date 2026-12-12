@@ -88,6 +88,8 @@ local function draw_settings(imgui, env)
     head(imgui, 'Characters');
     switch(imgui, env, 'sse', 'SSE skinning',
         'Characters moved by their bones with the game\'s own SSE code. Its CPU check only picks it on Intel CPUs.');
+    switch(imgui, env, 'skin', 'Skinned vertices',
+        'Characters\' moved vertices made in ordinary memory, then copied into the game\'s buffers in one pass. Written straight into them, a few bytes at a time, it was several times slower.');
     head(imgui, 'No waiting on Windows');
     switch(imgui, env, 'pads', 'Gamepad search',
         'The gamepad looked for only when a device comes or goes. With the one set in the game settings missing, the game looks for it every 1.5 s: measured on Windower, a hitch of 0.1 to 0.4 s each time; on Ashita, under 17 ms a frame.');

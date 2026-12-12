@@ -1034,8 +1034,10 @@ int main(int argc, char** argv) {
         if (uncomp(base, 1) == 1) clean &= uncomp(base, 0) == 1 && !memcmp(before, text, len);
         if (glare(base, 1) == 1) clean &= glare(base, 0) == 1 && !memcmp(before, text, len);
         if (vb(base, 1) == 1) clean &= vb(base, 0) == 1 && !memcmp(before, text, len);
-        printf("%d of 6 fixes find their code in this build%s\n", found, clean ? "" : "; FAIL: one left the code changed");
-        return found == 6 && clean ? 0 : 1;
+        OnFn skin = (OnFn)GetProcAddress(m, "xiperf_skin");
+        if (skin && skin(base, 1) == 1) clean &= skin(base, 0) == 1 && !memcmp(before, text, len);
+        printf("%d of 7 fixes find their code in this build%s\n", found, clean ? "" : "; FAIL: one left the code changed");
+        return found == 7 && clean ? 0 : 1;
     }
     int fails = 0;
 #define CHECK(ok, ...) do { printf("%s ", (ok) ? "ok  " : "FAIL"); printf(__VA_ARGS__); printf("\n"); if (!(ok)) fails++; } while (0)
@@ -1302,6 +1304,74 @@ int main(int argc, char** argv) {
         CHECK(memcmp(before, text, textLen) == 0, "pads: code identical to before");
         VirtualFree(stub, 0, MEM_RELEASE);
     }
+    // skinned vertices: the skinning's call (0x2ddf4) goes to xiperf, which has the game's own skinning write into its
+    // buffers and copies them into the locked ones. Synthetic characters with two bones a vertex (the game's 0x303b0
+    // path, phase 1: 3000 vertices, phases 2 and 3 empty), through the game's dispatcher with the CPU table saying SSE:
+    // the output byte for byte what the game's call makes.
+    {
+        typedef int (*SkinFn)(void*, int);
+        typedef void (*SkinStatsFn)(double*);
+        typedef void (*SkinCallFn)(void*);
+        typedef void(__fastcall* Disp_t)(void*, void*);
+        SkinFn skin = (SkinFn)GetProcAddress(m, "xiperf_skin");
+        SkinStatsFn sks = (SkinStatsFn)GetProcAddress(m, "xiperf_skin_stats");
+        SkinCallFn skcall = (SkinCallFn)GetProcAddress(m, "xiperf_skin_call");
+        static uint8_t notgame[0x500000];
+        uint8_t* call = base + 0x2ddf4;
+        int32_t game_rel = *(int32_t*)(call + 1);
+        CHECK(skin && sks && skcall && call[0] == 0xE8 && call + 5 + game_rel == base + 0x2f1d0, "skin: the call at 0x2ddf4 goes to the dispatcher at 0x2f1d0");
+        CHECK(skin(notgame, 1) == 0, "skin: refused on code that is not FFXiMain's");
+        enum { NV = 3000 };
+        static uint8_t cpu[32];
+        uint8_t** tp = (uint8_t**)(base + 0x4566e8);
+        uint8_t* was = *tp;
+        *tp = cpu; cpu[9] = 1;   // (SSE: the dispatcher takes 0x300b0)
+        float* mats = (float*)_aligned_malloc(128 * 64, 16);
+        for (int i = 0; i < 128 * 16; i++) mats[i] = (float)((i * 7919) % 1000) / 500.0f - 1.0f;
+        // (the globals as the skinning code reads them: its counts, mov ecx,[counts] at 0x3040d; the bones' matrices,
+        // mov edx,[matrices] at 0x304b8; they move between builds, the code here doesn't)
+        CHECK(base[0x3040d] == 0x8B && base[0x3040e] == 0x0D && base[0x304b8] == 0x8B && base[0x304b9] == 0x15, "skin: the skinning reads its counts and matrices where expected");
+        float** mp = *(float***)(base + 0x304ba); float* mwas = *mp; *mp = mats;
+        uint16_t* c1 = *(uint16_t**)(base + 0x3040f); uint16_t c1was = c1[0], c2was = c1[1];
+        c1[0] = NV; c1[1] = 0;
+        static uint32_t bones[NV];
+        static float inA[NV * 6 + 4], inB[NV * 6 + 4];
+        srand(7);
+        for (int i = 0; i < NV; i++) bones[i] = (rand() % 60) | ((rand() % 60) << 7);
+        for (int i = 0; i < NV * 6 + 4; i++) { inA[i] = (float)rand() / RAND_MAX; inB[i] = (float)rand() / RAND_MAX; }
+        static uint8_t obj[0x100], model[0x100];
+        static uint16_t first;
+        uint32_t v;
+        v = (uint32_t)(uintptr_t)&first; memcpy(obj + 0x42, &v, 4);
+        v = (uint32_t)(uintptr_t)bones; memcpy(obj + 0x48, &v, 4);
+        v = (uint32_t)(uintptr_t)model; memcpy(obj + 0x5e, &v, 4);
+        obj[0x34] = 1;   // (two bones a vertex: four streams)
+        v = (uint32_t)(uintptr_t)inA; memcpy(model + 0x6e, &v, 4);
+        v = (uint32_t)(uintptr_t)inB; memcpy(model + 0x76, &v, 4);
+        v = NV; memcpy(model + 0x58, &v, 4);
+        uint8_t* text0 = base + 0x1000;
+        int r = skin(base, 1);   // (first: xiperf's call goes to the skinning it found)
+        CHECK(r == 1 && *(int32_t*)(call + 1) != game_rel, "skin: the call goes to xiperf (%d)", r);
+        static uint8_t ref[4][NV * 12], got[4][NV * 12];
+        uint8_t* outs[2][4] = { { ref[0], ref[1], ref[2], ref[3] }, { got[0], got[1], got[2], got[3] } };
+        for (int w = 0; w < 2; w++) {
+            for (int k = 0; k < 4; k++) { memset(outs[w][k], 0xcd, NV * 12); v = (uint32_t)(uintptr_t)outs[w][k]; memcpy(model + 0x8e + 4 * k, &v, 4); }
+            if (w == 0) ((Disp_t)(base + 0x2f1d0))(obj, NULL); else skcall(obj);
+        }
+        int same = !memcmp(ref, got, sizeof ref), back = 1;
+        for (int k = 0; k < 4; k++) { memcpy(&v, model + 0x8e + 4 * k, 4); back &= v == (uint32_t)(uintptr_t)got[k]; }
+        double st[5]; sks(st);
+        CHECK(same && memcmp(ref[0], ref[3], 12) != 0, "skin: through xiperf's buffers, the four streams byte for byte the game's");
+        CHECK(back, "skin: the locked pointers put back after");
+        CHECK(st[1] == 1 && st[2] == NV && st[4] == 0, "skin: stats (characters %.0f, vertices %.0f, passed %.0f)", st[1], st[2], st[4]);
+        CHECK(skin(base, 0) == 1 && *(int32_t*)(call + 1) == game_rel, "skin off: the call back as it was");
+        *(int32_t*)(call + 1) = game_rel + 16;   // (a call to something else: not the skinning)
+        CHECK(skin(base, 1) == 0, "skin: refused when the call does not go to the skinning");
+        *(int32_t*)(call + 1) = game_rel;
+        CHECK(memcmp(before, text0, textLen) == 0, "skin: code identical to before");
+        *tp = was; *mp = mwas; c1[0] = c1was; c1[1] = c2was;
+        _aligned_free(mats);
+    }
     // a game update that moves the code: every fix finds its code by its bytes, not at a fixed address. The game's code
     // moved up by D bytes (as code added before it would; the calls within it still meet, the data stays put): each
     // fix goes in at its new place, and comes out leaving the code exactly as it was.
@@ -1338,6 +1408,9 @@ int main(int argc, char** argv) {
             OnFn pads = (OnFn)GetProcAddress(m, "xiperf_pads");
             int p = pads && pads(base, 1) == 1 && base[0x7465 + D] == 0xE8 && DIFFS_ONLY_AT(0x7465 + D + 1, 4);
             CHECK(p && pads(base, 0) == 1 && !memcmp(text, moved, textLen), "moved code: the gamepad search in at the new place, and out");
+            OnFn skin = (OnFn)GetProcAddress(m, "xiperf_skin");
+            int s = skin && skin(base, 1) == 1 && base[0x2ddf4 + D] == 0xE8 && DIFFS_ONLY_AT(0x2ddf4 + D + 1, 4);
+            CHECK(s && skin(base, 0) == 1 && !memcmp(text, moved, textLen), "moved code: skinned vertices in at the new place, and out");
         }
         // code it is not sure of: a byte changed inside what glare looks for, or what the buffers fix looks for twice over
         base[0x6c93b + D] ^= 0xff;

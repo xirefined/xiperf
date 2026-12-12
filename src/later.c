@@ -34,6 +34,7 @@ int xiperf_vb(void* base, int on);
 int xiperf_sse(void* base, int on);
 int xiperf_pads(void* base, int on);
 int xiperf_events(int on);
+int xiperf_skin(void* base, int on);
 int xiperf_net(int on);
 void xp_chain_register(void* hook, void** next);                         // chain.c
 void xp_chain_place(void** vtbl, int slot, void* hook, void** next);
@@ -64,6 +65,7 @@ static void unload_now(void) {
     xiperf_sse(NULL, 0);
     xiperf_pads(NULL, 0);
     xiperf_events(0);
+    xiperf_skin(NULL, 0);
     xiperf_uninstall();
 }
 

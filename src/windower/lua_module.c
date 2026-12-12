@@ -70,6 +70,8 @@ void xiperf_sse_stats(double* out);
 int xiperf_pads(void* base, int on);
 void xiperf_pads_stats(double* out);
 int xiperf_events(int on);
+int xiperf_skin(void* base, int on);
+void xiperf_skin_stats(double* out);
 void xiperf_events_stats(double* out);
 int xiperf_net(int on);
 int xiperf_env(char* out, int n);
@@ -107,9 +109,9 @@ static int post_op(lua_State* L, int op, int on, int ms, const char* s, int keep
 
 // a switch: the export called on the render thread, with on (true or false); the export's result
 enum { OP_INSTALL, OP_UNINSTALL, OP_UNCOMPRESSED, OP_GLARE, OP_VB, OP_SSE, OP_NET, OP_TEXPOOL, OP_SBGUARD, OP_PROFILE,
-       OP_PROFILE_UNHOOK, OP_PADS, OP_SAMPLER };
+       OP_PROFILE_UNHOOK, OP_PADS, OP_SAMPLER, OP_SKIN };
 static const char* const OP_NAME[] = { "install", "uninstall", "uncompressed", "glare", "vb", "sse", "net", "texpool",
-                                       "sbguard", "profile", "profile_unhook", "pads", "sampler_start" };
+                                       "sbguard", "profile", "profile_unhook", "pads", "sampler_start", "skin" };
 typedef struct { int op, on, ms, r; char s[1]; } Call;   // s: its string, copied
 static void run_op(void* p) {
     Call* c = (Call*)p;
@@ -121,6 +123,7 @@ static void run_op(void* p) {
     case OP_VB: c->r = xiperf_vb(NULL, c->on); break;
     case OP_SSE: c->r = xiperf_sse(NULL, c->on); break;
     case OP_PADS: c->r = xiperf_pads(NULL, c->on); break;
+    case OP_SKIN: c->r = xiperf_skin(NULL, c->on); break;
     case OP_NET: c->r = xiperf_net(c->on); break;
     case OP_TEXPOOL: c->r = xiperf_texpool(c->on ? xiperf_device() : NULL, c->on); break;
     case OP_SBGUARD: c->r = xiperf_sbguard(c->on ? xiperf_device() : NULL, c->on); break;
@@ -168,6 +171,7 @@ RSWITCH(glare, OP_GLARE)
 RSWITCH(vb, OP_VB)
 RSWITCH(sse, OP_SSE)
 RSWITCH(pads, OP_PADS)
+RSWITCH(skin, OP_SKIN)
 RSWITCH(net, OP_NET)
 RSWITCH(texpool, OP_TEXPOOL)
 RSWITCH(sbguard, OP_SBGUARD)
@@ -194,7 +198,7 @@ static int stats(lua_State* L, Stats f) {
     return 1;
 }
 #define STATS(name) static int l_##name(lua_State* L) { return stats(L, xiperf_##name); }
-STATS(stats) STATS(glare_stats) STATS(texpool_stats) STATS(sbguard_stats) STATS(vb_stats) STATS(sse_stats) STATS(net_stats) STATS(pads_stats) STATS(events_stats)
+STATS(stats) STATS(glare_stats) STATS(texpool_stats) STATS(sbguard_stats) STATS(vb_stats) STATS(sse_stats) STATS(net_stats) STATS(pads_stats) STATS(events_stats) STATS(skin_stats)
 
 static int l_sbguard_unseen(lua_State* L) { char b[160] = { 0 }; xiperf_sbguard_unseen(b, sizeof b); lua_pushstring(L, b); return 1; }
 static int l_env(lua_State* L) { char b[1024] = { 0 }; xiperf_env(b, sizeof b); lua_pushstring(L, b); return 1; }
@@ -221,10 +225,10 @@ static int l_draw_distance(lua_State* L) {
 
 static const luaL_Reg FUNCS[] = {
     { "install", l_install }, { "uninstall", l_uninstall }, { "uncompressed", l_uncompressed }, { "glare", l_glare },
-    { "vb", l_vb }, { "sse", l_sse }, { "net", l_net }, { "texpool", l_texpool }, { "sbguard", l_sbguard }, { "pads", l_pads }, { "events", l_events }, { "priority", l_priority }, { "priority_now", l_priority_now }, { "priority_held", l_priority_held }, { "priority_hook", l_priority_hook },
+    { "vb", l_vb }, { "sse", l_sse }, { "net", l_net }, { "texpool", l_texpool }, { "sbguard", l_sbguard }, { "pads", l_pads }, { "skin", l_skin }, { "events", l_events }, { "priority", l_priority }, { "priority_now", l_priority_now }, { "priority_held", l_priority_held }, { "priority_hook", l_priority_hook },
     { "long_frames", l_long_frames }, { "profile_busy", l_profile_busy },
     { "stats", l_stats }, { "glare_stats", l_glare_stats }, { "texpool_stats", l_texpool_stats }, { "sbguard_stats", l_sbguard_stats },
-    { "vb_stats", l_vb_stats }, { "sse_stats", l_sse_stats }, { "pads_stats", l_pads_stats }, { "events_stats", l_events_stats }, { "net_stats", l_net_stats },
+    { "vb_stats", l_vb_stats }, { "sse_stats", l_sse_stats }, { "pads_stats", l_pads_stats }, { "events_stats", l_events_stats }, { "skin_stats", l_skin_stats }, { "net_stats", l_net_stats },
     { "sbguard_unseen", l_sbguard_unseen }, { "env", l_env }, { "frame", l_frame },
     { "sampler_start", l_sampler_start }, { "sampler_stop", l_sampler_stop }, { "unload_now", l_unload_now },
     { "profile", l_profile }, { "profile_unhook", l_profile_unhook }, { "thread_ms", l_thread_ms },

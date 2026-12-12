@@ -56,7 +56,7 @@ function X.new(host, N)
     -- Each fix's name in what a player reads (the replies, /xp status, the load's problem line): the settings window's
     -- labels, kept the same as xiperf_ui.lua's.
     local NAME = { encoder = 'Faster texture encoder', compression = 'Texture compression', reuse = 'Reuse textures', blocks = 'State-block guard',
-        glare = 'Light glare', buffers = 'Model buffers', sse = 'SSE skinning', net = 'Network numbers', pads = 'Gamepad search', events = 'Addon draw events' };
+        glare = 'Light glare', buffers = 'Model buffers', sse = 'SSE skinning', net = 'Network numbers', pads = 'Gamepad search', events = 'Addon draw events', skin = 'Skinned vertices' };
     local function lc(s) return s:sub(2, 2):match('%l') and (s:sub(1, 1):lower() .. s:sub(2)) or s; end   -- (mid-sentence; 'SSE' stays)
     local NOT_KNOWN = 'its code was not found in this FFXiMain.dll (a game update changed it); nothing changed.';
     local NOT_KNOWN_SHORT = 'its code isn\'t in this game version';
@@ -179,6 +179,11 @@ function X.new(host, N)
         st.sse = on;
         return on and 'SSE skinning: on.' or 'SSE skinning: off, the game\'s x87 code.';
     end
+    function act.skin(on)
+        if (N.skin(on) ~= 1) then return nope('skin', NOT_KNOWN); end
+        st.skin = on;
+        return on and 'Skinned vertices: on, made in ordinary memory, then copied in one pass.' or 'Skinned vertices: off, written straight into the game\'s buffers.';
+    end
     function act.pads(on)
         local r = N.pads(on);
         if (r == 0) then return nope('pads', NOT_KNOWN); end
@@ -202,7 +207,7 @@ function X.new(host, N)
     end
     -- `/xiperf report`: each fix's state and what each has done, with the loader's part (on Ashita the suite's
     -- xireport.lua: the versions, the game's build, Windows or Wine, the CPU, which Direct3D 8; no paths or names).
-    local FIXES = { 'encoder', 'compression', 'reuse', 'blocks', 'glare', 'buffers', 'sse', 'net', 'pads', 'events' };
+    local FIXES = { 'encoder', 'compression', 'reuse', 'blocks', 'glare', 'buffers', 'sse', 'skin', 'net', 'pads', 'events' };
     function A.report_lines()
         local s = N.stats(10);
         local lines = {};
@@ -453,7 +458,7 @@ function X.new(host, N)
     -- 99th percentile frame), worst, frames over 50 ms, and the game thread's CPU time per frame (what a frame-rate cap
     -- hides). Compression is left as it is (it changes only textures made from then on). To bench_<time>.txt.
     local BENCH_PHASE, BENCH_SETTLE = 5, 1;
-    local BENCH_FIXES = { 'encoder', 'reuse', 'glare', 'buffers', 'sse', 'net', 'pads', 'events' };
+    local BENCH_FIXES = { 'encoder', 'reuse', 'glare', 'buffers', 'sse', 'skin', 'net', 'pads', 'events' };
     function bench.set(on)
         for _, k in ipairs(bench.keep) do act[k](on, true); end   -- (not remembered: only for the benchmark)
         bench.on = on; bench.t0 = now(); bench.c0 = nil;
@@ -596,6 +601,8 @@ function X.new(host, N)
         local n = N.net_stats(4);
         local x = N.sse_stats(2);
         say(('SSE skinning: %s%s'):format(onoff(x[0]), x[0] == 1 and (x[1] == 0 and ', the game had not found SSE, an AMD CPU' or ', the game had found it too') or ''));
+        local k = N.skin_stats(5);
+        say(('skinned vertices: %s, %d characters, %d vertices in %.0f ms, %d the game\'s way'):format(onoff(k[0]), k[1], k[2], k[3], k[4]));
         local p = N.pads_stats(4);
         say(('gamepad search: %s, %d searches made, %d passed as nothing came or went, %d device changes'):format(onoff(p[0]), p[1], p[2], p[3]));
         say(('network numbers: %s, %d calls answered from a copy, %d asked of Windows, %d refreshes'):format(onoff(n[0]), n[1], n[2], n[3]));
@@ -753,6 +760,7 @@ function X.new(host, N)
         try('buffers', true);
         try('net', true);
         try('sse', true);
+        try('skin', true);
         try('pads', true);
         if (host.name == 'ashita') then try('events', true); else act.events(true); end   -- (Windower: stepped aside, said in status)
         if (c.reuse) then try('reuse', true); else st.reuse = false; end
@@ -787,6 +795,7 @@ function X.new(host, N)
         N.vb(false);
         N.net(false);
         N.sse(false);
+        N.skin(false);
         N.pads(false);
         N.events(false);
         N.uninstall();   -- the DLL stays loaded (pinned), so this is safe even if it fails
@@ -816,7 +825,7 @@ function X.new(host, N)
     -- `/xp off`: every fix off (the game as without xiperf: its own encoder, compression, its waits), the stall log
     -- too; what is remembered is not changed. `/xp on` puts back what was on before (or every fix, after a reload).
     local all_was = nil;
-    local ALL_GAME_WAY = { encoder = false, compression = true, reuse = false, blocks = false, glare = false, buffers = false, sse = false, net = false, pads = false, events = false };
+    local ALL_GAME_WAY = { encoder = false, compression = true, reuse = false, blocks = false, glare = false, buffers = false, sse = false, skin = false, net = false, pads = false, events = false };
     function act.all(on)
         if (bench.running or at.running) then return 'Stop the benchmark or the addon test first.'; end
         cancel_retry();
