@@ -122,7 +122,7 @@ fi
 if [ $wrap = 1 ]; then cat "$out/wrappers.log"; grep -q "^wrappers: all passed" "$out/wrappers.log" || bad=1; fi
 if command -v luajit >/dev/null; then
     cat "$out/lua.log"
-    [ "$(grep -c ', 0 failed' "$out/lua.log")" = 3 ] && grep -q 'plain Lua 5.1' "$out/lua.log" || bad=1
+    [ "$(grep -c ', 0 failed' "$out/lua.log")" = 3 ] && grep -q 'plain Lua 5.1' "$out/lua.log" && grep -q 'xireport: all checks pass' "$out/lua.log" || bad=1
 else
     echo "no luajit: the Lua tests skipped"
 fi

@@ -1,0 +1,3 @@
+- `/xp sample 5` logs frames over 5 ms, as it says (it logged over 50).
+- Unticking a switch in the settings window while loading still waits to retry it no longer switches it back on.
+- `/xp profile` no longer writes past its glare numbers when it writes its report.
