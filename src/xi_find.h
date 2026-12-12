@@ -12,7 +12,7 @@
  *   xi_device(image)               the game's IDirect3DDevice8: the game keeps its graphics object in a global, the device
  *                                  at +0x0C in it. The global is found by the game's own code that reads it (two known
  *                                  sites, the second if the first moved). NULL before the game has made it, or when what
- *                                  is there is not a device (its vtable not in a loaded module's code). image: FFXiMain.dll
+ *                                  is there is not a device (its vtable's entries not in code). image: FFXiMain.dll
  *                                  (NULL for the loaded one); the global is looked for once per image.
  *
  * Use the byte "?" only for the bytes that change with where the code sits (absolute addresses, calls out of the
@@ -109,10 +109,12 @@ static const char *const XI_DEVICE_SITES[] = {
     "a1 ? ? ? ? 6a 00 6a 00 8b 40 0c 50 8b 08 ff 91 f4 00 00 00 5e 81 c4 94 00 00 00 c3",
     "a1 ? ? ? ? 6a 00 6a 00 8b 40 0c 50 8b 08 ff 91 f4 00 00 00 83",
 };
-/* code of a loaded module: what a vtable entry must point into */
-XI_STATIC int xi_in_module_code(const void *p) {
+/* code: what a vtable entry must point into. A loaded module's, or code made at run time: VanaCore's own Direct3D 8
+ * (renderer d3d11 or d3d12) gives the game a device whose methods are in no module (VanaCore 0.9.49-0.9.51), and the
+ * Windower builds, which have only this finder, found no device there. Executable and committed is the test. */
+XI_STATIC int xi_in_code(const void *p) {
     MEMORY_BASIC_INFORMATION mi;
-    if (!p || !VirtualQuery(p, &mi, sizeof mi) || mi.State != MEM_COMMIT || mi.Type != MEM_IMAGE) return 0;
+    if (!p || !VirtualQuery(p, &mi, sizeof mi) || mi.State != MEM_COMMIT) return 0;
     return (mi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
 }
 /* the global holding the graphics object, in the image (the game's code that reads it), or NULL */
@@ -124,7 +126,7 @@ XI_STATIC void **xi_device_holder(uint8_t *image) {
     return NULL;
 }
 /* the device behind that global, checked (IDirect3DDevice8's 97 entries readable, the first, one in the middle and the
- * last in a module's code); NULL if none */
+ * last in code); NULL if none */
 XI_STATIC void *xi_device_at(void **holder) {
     if (!holder || IsBadReadPtr(holder, 4)) return NULL;
     uint8_t *gfx = (uint8_t *)*holder;
@@ -132,7 +134,7 @@ XI_STATIC void *xi_device_at(void **holder) {
     void **dev = *(void ***)(gfx + 0x0C);
     if (!dev || IsBadReadPtr(dev, 4)) return NULL;
     void **vt = (void **)*dev;
-    if (!vt || IsBadReadPtr(vt, 97 * sizeof(void *)) || !xi_in_module_code(vt[0]) || !xi_in_module_code(vt[61]) || !xi_in_module_code(vt[96])) return NULL;
+    if (!vt || IsBadReadPtr(vt, 97 * sizeof(void *)) || !xi_in_code(vt[0]) || !xi_in_code(vt[61]) || !xi_in_code(vt[96])) return NULL;
     return dev;
 }
 XI_STATIC void *xi_device(uint8_t *image) {
