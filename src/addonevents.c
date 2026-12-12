@@ -5,8 +5,8 @@
 // each one loaded, builds the event's name as a std::string ("d3d_dp", "d3d_dip", "d3d_dpup", "d3d_dipup"), looks it
 // up in that addon's events by its FNV-1a hash and frees the string, even when no addon has registered that event.
 // With 18 addons that was about 43,000 lookups a frame in Al Zahbi (counted at the lookup, the test server,
-// 2026-12-12), about 3.4 ms of the game's thread at 144 fps: with every addon unloaded the thread was 49% busy, with
-// them 99% (xiperf's profile). None of the addons in use registered a per-draw event.
+// 2026-12-12). Skipping them freed about 2 ms of the game's thread a frame at 144 fps (its thread 98% busy without,
+// 70% with) and 2.4 ms with 100 NPCs around (xiperf's profile). None of the addons in use registered a per-draw event.
 //
 // So those four slots of the plugin's vtable go to xiperf, which asks Ashita's own handler only while some loaded
 // addon has a handler for that event, and otherwise answers as Ashita does when none has one (not blocked). Whether

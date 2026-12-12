@@ -95,7 +95,7 @@ local function draw_settings(imgui, env)
         'The Network window\'s numbers from a copy refreshed twice a second. Asking Windows each time can take milliseconds.');
     head(imgui, 'Ashita');
     switch(imgui, env, 'events', 'Addon draw events',
-        'Ashita\'s addons asked about each draw only while one of them has a handler for it. Ashita looks every draw up in every addon: with 18 addons, about 3 ms a frame.');
+        'Ashita\'s addons asked about each draw only while one of them has a handler for it. Ashita looks every draw up in every addon: with 17 addons, about 2 ms a frame.');
     head(imgui, 'Stall log');
     local c = cell('sampler', false);
     c[1] = env.st.sampler == true;
