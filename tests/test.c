@@ -981,6 +981,16 @@ static BOOL WINAPI SwallowPriority(HANDLE h, DWORD c) { (void)h; (void)c; return
 int main(int argc, char** argv) {
     setvbuf(stdout, NULL, _IONBF, 0);   // (all of it shown, even if it crashes)
     atexit(CleanTemp);
+    // events: the finder of Ashita's per-draw event slots on an addons.dll mapped as an image (its imports not resolved)
+    if (argc == 4 && !strcmp(argv[1], "events")) {
+        HMODULE x = LoadLibraryA(argv[2]);
+        int (*find)(void*) = x ? (int (*)(void*))GetProcAddress(x, "xiperf_events_find") : NULL;
+        HMODULE a = LoadLibraryExA(argv[3], NULL, DONT_RESOLVE_DLL_REFERENCES);
+        if (!find || !a) { printf("cannot load %s or %s\n", argv[2], argv[3]); return 2; }
+        int ok = find(a);
+        printf("addon events: %s\n%d failed\n", ok ? "its four slots found in Ashita's addons.dll" : "FAIL: not found in Ashita's addons.dll", ok ? 0 : 1);
+        return ok ? 0 : 1;
+    }
     if (argc < 3) { printf("usage: test image.bin xiperf.dll [load address]\n"); return 2; }
     unsigned long want = argc > 3 ? strtoul(argv[3], NULL, 16) : 0x10000000;
     FILE* f = fopen(argv[1], "rb");

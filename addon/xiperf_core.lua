@@ -56,7 +56,7 @@ function X.new(host, N)
     -- Each fix's name in what a player reads (the replies, /xp status, the load's problem line): the settings window's
     -- labels, kept the same as xiperf_ui.lua's.
     local NAME = { encoder = 'Faster texture encoder', compression = 'Texture compression', reuse = 'Reuse textures', blocks = 'State-block guard',
-        glare = 'Light glare', buffers = 'Model buffers', sse = 'SSE skinning', net = 'Network numbers', pads = 'Gamepad search' };
+        glare = 'Light glare', buffers = 'Model buffers', sse = 'SSE skinning', net = 'Network numbers', pads = 'Gamepad search', events = 'Addon draw events' };
     local function lc(s) return s:sub(2, 2):match('%l') and (s:sub(1, 1):lower() .. s:sub(2)) or s; end   -- (mid-sentence; 'SSE' stays)
     local NOT_KNOWN = 'its code was not found in this FFXiMain.dll (a game update changed it); nothing changed.';
     local NOT_KNOWN_SHORT = 'its code isn\'t in this game version';
@@ -191,9 +191,17 @@ function X.new(host, N)
         st.net = on;
         return on and 'Network numbers: on, from a copy.' or 'Network numbers: off, asked of Windows each time.';
     end
+    -- Ashita's addons plugin: its per-draw events looked for only while an addon has a handler (Ashita only)
+    function act.events(on)
+        local r = N.events(on);
+        if (r == -1) then aside.events = true; return nope('events', 'Ashita\'s addons plugin is not in this game (it is Ashita\'s, not Windower\'s); nothing changed.', 'it is for Ashita\'s addons'); end
+        if (r == 0) then return nope('events', 'its code was not found in this Ashita\'s addons plugin (an Ashita update changed it); nothing changed.', 'its code isn\'t in this Ashita version'); end
+        st.events = on;
+        return on and 'Addon draw events: on, given to Ashita\'s addons only while one has a handler.' or 'Addon draw events: off, every draw given to Ashita\'s addons, as Ashita does.';
+    end
     -- `/xiperf report`: each fix's state and what each has done, with the loader's part (on Ashita the suite's
     -- xireport.lua: the versions, the game's build, Windows or Wine, the CPU, which Direct3D 8; no paths or names).
-    local FIXES = { 'encoder', 'compression', 'reuse', 'blocks', 'glare', 'buffers', 'sse', 'net', 'pads' };
+    local FIXES = { 'encoder', 'compression', 'reuse', 'blocks', 'glare', 'buffers', 'sse', 'net', 'pads', 'events' };
     function A.report_lines()
         local s = N.stats(10);
         local lines = {};
@@ -444,7 +452,7 @@ function X.new(host, N)
     -- 99th percentile frame), worst, frames over 50 ms, and the game thread's CPU time per frame (what a frame-rate cap
     -- hides). Compression is left as it is (it changes only textures made from then on). To bench_<time>.txt.
     local BENCH_PHASE, BENCH_SETTLE = 5, 1;
-    local BENCH_FIXES = { 'encoder', 'reuse', 'glare', 'buffers', 'sse', 'net', 'pads' };
+    local BENCH_FIXES = { 'encoder', 'reuse', 'glare', 'buffers', 'sse', 'net', 'pads', 'events' };
     function bench.set(on)
         for _, k in ipairs(bench.keep) do act[k](on, true); end   -- (not remembered: only for the benchmark)
         bench.on = on; bench.t0 = now(); bench.c0 = nil;
@@ -590,6 +598,10 @@ function X.new(host, N)
         local p = N.pads_stats(4);
         say(('gamepad search: %s, %d searches made, %d passed as nothing came or went, %d device changes'):format(onoff(p[0]), p[1], p[2], p[3]));
         say(('network numbers: %s, %d calls answered from a copy, %d asked of Windows, %d refreshes'):format(onoff(n[0]), n[1], n[2], n[3]));
+        if (host.name == 'ashita') then
+            local e = N.events_stats(5);
+            say(('addon draw events: %s, %d draws not given to the addons (none had a handler), %d given, %d checks'):format(onoff(e[0]), e[1], e[2], e[3]));
+        end
         for _, k in ipairs(FIXES) do
             if (known[k] == false) then say(('%s: %s'):format(lc(NAME[k]), aside[k] and 'stepped aside' or 'did not take')); say('  ' .. (why[k] or '?'):gsub('; ', ', '):gsub('%.$', '')); end
         end
@@ -741,6 +753,7 @@ function X.new(host, N)
         try('net', true);
         try('sse', true);
         try('pads', true);
+        if (host.name == 'ashita') then try('events', true); else act.events(true); end   -- (Windower: stepped aside, said in status)
         if (c.reuse) then try('reuse', true); else st.reuse = false; end
         act.priority(c.priority, true);   -- (the remembered priority)
         if (st.priority ~= c.priority) then failed[#failed + 1] = 'CPU priority'; end
@@ -774,6 +787,7 @@ function X.new(host, N)
         N.net(false);
         N.sse(false);
         N.pads(false);
+        N.events(false);
         N.uninstall();   -- the DLL stays loaded (pinned), so this is safe even if it fails
     end
 
@@ -801,7 +815,7 @@ function X.new(host, N)
     -- `/xp off`: every fix off (the game as without xiperf: its own encoder, compression, its waits), the stall log
     -- too; what is remembered is not changed. `/xp on` puts back what was on before (or every fix, after a reload).
     local all_was = nil;
-    local ALL_GAME_WAY = { encoder = false, compression = true, reuse = false, blocks = false, glare = false, buffers = false, sse = false, net = false, pads = false };
+    local ALL_GAME_WAY = { encoder = false, compression = true, reuse = false, blocks = false, glare = false, buffers = false, sse = false, net = false, pads = false, events = false };
     function act.all(on)
         if (bench.running or at.running) then return 'Stop the benchmark or the addon test first.'; end
         cancel_retry();

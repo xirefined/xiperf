@@ -31,7 +31,7 @@ An [Ashita v4](https://www.ashitaxi.com/) and [Windower 4](https://www.windower.
 |---|---|---|
 | Lua tests | `bash tests/run.sh` (needs luajit; WSL on Windows) | anyone |
 | The DLL compiles | `bash build.sh --no-test` (needs gcc-mingw-w64-i686, python3, luajit) | anyone |
-| The DLL and every test it can run: with the game (`XIPERF_GAME` in `local.env`) it checks each fix still finds its code | `bash build.sh` | anyone with the game |
+| The DLL and every test it can run: with the game (`XIPERF_GAME` in `local.env`) it checks each fix still finds its code; with Ashita (`XIPERF_ASHITA`), that the addon draw events fix finds Ashita's | `bash build.sh` | anyone with the game |
 | Everything GitHub runs | `bash tools/ci.sh` | anyone |
 | The version, the change files waiting, this checkout's build | `python tools/xiver.py check` (`pending`, `build`) | anyone |
 

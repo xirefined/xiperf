@@ -69,6 +69,8 @@ int xiperf_sse(void* base, int on);
 void xiperf_sse_stats(double* out);
 int xiperf_pads(void* base, int on);
 void xiperf_pads_stats(double* out);
+int xiperf_events(int on);
+void xiperf_events_stats(double* out);
 int xiperf_net(int on);
 int xiperf_env(char* out, int n);
 void xiperf_net_stats(double* out);
@@ -177,6 +179,7 @@ static int l_priority_held(lua_State* L) { lua_pushinteger(L, xiperf_priority_he
 static int l_priority_hook(lua_State* L) { char b[96] = { 0 }; xiperf_priority_hook(b, sizeof b); lua_pushstring(L, b); return 1; }
 SWITCH(long_frames, xiperf_long_frames())
 SWITCH(profile_busy, xiperf_profile_busy())
+SWITCH(events, xiperf_events(on_arg(L)))   // (Windower has no Ashita addons plugin: -1 at once, nothing posted)
 
 // stats: n numbers (at most 16) into a table indexed from 0
 typedef void (*Stats)(double*);
@@ -191,7 +194,7 @@ static int stats(lua_State* L, Stats f) {
     return 1;
 }
 #define STATS(name) static int l_##name(lua_State* L) { return stats(L, xiperf_##name); }
-STATS(stats) STATS(glare_stats) STATS(texpool_stats) STATS(sbguard_stats) STATS(vb_stats) STATS(sse_stats) STATS(net_stats) STATS(pads_stats)
+STATS(stats) STATS(glare_stats) STATS(texpool_stats) STATS(sbguard_stats) STATS(vb_stats) STATS(sse_stats) STATS(net_stats) STATS(pads_stats) STATS(events_stats)
 
 static int l_sbguard_unseen(lua_State* L) { char b[160] = { 0 }; xiperf_sbguard_unseen(b, sizeof b); lua_pushstring(L, b); return 1; }
 static int l_env(lua_State* L) { char b[1024] = { 0 }; xiperf_env(b, sizeof b); lua_pushstring(L, b); return 1; }
@@ -218,10 +221,10 @@ static int l_draw_distance(lua_State* L) {
 
 static const luaL_Reg FUNCS[] = {
     { "install", l_install }, { "uninstall", l_uninstall }, { "uncompressed", l_uncompressed }, { "glare", l_glare },
-    { "vb", l_vb }, { "sse", l_sse }, { "net", l_net }, { "texpool", l_texpool }, { "sbguard", l_sbguard }, { "pads", l_pads }, { "priority", l_priority }, { "priority_now", l_priority_now }, { "priority_held", l_priority_held }, { "priority_hook", l_priority_hook },
+    { "vb", l_vb }, { "sse", l_sse }, { "net", l_net }, { "texpool", l_texpool }, { "sbguard", l_sbguard }, { "pads", l_pads }, { "events", l_events }, { "priority", l_priority }, { "priority_now", l_priority_now }, { "priority_held", l_priority_held }, { "priority_hook", l_priority_hook },
     { "long_frames", l_long_frames }, { "profile_busy", l_profile_busy },
     { "stats", l_stats }, { "glare_stats", l_glare_stats }, { "texpool_stats", l_texpool_stats }, { "sbguard_stats", l_sbguard_stats },
-    { "vb_stats", l_vb_stats }, { "sse_stats", l_sse_stats }, { "pads_stats", l_pads_stats }, { "net_stats", l_net_stats },
+    { "vb_stats", l_vb_stats }, { "sse_stats", l_sse_stats }, { "pads_stats", l_pads_stats }, { "events_stats", l_events_stats }, { "net_stats", l_net_stats },
     { "sbguard_unseen", l_sbguard_unseen }, { "env", l_env }, { "frame", l_frame },
     { "sampler_start", l_sampler_start }, { "sampler_stop", l_sampler_stop }, { "unload_now", l_unload_now },
     { "profile", l_profile }, { "profile_unhook", l_profile_unhook }, { "thread_ms", l_thread_ms },

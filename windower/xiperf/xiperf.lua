@@ -13,7 +13,7 @@
 *   //xp report                 what a bug report needs, in report.txt in this folder
 *   //xp off | on               every fix off (the game as without xiperf) / back as it was
 *   //xp priority [normal | above | high]   the game's CPU priority (remembered; above normal by default)
-*   //xp encoder | compression | reuse | blocks | glare | buffers | sse | net | pads [on | off]   each fix
+*   //xp encoder | compression | reuse | blocks | glare | buffers | sse | net | pads | events [on | off]   each fix
 *   //xp sample [ms] | off      the stall log (stalls.log)
 *   //xp profile [s]            where the game's time goes, to profile_<time>.txt
 *   //xp bench [s] | stop       the fixes on against off, to bench_<time>.txt

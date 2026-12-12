@@ -96,6 +96,9 @@ if [ $dxvk = 1 ]; then
     DXVK_LOG_LEVEL=none WSLENV=DXVK_LOG_LEVEL "$out/dxvk/test.exe" "$(win "$img")" "$(win "$out/dxvk/xiperf-$ver.dll")" 10000000 glare > "$out/test_glare_dxvk.log" 2>&1 & pids+=($!)
 fi
 [ $wrap = 1 ] && { bash "$here/tools/wrappers.sh" "$img" > "$out/wrappers.log" 2>&1 & pids+=($!); }
+# Ashita's addons plugin (XIPERF_ASHITA, a Windows path): the addon events fix finds its four slots in it
+addons=""; [ -n "$XIPERF_ASHITA" ] && [ $oswin = 1 ] && addons="${XIPERF_ASHITA%\\}\\plugins\\addons.dll"
+[ -n "$addons" ] && { "$out/test.exe" events "$(win "$dll")" "$addons" > "$out/test_events.log" 2>&1 & pids+=($!); }
 if command -v luajit >/dev/null; then (cd "$here" && luajit tests/test_ui.lua && luajit tests/test_addons.lua && luajit tests/test_windower.lua && (cd tests && luajit lua51_check.lua && luajit test_xireport.lua)) > "$out/lua.log" 2>&1 & pids+=($!); fi
 for p in "${pids[@]}"; do wait "$p" || true; done
 
@@ -119,6 +122,8 @@ if [ -n "$img" ]; then
 else
     echo "no unpacked FFXiMain image (XIPERF_IMAGE): the tests on the game's code skipped"
 fi
+if [ -n "$addons" ]; then grep "addon events" "$out/test_events.log" || true; passed "$out/test_events.log" || bad=1
+else echo "no Ashita folder (XIPERF_ASHITA): the addon events finder test skipped"; fi
 if [ $wrap = 1 ]; then cat "$out/wrappers.log"; grep -q "^wrappers: all passed" "$out/wrappers.log" || bad=1; fi
 if command -v luajit >/dev/null; then
     cat "$out/lua.log"

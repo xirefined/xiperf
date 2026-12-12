@@ -93,6 +93,9 @@ local function draw_settings(imgui, env)
         'The gamepad looked for only when a device comes or goes. With the one set in the game settings missing, the game looks for it every 1.5 s: measured on Windower, a hitch of 0.1 to 0.4 s each time; on Ashita, under 17 ms a frame.');
     switch(imgui, env, 'net', 'Network numbers',
         'The Network window\'s numbers from a copy refreshed twice a second. Asking Windows each time can take milliseconds.');
+    head(imgui, 'Ashita');
+    switch(imgui, env, 'events', 'Addon draw events',
+        'Ashita\'s addons asked about each draw only while one of them has a handler for it. Ashita looks every draw up in every addon: with 18 addons, about 3 ms a frame.');
     head(imgui, 'Stall log');
     local c = cell('sampler', false);
     c[1] = env.st.sampler == true;

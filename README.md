@@ -32,6 +32,7 @@ It has been tested on Windows with Ashita and Windower, in a window at 16:9, 4:3
 - Each light's glare check waits for the graphics card. In Al Zahbi that's about 60% of the game's time. xiperf uses a check a few frames old, so a glare shows about 4 frames late. How much that gains depends on your Direct3D 8: most with DXVK ([Which Direct3D 8](#which-direct3d-8)).
 - On AMD processors the game moves characters with slower code than on Intel. xiperf gives AMD the faster code.
 - With the gamepad set in the game's settings unplugged, the game looks for it about every 1.5 s, a hitch each time. xiperf looks only when a device is plugged in or out (Windows 8 or later).
+- On Ashita, every draw call is looked up in every loaded addon, even when none of them wants it: about 43,000 lookups a frame with 18 addons. xiperf skips them while no addon has a handler. With 100 people around that took the frame from 16.3 to 13.9 ms (60 to 71 FPS).
 - At Windows' normal priority the game waits behind other busy programs. xiperf runs it at above normal.
 - Reading the Network window's numbers makes the game wait on Windows. xiperf reads them from a copy.
 - With DXVK the game could crash on a zone change, rarely, using graphics memory it had freed. On Ashita, xiperf keeps that memory until the game is done with it.
