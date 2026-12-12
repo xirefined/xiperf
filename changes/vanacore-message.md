@@ -1,0 +1,1 @@
+- Under VanaCore, a fix whose code VanaCore has already changed (for example the faster texture encoder, and on its `renderer=d3d8` the light glare and model buffers fixes) now says "VanaCore changes this code here" and counts as off on purpose, instead of "Not working" and blaming a game update.

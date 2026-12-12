@@ -60,11 +60,21 @@ function X.new(host, N)
     local function lc(s) return s:sub(2, 2):match('%l') and (s:sub(1, 1):lower() .. s:sub(2)) or s; end   -- (mid-sentence; 'SSE' stays)
     local NOT_KNOWN = 'its code was not found in this FFXiMain.dll (a game update changed it); nothing changed.';
     local NOT_KNOWN_SHORT = 'its code isn\'t in this game version';
+    -- (VanaCore loaded in the game: it changes the game's code in some of the places xiperf looks, for fixes of its own
+    -- (its dxvk.fixes on renderer=d3d8, its texture path), so a fix's code not found there is VanaCore's doing, not a
+    -- game update's: said so, and the fix counted as off on purpose, not as a fault)
+    local VANACORE = 'its code isn\'t as this game version has it, and VanaCore, loaded in this game, changes the game\'s code there (perhaps doing the same itself); nothing changed.';
+    local VANACORE_SHORT = 'VanaCore changes this code here';
     -- a fix that did not take: the reason kept for the report and status, and the reply: one line, what and why
     local function nope(key, msg, short)
         known[key] = false; why[key] = msg; why_short[key] = short or NOT_KNOWN_SHORT;
         if (host.note) then host.note(key .. ': ' .. msg); end
         return ('Couldn\'t switch %s: %s.'):format(lc(NAME[key]), why_short[key]);
+    end
+    -- a fix whose code was not found: under VanaCore, VanaCore's doing; else a game update's
+    local function not_found(key)
+        if (N.vanacore ~= nil and N.vanacore() == 1) then aside[key] = true; return nope(key, VANACORE, VANACORE_SHORT); end
+        return nope(key, NOT_KNOWN);
     end
     -- A number a command was given, as a whole number within lo..hi: the default when none was given; nil and what to
     -- say when it is not a number (what the command takes: what, e.g. '/xp sample', and or_word, the word it takes
@@ -90,7 +100,7 @@ function X.new(host, N)
     A.act, A.at, A.bench = act, at, bench;
     function act.encoder(on)
         local r = on and N.install() or N.uninstall();
-        if (on and r == 0) then return nope('encoder', NOT_KNOWN); end
+        if (on and r == 0) then return not_found('encoder'); end
         if (r ~= 1) then return on and 'Couldn\'t switch the faster texture encoder on: the game was using it. Try again.' or 'Couldn\'t switch the faster texture encoder off. Try again.'; end
         st.encoder = on;
         return on and 'Faster texture encoder: on.' or 'Faster texture encoder: off, the game\'s own.';
@@ -99,7 +109,7 @@ function X.new(host, N)
     local function not_yet(key) return ('Couldn\'t switch %s yet: the game isn\'t ready. Try again in a moment.'):format(lc(NAME[key])); end
     function act.compression(on, nosave)   -- (nosave: /xp off, which does not change what is remembered)
         local r = N.uncompressed(not on);
-        if (r == 0) then return nope('compression', NOT_KNOWN); end
+        if (r == 0) then return not_found('compression'); end
         if (r ~= 1) then return 'Couldn\'t switch texture compression. Try again.'; end
         st.compression = on;
         if (nosave) then return ''; end
@@ -161,12 +171,12 @@ function X.new(host, N)
             return nope('glare', 'the game draws through a renderer\'s own Direct3D 8 here (as VanaCore\'s D3D11 and D3D12), which handles the lights its own way: the fix would only slow it; it stays off.',
                 'the game draws through a renderer\'s own Direct3D 8 here, where it would only slow the game');
         end
-        if (r ~= 1) then return nope('glare', NOT_KNOWN); end
+        if (r ~= 1) then return not_found('glare'); end
         st.glare = on;
         return on and 'Light glare: on, read without waiting.' or 'Light glare: off, read the game\'s way.';
     end
     function act.buffers(on)
-        if (N.vb(on) ~= 1) then return nope('buffers', NOT_KNOWN); end
+        if (N.vb(on) ~= 1) then return not_found('buffers'); end
         st.buffers = on;
         return on and 'Model buffers: on, made without waiting.' or 'Model buffers: off, made the game\'s way.';
     end
@@ -174,7 +184,7 @@ function X.new(host, N)
         local r = N.sse(on);
         not_ready.sse = r == -2 or nil;
         if (r == -2) then return not_yet('sse'); end
-        if (r == 0) then return nope('sse', NOT_KNOWN); end
+        if (r == 0) then return not_found('sse'); end
         if (r == -1) then return nope('sse', 'This CPU has no SSE; nothing changed.', 'this CPU has no SSE'); end
         st.sse = on;
         return on and 'SSE skinning: on.' or 'SSE skinning: off, the game\'s x87 code.';
@@ -186,13 +196,13 @@ function X.new(host, N)
             return nope('skin', 'the game draws through a renderer\'s own Direct3D 8 here (as VanaCore\'s D3D11 and D3D12), whose buffers are ordinary memory already: the copy would only slow it; it stays off.',
                 'the game draws through a renderer\'s own Direct3D 8 here, where it would only slow the game');
         end
-        if (r ~= 1) then return nope('skin', NOT_KNOWN); end
+        if (r ~= 1) then return not_found('skin'); end
         st.skin = on;
         return on and 'Skinned vertices: on, made in ordinary memory, then copied in one pass.' or 'Skinned vertices: off, written straight into the game\'s buffers.';
     end
     function act.pads(on)
         local r = N.pads(on);
-        if (r == 0) then return nope('pads', NOT_KNOWN); end
+        if (r == 0) then return not_found('pads'); end
         if (r == -1) then return nope('pads', 'this Windows has no device notifications (Windows 8 and later have them); nothing changed.', 'it needs Windows 8 or later'); end
         st.pads = on;
         return on and 'Gamepad search: on, only when a device comes or goes.' or 'Gamepad search: off, every 1.5 s while missing, as the game does.';

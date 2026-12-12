@@ -42,6 +42,7 @@ ffi.cdef[[
     int xiperf_skin(void* base, int on);
     void xiperf_skin_stats(double* out);
     int xiperf_events(int on);
+    int xiperf_vanacore(void);
     void xiperf_events_stats(double* out);
     int xiperf_net(int on);
     int xiperf_env(char* out, int n);
@@ -73,6 +74,7 @@ function M.load(path)
     function N.sse(on) return lib.xiperf_sse(nil, b(on)); end
     function N.pads(on) return lib.xiperf_pads(nil, b(on)); end
     function N.events(on) return lib.xiperf_events(b(on)); end
+    function N.vanacore() return lib.xiperf_vanacore(); end
     function N.skin(on) return lib.xiperf_skin(nil, b(on)); end
     function N.net(on) return lib.xiperf_net(b(on)); end
     function N.texpool(on) return lib.xiperf_texpool(on and device() or nil, b(on)); end

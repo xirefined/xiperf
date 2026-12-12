@@ -317,6 +317,15 @@ said = {}; cmd('/xp status all');
 local sa = false; for _, l in ipairs(said) do if (l == 'light glare: stepped aside') then sa = true; end end
 check(sa, '/xp status all: the glare fix stepped aside: ' .. table.concat(said, ' | '));
 libfake.xiperf_glare = realglare;
+-- under VanaCore, a fix whose code isn't found is VanaCore's doing (it patches some of the same places): said so, and
+-- off on purpose, not "Not working"
+libfake.xiperf_vanacore = function () return 1; end
+said = {}; cmd('/xp pads on');
+check(said[#said] == 'Couldn\'t switch gamepad search: VanaCore changes this code here.', '/xp pads on under VanaCore: VanaCore said, not a game update: ' .. tostring(said[#said]));
+said = {}; cmd('/xp status');
+local offvc = false; for _, l in ipairs(said) do if (l == 'Off here: gamepad search. VanaCore changes this code here.') then offvc = true; end end
+check(offvc, '/xp status under VanaCore: off here, not a fault: ' .. table.concat(said, ' | '));
+libfake.xiperf_vanacore = nil;
 -- the DLL not loaded: there but refused (an antivirus), or missing (not extracted), each said so a player can act
 local realload = package.loaded.ffi.load;
 package.loaded.ffi.load = function () error('access denied'); end

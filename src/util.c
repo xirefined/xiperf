@@ -24,6 +24,9 @@ int xp_unpatch(void* at, const void* orig, const void* mine, int n) {
     return xp_write(at, orig, n);
 }
 
+// 1 while VanaCore is loaded in the game (its core DLL): it changes the game's code in places xiperf looks too
+__declspec(dllexport) int xiperf_vanacore(void) { return GetModuleHandleA("VanaCore.Core.dll") != NULL; }
+
 int xp_looks_like_return(uint32_t v) {
     const uint8_t* c = (const uint8_t*)(uintptr_t)v;
     if (v < 0x10000 || IsBadReadPtr(c - 7, 7)) return 0;

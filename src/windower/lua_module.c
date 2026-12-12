@@ -70,6 +70,7 @@ void xiperf_sse_stats(double* out);
 int xiperf_pads(void* base, int on);
 void xiperf_pads_stats(double* out);
 int xiperf_events(int on);
+int xiperf_vanacore(void);
 int xiperf_skin(void* base, int on);
 void xiperf_skin_stats(double* out);
 void xiperf_events_stats(double* out);
@@ -182,6 +183,7 @@ static int l_priority_now(lua_State* L) { lua_pushinteger(L, xiperf_priority_now
 static int l_priority_held(lua_State* L) { lua_pushinteger(L, xiperf_priority_held()); return 1; }
 static int l_priority_hook(lua_State* L) { char b[96] = { 0 }; xiperf_priority_hook(b, sizeof b); lua_pushstring(L, b); return 1; }
 SWITCH(long_frames, xiperf_long_frames())
+SWITCH(vanacore, xiperf_vanacore())
 SWITCH(profile_busy, xiperf_profile_busy())
 SWITCH(events, xiperf_events(on_arg(L)))   // (Windower has no Ashita addons plugin: -1 at once, nothing posted)
 
@@ -225,7 +227,7 @@ static int l_draw_distance(lua_State* L) {
 
 static const luaL_Reg FUNCS[] = {
     { "install", l_install }, { "uninstall", l_uninstall }, { "uncompressed", l_uncompressed }, { "glare", l_glare },
-    { "vb", l_vb }, { "sse", l_sse }, { "net", l_net }, { "texpool", l_texpool }, { "sbguard", l_sbguard }, { "pads", l_pads }, { "skin", l_skin }, { "events", l_events }, { "priority", l_priority }, { "priority_now", l_priority_now }, { "priority_held", l_priority_held }, { "priority_hook", l_priority_hook },
+    { "vb", l_vb }, { "sse", l_sse }, { "net", l_net }, { "texpool", l_texpool }, { "sbguard", l_sbguard }, { "pads", l_pads }, { "skin", l_skin }, { "events", l_events }, { "vanacore", l_vanacore }, { "priority", l_priority }, { "priority_now", l_priority_now }, { "priority_held", l_priority_held }, { "priority_hook", l_priority_hook },
     { "long_frames", l_long_frames }, { "profile_busy", l_profile_busy },
     { "stats", l_stats }, { "glare_stats", l_glare_stats }, { "texpool_stats", l_texpool_stats }, { "sbguard_stats", l_sbguard_stats },
     { "vb_stats", l_vb_stats }, { "sse_stats", l_sse_stats }, { "pads_stats", l_pads_stats }, { "events_stats", l_events_stats }, { "skin_stats", l_skin_stats }, { "net_stats", l_net_stats },
