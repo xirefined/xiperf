@@ -20,70 +20,51 @@
 
 <!-- screenshots: the maintainer adds them here (taken by hand; none generated) -->
 
-FFXI does most of its work on one thread, which often stops to wait for textures, the graphics card or Windows.
-xiperf takes those waits out, changing the game's code in memory, never a file. `/xp bench` compares its fixes
-on and off on your PC.
+FFXI does most of its work on one thread, which often stops to wait for textures, the graphics card or Windows. xiperf takes those waits out, changing the game's code in memory, never a file. `/xp bench` compares its fixes on and off on your PC.
 
-It has been tested on Windows with Ashita and Windower, in a window at 16:9, 4:3 and 21:9. Its graphics fixes
-are also tested on the game's Direct3D 8, DXVK, d3d8to9 and dgVoodoo2. Not tested yet:
-exclusive full screen, Linux and Wine.
+It has been tested on Windows with Ashita and Windower, in a window at 16:9, 4:3 and 21:9. Its graphics fixes are also tested on the game's Direct3D 8, DXVK, d3d8to9 and dgVoodoo2. Not tested yet: exclusive full screen, Linux and Wine.
 
 ## What you get
 
-- The game compresses each texture as it loads. xiperf leaves them uncompressed, so textures are sharper and zoning
-  freezes shorter, 127-129 ms in place of 322-355 ms in Port Bastok. They take 4 times the memory.
+- The game compresses each texture as it loads. xiperf leaves them uncompressed, so textures are sharper and zoning freezes shorter, 127-129 ms in place of 322-355 ms in Port Bastok. They take 4 times the memory.
 - New textures for models and gear cause hitches. xiperf reuses ones the game let go of.
 - The game waits for the graphics card before filling a model's buffer. xiperf gives it fresh memory.
-- Each light's glare check waits for the graphics card. In Al Zahbi that's about 60% of the game's time. xiperf uses
-  a check a few frames old, so a glare shows about 4 frames late.
+- Each light's glare check waits for the graphics card. In Al Zahbi that's about 60% of the game's time. xiperf uses a check a few frames old, so a glare shows about 4 frames late.
 - On AMD processors the game moves characters with slower code than on Intel. xiperf gives AMD the faster code.
-- With the gamepad set in the game's settings unplugged, the game looks for it about every 1.5 s, a hitch each time.
-  xiperf looks only when a device is plugged in or out (Windows 8 or later).
+- With the gamepad set in the game's settings unplugged, the game looks for it about every 1.5 s, a hitch each time. xiperf looks only when a device is plugged in or out (Windows 8 or later).
 - At Windows' normal priority the game waits behind other busy programs. xiperf runs it at above normal.
 - Reading the Network window's numbers makes the game wait on Windows. xiperf reads them from a copy.
-- With DXVK the game could crash on a zone change, rarely, using graphics memory it had freed. On Ashita, xiperf
-  keeps that memory until the game is done with it.
+- With DXVK the game could crash on a zone change, rarely, using graphics memory it had freed. On Ashita, xiperf keeps that memory until the game is done with it.
 
 ## Requirements
 
 - [Ashita v4](https://www.ashitaxi.com/) or [Windower 4](https://www.windower.net/).
-- Not needed with [VanaCore](https://github.com/CatsAndBoats/VanaCore) 0.9.49 or later, which has these fixes built in.
-  xiperf is for Ashita and Windower without VanaCore.
-- Like every addon that changes the game, it's outside Square Enix's terms of service: use it at your own risk.
-  Private servers have their own rules for addons, so check yours first.
+- Not needed with [VanaCore](https://github.com/CatsAndBoats/VanaCore) 0.9.49 or later, which has these fixes built in. xiperf is for Ashita and Windower without VanaCore.
+- Like every addon that changes the game, it's outside Square Enix's terms of service: use it at your own risk. Private servers have their own rules for addons, so check yours first.
 
 ## Install
 
 ### Ashita
 
-1. Download `xiperf-<version>.zip` from [Releases](https://github.com/xirefined/xiperf/releases). Take the zip under
-   Assets, not the green Code button.
-2. Extract it into your Ashita folder, the one with `ashita-cli.exe` in it (on HorizonXI: `HorizonXI\Game`). The files
-   land in `addons\xiperf`.
-3. Add `/addon load xiperf` to your Ashita script, so it loads every time. That's the `.txt` file in Ashita's `scripts`
-   folder that your launcher profile runs (often `default.txt`). If the game is already running, also type
-   `/addon load xiperf`.
-4. Check it works: `/xp status` says the version and **"On: every fix"** (or which fixes are off). If nothing happens, see
-   [Troubleshooting](#troubleshooting).
+1. Download `xiperf-<version>.zip` from [Releases](https://github.com/xirefined/xiperf/releases). Take the zip under Assets, not the green Code button.
+2. Extract it into your Ashita folder, the one with `ashita-cli.exe` in it (on HorizonXI: `HorizonXI\Game`). The files land in `addons\xiperf`.
+3. Add `/addon load xiperf` to your Ashita script, so it loads every time. That's the `.txt` file in Ashita's `scripts` folder that your launcher profile runs (often `default.txt`). If the game is already running, also type `/addon load xiperf`.
+4. Check it works: `/xp status` says the version and **"On: every fix"** (or which fixes are off). If nothing happens, see [Troubleshooting](#troubleshooting).
 
 ### Windower
 
 1. Download `xiperf-<version>-windower.zip` from [Releases](https://github.com/xirefined/xiperf/releases).
 2. Extract it into your Windower folder, the one with `Windower.exe` in it. The files land in `addons\xiperf`.
-3. Add `lua load xiperf` to `Windower\scripts\init.txt`, so it loads every time. If the game is already running, also
-   type `//lua load xiperf`.
-4. Check it works: `//xp status` says the version and **"On: every fix"** (or which fixes are off). If nothing happens, see
-   [Troubleshooting](#troubleshooting).
+3. Add `lua load xiperf` to `Windower\scripts\init.txt`, so it loads every time. If the game is already running, also type `//lua load xiperf`.
+4. Check it works: `//xp status` says the version and **"On: every fix"** (or which fixes are off). If nothing happens, see [Troubleshooting](#troubleshooting).
 
 ## Update
 
 1. Download the new zip.
 2. Extract it where you extracted the first one, over the old files.
-3. If the game is running, type `/addon reload xiperf` (Windower: `//lua reload xiperf`). Otherwise the new version
-   loads the next time you start the game.
+3. If the game is running, type `/addon reload xiperf` (Windower: `//lua reload xiperf`). Otherwise the new version loads the next time you start the game.
 
-Your settings are kept. On Ashita, xiperf tells you in the chat log when a newer release is out. It checks GitHub at
-most once a day and reads only the version number. `/xp update off` turns the check off. Windower has no update check.
+Your settings are kept. On Ashita, xiperf tells you in the chat log when a newer release is out. It checks GitHub at most once a day and reads only the version number. `/xp update off` turns the check off. Windower has no update check.
 
 ## Commands
 
@@ -99,17 +80,13 @@ Type `/xiperf` or `/xp` on Ashita, `//xiperf` or `//xp` on Windower.
 | `/xp bench` | Compares the game with the fixes on and off, for a minute |
 | `/xp report` | Makes a bug report (see [Troubleshooting](#troubleshooting)) |
 
-Windower has no settings window. There, `//xp` alone says the status, `//xp help` lists the main commands, and each
-fix has its own (`//xp glare off`). Every
-command is in [docs/commands.md](docs/commands.md).
+Windower has no settings window. There, `//xp` alone says the status, `//xp help` lists the main commands, and each fix has its own (`//xp glare off`). Every command is in [docs/commands.md](docs/commands.md).
 
 ## Settings
 
-xiperf keeps four settings in `addons\xiperf\xiperf.cfg`: texture compression (off by default), texture reuse (on),
-the crash guard (on) and the CPU priority (above normal). The other fixes are on each time it loads.
+xiperf keeps four settings in `addons\xiperf\xiperf.cfg`: texture compression (off by default), texture reuse (on), the crash guard (on) and the CPU priority (above normal). The other fixes are on each time it loads.
 
-The settings window (`/xp`, Ashita only) has every fix with a short explanation, the CPU priority, a live frame-rate
-readout, the benchmark and a profile.
+The settings window (`/xp`, Ashita only) has every fix with a short explanation, the CPU priority, a live frame-rate readout, the benchmark and a profile.
 
 ## Works with
 
@@ -144,14 +121,10 @@ lua load xikeys
 
 With other addons:
 
-- TrueFPS (Ashita) sets the frame rate and keeps the game at normal speed. xiperf's fixes work inside each frame, so
-  the two work together.
-- LimitBreak (Ashita) raises the game's memory for HD texture packs when the game starts. xiperf doesn't touch that,
-  but the two haven't been tested together yet.
+- TrueFPS (Ashita) sets the frame rate and keeps the game at normal speed. xiperf's fixes work inside each frame, so the two work together.
+- LimitBreak (Ashita) raises the game's memory for HD texture packs when the game starts. xiperf doesn't touch that, but the two haven't been tested together yet.
 - MipmapFix (Windower) works on textures too. If anything looks wrong with both on, report it.
-- VanaCore 0.9.49 or later makes the same fixes itself. On VanaCore 0.9.50, xiperf gained nothing on any of its
-  renderers and cost 1 to 4% on some, so leave it out there. With VanaCore 0.9.46 or earlier, xiperf still helps on
-  DXVK.
+- VanaCore 0.9.49 or later makes the same fixes itself. On VanaCore 0.9.50, xiperf gained nothing on any of its renderers and cost 1 to 4% on some, so leave it out there. With VanaCore 0.9.46 or earlier, xiperf still helps on DXVK.
 - FrameFix, PacketFlow and drawcull haven't been tested with xiperf.
 
 ## Troubleshooting
@@ -164,9 +137,7 @@ With other addons:
 | **"Not working: light glare"** (or another fix) after a game update | `/xp status` says why. That fix stays off, and the game runs as it would without it, until a new xiperf release. Report it. |
 | The game runs out of memory in crowded areas, or `/xp status` says **"Memory nearly full"** | Turn texture compression on: `/xp compression on`. |
 
-To report a problem, type `/xp report` and open a [new issue](https://github.com/xirefined/xiperf/issues/new/choose).
-On Ashita the report is on your clipboard, so paste it in. On Windower, attach `addons\xiperf\report.txt`. The report
-holds the versions, your graphics setup and each fix's state, and no paths or names.
+To report a problem, type `/xp report` and open a [new issue](https://github.com/xirefined/xiperf/issues/new/choose). On Ashita the report is on your clipboard, so paste it in. On Windower, attach `addons\xiperf\report.txt`. The report holds the versions, your graphics setup and each fix's state, and no paths or names.
 
 ## Uninstall
 
@@ -183,16 +154,12 @@ git checkout v<version>
 bash release.sh             # builds and tests, packs build/release/xiperf-<version>.zip and -windower.zip
 ```
 
-`bash build.sh --no-test` builds the DLLs alone. `bash tests/run.sh` runs the Lua tests, which need no game. The tests
-on the game's code and on a real Direct3D 8 device need the game: set `XIPERF_GAME` to its folder (a WSL path) in
-`local.env`. Without it they are skipped and say so. More in [TECHNICAL.md](TECHNICAL.md#build-test-install).
+`bash build.sh --no-test` builds the DLLs alone. `bash tests/run.sh` runs the Lua tests, which need no game. The tests on the game's code and on a real Direct3D 8 device need the game: set `XIPERF_GAME` to its folder (a WSL path) in `local.env`. Without it they are skipped and say so. More in [TECHNICAL.md](TECHNICAL.md#build-test-install).
 
 ## Contributing
 
-Bug reports and pull requests go to the [repository](https://github.com/xirefined/xiperf). How to set up and send a
-change is in [CONTRIBUTING.md](https://github.com/xirefined/xiperf/blob/main/CONTRIBUTING.md).
+Bug reports and pull requests go to the [repository](https://github.com/xirefined/xiperf). How to set up and send a change is in [CONTRIBUTING.md](https://github.com/xirefined/xiperf/blob/main/CONTRIBUTING.md).
 
 ## Credits and licence
 
-MIT ([LICENSE](LICENSE)). The code is written with AI (Claude, by Anthropic) and tested in game. No third-party code.
-How it works: [TECHNICAL.md](TECHNICAL.md). Changes: [CHANGELOG.md](CHANGELOG.md).
+MIT ([LICENSE](LICENSE)). The code is written with AI (Claude, by Anthropic) and tested in game. No third-party code. How it works: [TECHNICAL.md](TECHNICAL.md). Changes: [CHANGELOG.md](CHANGELOG.md).

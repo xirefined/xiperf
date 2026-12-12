@@ -1,20 +1,12 @@
 # xiperf: technical details
 
-How each fix works, what was measured while making it, the full command list, and how to build, test and
-release. For installing and using xiperf, see the [README](README.md).
+How each fix works, what was measured while making it, the full command list, and how to build, test and release. For installing and using xiperf, see the [README](README.md).
 
-An Ashita v4 and Windower 4 addon of performance fixes for FFXI (made on FFXiMain.dll 2026-10-05), each a patch to the
-game's own code on its main thread. It shortens the freezes when zones, other players' gear and NPCs load, stops the
-game waiting on the GPU for its light glare (towns full of lamps ran at 40-50 fps), and logs what the game is doing
-during any long frame.
+An Ashita v4 and Windower 4 addon of performance fixes for FFXI (made on FFXiMain.dll 2026-10-05), each a patch to the game's own code on its main thread. It shortens the freezes when zones, other players' gear and NPCs load, stops the game waiting on the GPU for its light glare (towns full of lamps ran at 40-50 fps), and logs what the game is doing during any long frame.
 
-FFXI compresses each texture as it loads, in software, on its main thread. It uses the D3DX8 code it is built with
-(FFXiMain 0x2f2700-0x2f3800): x87 float code with error-diffusion dithering. That code runs inside the
-500-700 ms freezes when loading into Jeuno. xiperf replaces it, and one other slow loader, with faster code of its own.
+FFXI compresses each texture as it loads, in software, on its main thread. It uses the D3DX8 code it is built with (FFXiMain 0x2f2700-0x2f3800): x87 float code with error-diffusion dithering. That code runs inside the 500-700 ms freezes when loading into Jeuno. xiperf replaces it, and one other slow loader, with faster code of its own.
 
-Every fix finds the code it patches by a pattern of that code's bytes, not at a fixed address (see
-[Finding the game's code](#finding-the-games-code)), so it still applies when a game update moves the code. Where the
-pattern is not there, or is there more than once, the fix changes nothing. Addresses in this file are 2026-10-05's.
+Every fix finds the code it patches by a pattern of that code's bytes, not at a fixed address (see [Finding the game's code](#finding-the-games-code)), so it still applies when a game update moves the code. Where the pattern is not there, or is there more than once, the fix changes nothing. Addresses in this file are 2026-10-05's.
 
 ## Map
 
@@ -80,34 +72,19 @@ pattern is not there, or is there more than once, the fix changes nothing. Addre
 
 ### Invariants
 
-**Invariant:** patches to the game's code and hooks into the device's vtables go in and come out on the thread that
-draws, never on the thread a command came on. On Ashita the entry file makes the load and each command at a
-`d3d_present`, and hands the unload to the DLL (`src/later.c`). On Windower the module makes each fix's switch at the
-next `Present` (`src/windower/lua_module.c`, `src/render_call.h`), never on the Lua thread, and the Lua never waits
-for it (Windower's render thread may be waiting for the Lua thread). The frame's own work (the glare read-back, the profile's end, the frame clock)
-is made by xiperf's own `Present` hook on both loaders' thread that draws (Ashita's `d3d_present`; Windower's
-`src/later.c`), so the stall log and the profile sample that thread.
+**Invariant:** patches to the game's code and hooks into the device's vtables go in and come out on the thread that draws, never on the thread a command came on. On Ashita the entry file makes the load and each command at a `d3d_present`, and hands the unload to the DLL (`src/later.c`). On Windower the module makes each fix's switch at the next `Present` (`src/windower/lua_module.c`, `src/render_call.h`), never on the Lua thread, and the Lua never waits for it (Windower's render thread may be waiting for the Lua thread). The frame's own work (the glare read-back, the profile's end, the frame clock) is made by xiperf's own `Present` hook on both loaders' thread that draws (Ashita's `d3d_present`; Windower's `src/later.c`), so the stall log and the profile sample that thread.
 
-**Invariant:** no fix writes at a fixed address. Each finds its code with `xi_find`, and a pattern that is missing or
-found twice leaves the fix off with nothing written. The addresses in this file are 2026-10-05's, for reading only.
+**Invariant:** no fix writes at a fixed address. Each finds its code with `xi_find`, and a pattern that is missing or found twice leaves the fix off with nothing written. The addresses in this file are 2026-10-05's, for reading only.
 
-**Invariant:** a fix that comes out leaves the game's code as it was, byte for byte. `tests/test.c` checks this for
-the encoder, no compression, the glare and the model buffers. It puts back only bytes that are still the ones it wrote
-(`xp_unpatch`): another tool's patch made over the same place since is left as it is.
+**Invariant:** a fix that comes out leaves the game's code as it was, byte for byte. `tests/test.c` checks this for the encoder, no compression, the glare and the model buffers. It puts back only bytes that are still the ones it wrote (`xp_unpatch`): another tool's patch made over the same place since is left as it is.
 
-**Invariant:** texture reuse's `Release` hook never calls into the device. Only the game's own `CreateTexture` calls
-get a texture back; every other caller's goes straight through. The device test checks both.
+**Invariant:** texture reuse's `Release` hook never calls into the device. Only the game's own `CreateTexture` calls get a texture back; every other caller's goes straight through. The device test checks both.
 
-**Invariant:** `addon/xiperf_core.lua` names no loader. It is plain Lua 5.1, and reaches the DLL only through `N` and
-the loader only through its host. `tests/lua51_check.lua` checks the Lua 5.1 part.
+**Invariant:** `addon/xiperf_core.lua` names no loader. It is plain Lua 5.1, and reaches the DLL only through `N` and the loader only through its host. `tests/lua51_check.lua` checks the Lua 5.1 part.
 
-**Invariant:** every build's DLL has its own name (`xiperf-<version>.dll`, `xiperf-<version>-windower.dll`). The game
-keeps a pinned DLL loaded, so a reused name would run the old code. `install.ps1` names it from `tools/xiver.py build`,
-and the addon removes older DLLs when it loads.
+**Invariant:** every build's DLL has its own name (`xiperf-<version>.dll`, `xiperf-<version>-windower.dll`). The game keeps a pinned DLL loaded, so a reused name would run the old code. `install.ps1` names it from `tools/xiver.py build`, and the addon removes older DLLs when it loads.
 
-**Invariant:** the suite's shared files are changed only in xihdui. Its `tools/suite.py sync` copies them here. They
-are `src/xi_find.h`, `src/xi_chain.c`, `addon/xiupdate.lua`, `addon/xireport.lua`, `tests/lua51_check.lua`,
-`tests/test_xireport.lua`, `tools/xiver.py`, `tools/test_xiver.py` and the three workflows.
+**Invariant:** the suite's shared files are changed only in xihdui. Its `tools/suite.py sync` copies them here. They are `src/xi_find.h`, `src/xi_chain.c`, `addon/xiupdate.lua`, `addon/xireport.lua`, `tests/lua51_check.lua`, `tests/test_xireport.lua`, `tools/xiver.py`, `tools/test_xiver.py` and the three workflows.
 
 ## What it does
 
@@ -140,30 +117,19 @@ Each entry gets a `jmp` into xiperf's DLL. The encoder is written for this proje
 - principal-axis endpoints;
 - one least-squares refinement, skipped when the fit is already within about 2 levels per channel;
 - exact-match tables for single-colour blocks;
-- DXT1 transparency exactly as D3DX does it (alpha below 0.5 is transparent: 3-colour mode; an all-transparent
-  block is `0000 FFFF FFFFFFFF`).
+- DXT1 transparency exactly as D3DX does it (alpha below 0.5 is transparent: 3-colour mode; an all-transparent block is `0000 FFFF FFFFFFFF`).
 
 ### No compression
 
-FFXiMain's texture creation (0x39a80) sends most textures to its compressed path: every palette texture that has a
-palette goes there, whatever its category (0x39b5e). That path asks D3DX for a 'DXT3' texture (0x39c68) or a 'DXT1'
-one (0x39cf9). xiperf rewrites those two format constants to the uncompressed path's formats (A8R8G8B8 and
-A1R5G5B5), so D3DX converts straight to plain texels.
+FFXiMain's texture creation (0x39a80) sends most textures to its compressed path: every palette texture that has a palette goes there, whatever its category (0x39b5e). That path asks D3DX for a 'DXT3' texture (0x39c68) or a 'DXT1' one (0x39cf9). xiperf rewrites those two format constants to the uncompressed path's formats (A8R8G8B8 and A1R5G5B5), so D3DX converts straight to plain texels.
 
-It only affects textures created after the switch. FFXI is a 32-bit process (about 4 GB of address space, and
-managed textures keep a system-memory copy), so watch the address-space figure in `/xiperf` in crowded zones. The
-game's `pol.exe` (Square Enix's and Ashita's bootloader copy) is large-address aware, so on 64-bit Windows it has the
-whole 4 GB, not 2 GB; texture reuse keeps nothing past 80% of it.
+It only affects textures created after the switch. FFXI is a 32-bit process (about 4 GB of address space, and managed textures keep a system-memory copy), so watch the address-space figure in `/xiperf` in crowded zones. The game's `pol.exe` (Square Enix's and Ashita's bootloader copy) is large-address aware, so on 64-bit Windows it has the whole 4 GB, not 2 GB; texture reuse keeps nothing past 80% of it.
 
 ### Light glare
 
-FFXiMain's visibility check (0x6c8b0) draws a 16x16 sample of the scene into a render target, copies it into a
-system-memory surface (CopyRects, 0x6c8fd) and locks that straight away (0x6c91c) to count its bright texels: 0 hidden
-to 256 fully visible. The lock waits for the GPU to finish everything queued before it. Al Zahbi has fifty and more
-lights in view: the game's thread spent about 60% of its time in that wait, at 40-50 fps (`/xiperf profile`).
+FFXiMain's visibility check (0x6c8b0) draws a 16x16 sample of the scene into a render target, copies it into a system-memory surface (CopyRects, 0x6c8fd) and locks that straight away (0x6c91c) to count its bright texels: 0 hidden to 256 fully visible. The lock waits for the GPU to finish everything queued before it. Al Zahbi has fifty and more lights in view: the game's thread spent about 60% of its time in that wait, at 40-50 fps (`/xiperf profile`).
 
-Each check has its own object (the game's constructor 0x6c260), so its own surface. It's reached through 0x6c280, from
-six places (names from xi-on-anything's function list for an older build, matched by position):
+Each check has its own object (the game's constructor 0x6c260), so its own surface. It's reached through 0x6c280, from six places (names from xi-on-anything's function list for an older build, matched by position):
 
 | Caller | What the count does |
 |---|---|
@@ -173,8 +139,7 @@ six places (names from xi-on-anything's function list for an older build, matche
 | The character actor's OnDraw (0xcc688) | kept at the actor's +0x9f4; 0: the character isn't drawn |
 | The character actor's OcclusionClip (0xcd011) | nothing calls the code that calls it |
 
-A character is checked every 4th frame (the game's frame counter & 3 against the actor's own phase) and its answer kept
-in between, so the game already acts on answers up to 3 frames old.
+A character is checked every 4th frame (the game's frame counter & 3 against the actor's own phase) and its answer kept in between, so the game already acts on answers up to 3 frames old.
 
 xiperf rewrites the three calls, each keeping its pushes and calling xiperf directly with the same arguments:
 
@@ -184,258 +149,88 @@ xiperf rewrites the three calls, each keeping its pushes and calling xiperf dire
 | 0x6c918 | `mov edx,[edi]; push eax; push edi; call [edx+24h]` (LockRect) | `push eax; push edi; call xiperf_glare_lock` |
 | 0x6c966 | `mov eax,[edi]; push edi; call [eax+28h]` (UnlockRect) | `push edi; call xiperf_glare_unlock` |
 
-The copy goes into a surface of xiperf's own (DXVK only queues it). For the game's surface, xiperf keeps that
-light's sample from 3 frames before in its own memory, and the lock hands the game that memory: the game's surface is
-not touched, so nothing waits.
-xiperf's own surfaces are read 3 frames later, when the GPU is done with them. A glare's brightness
-follows about 4 frames late; nothing else changes. Samples are kept per light: the game's function runs with the
-light's object in ebp, which `xiperf_glare_copy` (a two-instruction stub) notes before the copy. A light seen for the
-first time gets a blank sample (not visible) until its own comes back, so it too appears about 4 frames late instead
-of making the game wait. That's right for the effects: their glare draws without a depth test, so "visible" at once
-could flash it through a wall.
+The copy goes into a surface of xiperf's own (DXVK only queues it). For the game's surface, xiperf keeps that light's sample from 3 frames before in its own memory, and the lock hands the game that memory: the game's surface is not touched, so nothing waits. xiperf's own surfaces are read 3 frames later, when the GPU is done with them. A glare's brightness follows about 4 frames late; nothing else changes. Samples are kept per light: the game's function runs with the light's object in ebp, which `xiperf_glare_copy` (a two-instruction stub) notes before the copy. A light seen for the first time gets a blank sample (not visible) until its own comes back, so it too appears about 4 frames late instead of making the game wait. That's right for the effects: their glare draws without a depth test, so "visible" at once could flash it through a wall.
 
-For a character or a door a blank sample would mean not drawn until its next check, a cadence late. So the calls from
-the character's OnDraw and from the door actor (found by their bytes: `lea ecx,[esi+8f0h]; call ...; cmp eax,ebp; mov
-[esi+9f4h],eax` and `lea ecx,[esi+88ch]; call ...; test eax,eax; je`) are pointed at `xiperf_glare_actor`, which
-notes the check's object (ecx) and jumps on to 0x6c280. A new one of theirs gets a full sample: drawn at once, and
-where a wall is in front, the depth test hides it. After that a character's answer follows about 4 frames late, as a
-glare's does: one coming out from behind a wall is drawn about 4 frames later than the game alone would. A late answer
-moves each change once; it can't make a character flicker (that took another object's sample, which 1.9's samples by
-order gave lamps). Either call not found, or calling something else than the other: that one is left alone and its
-new ones get the blank, as before. `/xp status all` counts the checks and the new ones drawn at once.
+For a character or a door a blank sample would mean not drawn until its next check, a cadence late. So the calls from the character's OnDraw and from the door actor (found by their bytes: `lea ecx,[esi+8f0h]; call ...; cmp eax,ebp; mov [esi+9f4h],eax` and `lea ecx,[esi+88ch]; call ...; test eax,eax; je`) are pointed at `xiperf_glare_actor`, which notes the check's object (ecx) and jumps on to 0x6c280. A new one of theirs gets a full sample: drawn at once, and where a wall is in front, the depth test hides it. After that a character's answer follows about 4 frames late, as a glare's does: one coming out from behind a wall is drawn about 4 frames later than the game alone would. A late answer moves each change once; it can't make a character flicker (that took another object's sample, which 1.9's samples by order gave lamps). Either call not found, or calling something else than the other: that one is left alone and its new ones get the blank, as before. `/xp status all` counts the checks and the new ones drawn at once.
 
 ### Texture reuse
 
-Walking into new areas, the game makes textures as models and gear load (D3DX's CreateTexture) and lets go of
-others. Profiled, the making was half the frames still dropped at 120 fps: 152 textures in 30 s, and 101
-of their 103 ms fell in the slow frames, in batches of 5-11 (3-7.5 ms a frame). Filling them was negligible (7,337
-locks, 9 ms). Nearly all were A8R8G8B8, managed, 6 levels: 128x128, 128x64 and 128x256, about 1 ms each and up to 7
-(DXVK getting fresh memory); 64x64 ones took 0.02 ms.
+Walking into new areas, the game makes textures as models and gear load (D3DX's CreateTexture) and lets go of others. Profiled, the making was half the frames still dropped at 120 fps: 152 textures in 30 s, and 101 of their 103 ms fell in the slow frames, in batches of 5-11 (3-7.5 ms a frame). Filling them was negligible (7,337 locks, 9 ms). Nearly all were A8R8G8B8, managed, 6 levels: 128x128, 128x64 and 128x256, about 1 ms each and up to 7 (DXVK getting fresh memory); 64x64 ones took 0.02 ms.
 
-xiperf hooks the device's CreateTexture and the textures' Release (one vtable entry each; CreateTexture placed by the
-suite's rules, under hooks that are to be called first).
-A texture of a kind it keeps (managed, no usage flags, at least 32x32, at most 512 a side) made through the hook is
-noted; when the game lets go of its last reference to it, xiperf keeps it instead (the game is told 0), at most 48
-of a kind and 48 MB in all with compression on, 24 MB with it off (uncompressed textures are 4x the size, and a
-managed one keeps a copy in system memory too, in a 32-bit process), and nothing at all while the process's address
-space is more than 80% used (what is kept is let go of then). The next CreateTexture of that kind gets it back, its
-level of detail and priority set to 0, after its description is checked again. The game (D3DX) writes every level of a new texture before using it, so
-what it held before never shows. A texture still bound to a texture stage is kept like any other: binding takes
-a reference of the device's own, not one the game sees (the game's last Release says 0 while it is bound, with
-Windows' Direct3D 8 and with DXVK alike), so the pool's reference keeps it alive whatever the device does. DXVK's
-state blocks hold plain pointers, so a block applied after its texture was freed leaves a stage holding freed memory,
-and a GetTexture there can crash the game. So nothing in the Release calls into the
-device, and the test checks it makes no GetTexture call. The Release counts through the texture's own `AddRef`
-(its vtable's now), never a copy taken when the hook went in: that copy could be the state-block guard's hook for a
-kind it later gives to vertex buffers (after `/xp blocks off` and on), and the device test runs that sequence. Off
-(`/xiperf reuse off`), the kept ones are let go of and every call goes straight through.
+xiperf hooks the device's CreateTexture and the textures' Release (one vtable entry each; CreateTexture placed by the suite's rules, under hooks that are to be called first). A texture of a kind it keeps (managed, no usage flags, at least 32x32, at most 512 a side) made through the hook is noted; when the game lets go of its last reference to it, xiperf keeps it instead (the game is told 0), at most 48 of a kind and 48 MB in all with compression on, 24 MB with it off (uncompressed textures are 4x the size, and a managed one keeps a copy in system memory too, in a 32-bit process), and nothing at all while the process's address space is more than 80% used (what is kept is let go of then). The next CreateTexture of that kind gets it back, its level of detail and priority set to 0, after its description is checked again. The game (D3DX) writes every level of a new texture before using it, so what it held before never shows. A texture still bound to a texture stage is kept like any other: binding takes a reference of the device's own, not one the game sees (the game's last Release says 0 while it is bound, with Windows' Direct3D 8 and with DXVK alike), so the pool's reference keeps it alive whatever the device does. DXVK's state blocks hold plain pointers, so a block applied after its texture was freed leaves a stage holding freed memory, and a GetTexture there can crash the game. So nothing in the Release calls into the device, and the test checks it makes no GetTexture call. The Release counts through the texture's own `AddRef` (its vtable's now), never a copy taken when the hook went in: that copy could be the state-block guard's hook for a kind it later gives to vertex buffers (after `/xp blocks off` and on), and the device test runs that sequence. Off (`/xiperf reuse off`), the kept ones are let go of and every call goes straight through.
 
-The pool is trimmed (over its budget, or the address space low) only on the game's own CreateTexture calls, on the
-thread that draws, as everything else in it is: another caller may be on another thread, and the pool has no lock.
-A game call with another device than the one the kept textures were made by (the game made its device again) lets
-all of them go first: a texture is never handed to a device it was not made by.
+The pool is trimmed (over its budget, or the address space low) only on the game's own CreateTexture calls, on the thread that draws, as everything else in it is: another caller may be on another thread, and the pool has no lock. A game call with another device than the one the kept textures were made by (the game made its device again) lets all of them go first: a texture is never handed to a device it was not made by.
 
-Only the game's own textures are kept and handed back. The hooked CreateTexture is the device's, so every
-caller in the process goes through it: Ashita's fonts and primitives, and other addons (xihdui, ximap), which may not
-write every level of a new texture as D3DX does. A texture is handed back, or noted to be kept, only when the call
-came from FFXiMain.dll's code. The game's calls reach the hook through Ashita's device (Ashita.dll passes them on to
-the real one), and maybe through other hooks above xiperf's (its own profile's, or a DLL of the chain protocol below).
-So when the call's return address is in such code, xiperf looks up the stack for the call that reached it: a return
-address after a call instruction with all six of the request's arguments (size, levels, usage, format, pool) above
-it, as a hook passing the call on gives them. Any other caller's call goes straight through (`/xiperf status all` counts
-them: "not the game's"). The device test checks this with a stand-in `Ashita.dll` (`tests/fake_ashita.c`): the game's
-call through it under a 3 KB frame is served, and a texture it makes itself is not.
+Only the game's own textures are kept and handed back. The hooked CreateTexture is the device's, so every caller in the process goes through it: Ashita's fonts and primitives, and other addons (xihdui, ximap), which may not write every level of a new texture as D3DX does. A texture is handed back, or noted to be kept, only when the call came from FFXiMain.dll's code. The game's calls reach the hook through Ashita's device (Ashita.dll passes them on to the real one), and maybe through other hooks above xiperf's (its own profile's, or a DLL of the chain protocol below). So when the call's return address is in such code, xiperf looks up the stack for the call that reached it: a return address after a call instruction with all six of the request's arguments (size, levels, usage, format, pool) above it, as a hook passing the call on gives them. Any other caller's call goes straight through (`/xiperf status all` counts them: "not the game's"). The device test checks this with a stand-in `Ashita.dll` (`tests/fake_ashita.c`): the game's call through it under a 3 KB frame is served, and a texture it makes itself is not.
 
-`xiperf_texpool_generation()` (an export, `unsigned` and no arguments) counts the textures handed back out of the
-pool. An addon that keeps anything by texture address (a cache of what it found in a texture, say) can clear it
-when the count moves: an address it saw may now be another texture.
+`xiperf_texpool_generation()` (an export, `unsigned` and no arguments) counts the textures handed back out of the pool. An addon that keeps anything by texture address (a cache of what it found in a texture, say) can clear it when the count moves: an address it saw may now be another texture.
 
-What the making costs: DXVK waits about 6 ms once a frame, on the first texture
-made anew in it (the game thread in a kernel wait under d3d9.dll), whatever its size; the others made in that frame
-take 0.03 ms. Every size
-from 32x32 is kept, so past the first minutes nearly none is made anew.
+What the making costs: DXVK waits about 6 ms once a frame, on the first texture made anew in it (the game thread in a kernel wait under d3d9.dll), whatever its size; the others made in that frame take 0.03 ms. Every size from 32x32 is kept, so past the first minutes nearly none is made anew.
 
-Tested on a real device with Windows' Direct3D 8 and with the game's DXVK (`build.sh` runs both when it finds the
-game's `d3d8.dll`/`d3d9.dll`): kept and handed back, one reference, the right size and levels, small ones let go of,
-bound ones kept with no call into the device, a profile's hooks on top and off again, off putting everything back.
+Tested on a real device with Windows' Direct3D 8 and with the game's DXVK (`build.sh` runs both when it finds the game's `d3d8.dll`/`d3d9.dll`): kept and handed back, one reference, the right size and levels, small ones let go of, bound ones kept with no call into the device, a profile's hooks on top and off again, off putting everything back.
 
 ### CPU priority
 
-`src/priority.c`, 2.38. The game's work is mostly one thread: its main loop, which also makes the Direct3D 8 calls
-that DXVK takes on. So a busy PC can show low CPU use overall (one of 16 threads is about 6%) while that thread waits
-its turn. Measured with three test clients, builds in WSL and other programs running (2026-11-29): each logical CPU
-44-87% busy, the busiest game's main thread at 99% of one, and every game at Windows' normal priority (8), the same
-as the background work.
+`src/priority.c`, 2.38. The game's work is mostly one thread: its main loop, which also makes the Direct3D 8 calls that DXVK takes on. So a busy PC can show low CPU use overall (one of 16 threads is about 6%) while that thread waits its turn. Measured with three test clients, builds in WSL and other programs running (2026-11-29): each logical CPU 44-87% busy, the busiest game's main thread at 99% of one, and every game at Windows' normal priority (8), the same as the background work.
 
-xiperf sets its own process's priority class (`SetPriorityClass`; it runs inside the game, so no extra rights are
-needed): normal, above normal (the default) or high. Above normal runs the game's threads before normal programs,
-which get what is left. High goes further: Windows' own work at normal priority waits for the game too, so it is for
-playing, not for leaving the game running in the background. The class the process had before xiperf first set one
-is kept: unload and `/xp off` put it back, and `/xp on` sets the remembered one again.
+xiperf sets its own process's priority class (`SetPriorityClass`; it runs inside the game, so no extra rights are needed): normal, above normal (the default) or high. Above normal runs the game's threads before normal programs, which get what is left. High goes further: Windows' own work at normal priority waits for the game too, so it is for playing, not for leaving the game running in the background. The class the process had before xiperf first set one is kept: unload and `/xp off` put it back, and `/xp on` sets the remembered one again.
 
-Both loaders hook `SetPriorityClass` in the game's process (Ashita in Ashita.dll, Windower in Hook.dll). Ashita's
-hook takes the call and leaves the class as it was, so from 2.38 to 2.45 the priority never took on Ashita, while
-`/xp priority` said it had (found 2026-11-29: `/xp report`'s "Windows says normal", base priority 8 from outside).
-Since 2.49 xiperf reads the class back after each change; when it did not change, xiperf sets it again with ntdll's
-`NtSetInformationProcess` (`ProcessPriorityClass`, what `SetPriorityClass` itself calls), past any hook in kernel32
-or KernelBase, and reads it back again. A job that fixes the priority class holds it whatever is called: then
-`/xp priority` says so and nothing is remembered. `xiperf_priority_held` gives what xiperf can tell (bits: 1 its own
-job fixes the class, 2 a jump at the start of `SetPriorityClass`, 4 the last change did not take), and
-`xiperf_priority_hook` names the module a hook's jump goes into, for the report. Tests: a job that fixes the class
-(the test run again inside one), and a hook placed in KernelBase that takes the call and does nothing.
+Both loaders hook `SetPriorityClass` in the game's process (Ashita in Ashita.dll, Windower in Hook.dll). Ashita's hook takes the call and leaves the class as it was, so from 2.38 to 2.45 the priority never took on Ashita, while `/xp priority` said it had (found 2026-11-29: `/xp report`'s "Windows says normal", base priority 8 from outside). Since 2.49 xiperf reads the class back after each change; when it did not change, xiperf sets it again with ntdll's `NtSetInformationProcess` (`ProcessPriorityClass`, what `SetPriorityClass` itself calls), past any hook in kernel32 or KernelBase, and reads it back again. A job that fixes the priority class holds it whatever is called: then `/xp priority` says so and nothing is remembered. `xiperf_priority_held` gives what xiperf can tell (bits: 1 its own job fixes the class, 2 a jump at the start of `SetPriorityClass`, 4 the last change did not take), and `xiperf_priority_hook` names the module a hook's jump goes into, for the report. Tests: a job that fixes the class (the test run again inside one), and a hook placed in KernelBase that takes the call and does nothing.
 
 ### State-block guard
 
-`src/sbguard.c`. A Direct3D 8 state block saves the textures, vertex buffers and index buffer bound when it is
-made (`CreateStateBlock` with `D3DSBT_ALL`), recaptured (`CaptureStateBlock`) or recorded (`BeginStateBlock` ..
-`EndStateBlock`), and binds them again when applied. DXVK's d3d8 keeps plain pointers to them, so a block applied after
-the game let go of one binds freed memory. The game can crash that way: in DXVK's d3d8
-`SetIndices`, called from its state-block apply with the block's index buffer, whose memory held text by then.
+`src/sbguard.c`. A Direct3D 8 state block saves the textures, vertex buffers and index buffer bound when it is made (`CreateStateBlock` with `D3DSBT_ALL`), recaptured (`CaptureStateBlock`) or recorded (`BeginStateBlock` .. `EndStateBlock`), and binds them again when applied. DXVK's d3d8 keeps plain pointers to them, so a block applied after the game let go of one binds freed memory. The game can crash that way: in DXVK's d3d8 `SetIndices`, called from its state-block apply with the block's index buffer, whose memory held text by then.
 
-xiperf holds a reference on each texture, vertex buffer and index buffer a block saves, swaps them when the block is
-recaptured, and lets go of them when it is deleted.
+xiperf holds a reference on each texture, vertex buffer and index buffer a block saves, swaps them when the block is recaptured, and lets go of them when it is deleted.
 
-- **Off, unload and reload:** no block is held from then on, but what the blocks alive hold is not let go of all at
-  once: some of it the game has let go of already, and a block applied after it was freed is the crash the guard is
-  for. Each block lets go of its own when it is deleted, as when on (the DLL stays loaded, so its hooks keep working
-  after an unload). The setters come out at once; `DeleteStateBlock`, `Reset` and the kinds' `AddRef` and `Release`
-  after the last block holding anything is deleted. Turned on again before then, the blocks still holding are taken
-  as blocks whose content is not known (what was recaptured meanwhile was not seen). A same-version reload is the same
-  DLL, and goes on with the same table.
-- **Reset:** Direct3D's `Reset` fails while a default-pool resource is alive, and a hold keeps one alive after the
-  game's last `Release`. So before a `Reset` the holds on default-pool objects are let go of (the game must have let
-  go of its own for the `Reset` to work), and those slots of their blocks are not known from then on. Needs a game
-  check: alt-tab out of exclusive full screen with Windows' d3d8 or dgVoodoo2.
+- **Off, unload and reload:** no block is held from then on, but what the blocks alive hold is not let go of all at once: some of it the game has let go of already, and a block applied after it was freed is the crash the guard is for. Each block lets go of its own when it is deleted, as when on (the DLL stays loaded, so its hooks keep working after an unload). The setters come out at once; `DeleteStateBlock`, `Reset` and the kinds' `AddRef` and `Release` after the last block holding anything is deleted. Turned on again before then, the blocks still holding are taken as blocks whose content is not known (what was recaptured meanwhile was not seen). A same-version reload is the same DLL, and goes on with the same table.
+- **Reset:** Direct3D's `Reset` fails while a default-pool resource is alive, and a hold keeps one alive after the game's last `Release`. So before a `Reset` the holds on default-pool objects are let go of (the game must have let go of its own for the `Reset` to work), and those slots of their blocks are not known from then on. Needs a game check: alt-tab out of exclusive full screen with Windows' d3d8 or dgVoodoo2.
 
-- **What a block saves**, without asking the device: the setters (`SetTexture`, `SetStreamSource`, `SetIndices`) are
-  hooked and what each binds is mirrored: textures 0-7, streams 0-15, the index buffer. `DrawPrimitiveUP` leaves
-  stream 0 unbound, and `DrawIndexedPrimitiveUP` the index buffer too, so they clear those slots of the mirror; a
-  `Reset` makes the mirror unknown. While recording, the setters' calls go to the block being recorded, not the mirror.
-- **Only what is known is held.** What is bound is alive (the device keeps its own reference), so the AddRef is
-  safe. A slot not known is not held, and counted (`/xp report`: slots not known).
-- **Blocks not seen made:** blocks made before the guard was on, or recorded where xiperf's setters did not see the
-  calls (Windows' d3d8 puts recorders in the setter slots while recording; xiperf notices the slots changed). The game
-  makes some blocks before addons load and applies them very often: measured, about 52,000 applies a second
-  of blocks never seen made (tokens 2, 4, 5, 7, 8, 11, 12 and 14), against about 330 all-state blocks made and
-  deleted a second. So after such an apply the whole mirror is only marked not known. A slot not known is read back from the device (`GetTexture`, `GetStreamSource`, `GetIndices`) when a block
-  saves it, then held like any other. The mirror starts not known when the guard is turned on. A recapture of a block
-  not seen made holds every slot. The blocks made before xiperf loaded stay unguarded: what they saved is not known.
-  On Windower the device xiperf hooks sees no all-state blocks made at all (none in 36 zone changes, 2026-11-29,
-  against about 1,000 in a few minutes on Ashita): the blocks it applies were all made before addons loaded and are
-  never recaptured, so the guard has nothing to hold there. Windows' d3d8 also puts its own setters back over the slots at `EndStateBlock`:
-  xiperf's are put back after it.
-- **The counts the game sees** are unchanged: `AddRef` and `Release` of each kind of object held (its vtable, hooked
-  the first time one is held: 2D textures, vertex buffers, index buffers, at most six kinds) return the count less
-  xiperf's holds. So the game's last `Release` still says 0, and the object lives on until its block lets go of it.
+- **What a block saves**, without asking the device: the setters (`SetTexture`, `SetStreamSource`, `SetIndices`) are hooked and what each binds is mirrored: textures 0-7, streams 0-15, the index buffer. `DrawPrimitiveUP` leaves stream 0 unbound, and `DrawIndexedPrimitiveUP` the index buffer too, so they clear those slots of the mirror; a `Reset` makes the mirror unknown. While recording, the setters' calls go to the block being recorded, not the mirror.
+- **Only what is known is held.** What is bound is alive (the device keeps its own reference), so the AddRef is safe. A slot not known is not held, and counted (`/xp report`: slots not known).
+- **Blocks not seen made:** blocks made before the guard was on, or recorded where xiperf's setters did not see the calls (Windows' d3d8 puts recorders in the setter slots while recording; xiperf notices the slots changed). The game makes some blocks before addons load and applies them very often: measured, about 52,000 applies a second of blocks never seen made (tokens 2, 4, 5, 7, 8, 11, 12 and 14), against about 330 all-state blocks made and deleted a second. So after such an apply the whole mirror is only marked not known. A slot not known is read back from the device (`GetTexture`, `GetStreamSource`, `GetIndices`) when a block saves it, then held like any other. The mirror starts not known when the guard is turned on. A recapture of a block not seen made holds every slot. The blocks made before xiperf loaded stay unguarded: what they saved is not known. On Windower the device xiperf hooks sees no all-state blocks made at all (none in 36 zone changes, 2026-11-29, against about 1,000 in a few minutes on Ashita): the blocks it applies were all made before addons loaded and are never recaptured, so the guard has nothing to hold there. Windows' d3d8 also puts its own setters back over the slots at `EndStateBlock`: xiperf's are put back after it.
+- **The counts the game sees** are unchanged: `AddRef` and `Release` of each kind of object held (its vtable, hooked the first time one is held: 2D textures, vertex buffers, index buffers, at most six kinds) return the count less xiperf's holds. So the game's last `Release` still says 0, and the object lives on until its block lets go of it.
 - **Texture reuse** never keeps or hands back a texture a block holds.
 
-The device test runs each sequence with the guard off first, for the counts that Direct3D 8 gives, then with it on.
-It covers a texture and an index buffer saved by a `D3DSBT_ALL` block and a texture saved by a recorded one. In each
-case the game's `Release` (and `AddRef`) count is the same as without the guard. A texture the game let go of stays
-alive while its block lives. Applying the block binds it again where that Direct3D 8 does without the guard (not on
-dgVoodoo2). Off puts the setters back and keeps what a block alive holds until it is deleted; then the rest of the
-hooks come out. With texture reuse on too, the guard off and on with a vertex buffer held first: a texture's last
-`Release` never calls a vertex buffer's `AddRef`. It runs on Windows' d3d8, the game's DXVK, d3d8to9 and dgVoodoo2
-(D3D11 and D3D12).
+The device test runs each sequence with the guard off first, for the counts that Direct3D 8 gives, then with it on. It covers a texture and an index buffer saved by a `D3DSBT_ALL` block and a texture saved by a recorded one. In each case the game's `Release` (and `AddRef`) count is the same as without the guard. A texture the game let go of stays alive while its block lives. Applying the block binds it again where that Direct3D 8 does without the guard (not on dgVoodoo2). Off puts the setters back and keeps what a block alive holds until it is deleted; then the rest of the hooks come out. With texture reuse on too, the guard off and on with a vertex buffer held first: a texture's last `Release` never calls a vertex buffer's `AddRef`. It runs on Windows' d3d8, the game's DXVK, d3d8to9 and dgVoodoo2 (D3D11 and D3D12).
 
 ### SSE skinning
 
-FFXI moves every visible character's vertices by their bones on the CPU, each frame, and has two versions of that: x87
-code (FFXiMain 0x2f200) and SSE code Square Enix wrote for CPUs with SSE (0x300b0, through SSE routines at 0x309b0 and
-0x30a40). The dispatcher (0x2f1d0) takes the SSE one when the game's CPU table (`[0x104566e8]`) says SSE (byte 9) or
-SSE2 (byte 0xc). The table is filled at start-up (0xd400): the vendor string first, then the SSE bit only for Intel
-(and a third vendor); for AMD only 3DNow!, which Athlons of the time had and Ryzens no longer do. Byte 0xc is never
-set. So on any AMD CPU the game skins with x87: 31% of the game thread's time in Bastok Markets, a CPU-bound spot
-(92 fps).
+FFXI moves every visible character's vertices by their bones on the CPU, each frame, and has two versions of that: x87 code (FFXiMain 0x2f200) and SSE code Square Enix wrote for CPUs with SSE (0x300b0, through SSE routines at 0x309b0 and 0x30a40). The dispatcher (0x2f1d0) takes the SSE one when the game's CPU table (`[0x104566e8]`) says SSE (byte 9) or SSE2 (byte 0xc). The table is filled at start-up (0xd400): the vendor string first, then the SSE bit only for Intel (and a third vendor); for AMD only 3DNow!, which Athlons of the time had and Ryzens no longer do. Byte 0xc is never set. So on any AMD CPU the game skins with x87: 31% of the game thread's time in Bastok Markets, a CPU-bound spot (92 fps).
 
-xiperf sets byte 9 when CPUID reports SSE, after the game's detection has run (before addons load; a loader that runs
-addons before the table is made gets "not ready", and the addon tries again: see [Not ready at load](#ashita-and-windower)).
-Exactly two places
-read it, both through 0xd680: the skinning dispatcher and another vertex routine of the same kind (0x311a0); each then
-takes its own SSE version, as on an Intel CPU. No code is patched; `/xiperf sse off` puts the byte back. The names
-come from xi-on-anything's build metadata (`geometry_parent`, `geometry_feature_sse`, `geometry_rigid`,
-`geometry_weighted`), a static recompilation of FFXiMain; nothing of its code is used.
+xiperf sets byte 9 when CPUID reports SSE, after the game's detection has run (before addons load; a loader that runs addons before the table is made gets "not ready", and the addon tries again: see [Not ready at load](#ashita-and-windower)). Exactly two places read it, both through 0xd680: the skinning dispatcher and another vertex routine of the same kind (0x311a0); each then takes its own SSE version, as on an Intel CPU. No code is patched; `/xiperf sse off` puts the byte back. The names come from xi-on-anything's build metadata (`geometry_parent`, `geometry_feature_sse`, `geometry_rigid`, `geometry_weighted`), a static recompilation of FFXiMain; nothing of its code is used.
 
 ### Gamepad search
 
-When the gamepad is on in the game's settings (`padmode000`) and the pad they name (`padguid000`) is not attached,
-the game looks for it again and again. The input poll counts at its input object's +0xda4 (FFXiMain 0x7445) and,
-past 0x5a, calls the game's whole detection (0x83d0, the call at 0x7465): it loads and frees `xinputdll.dll` from
-the game's folder twice (0x8d90, 0x8e10, with GetProcAddress for `XInputGetState_`, `XInputSetState_`,
-`XInputEnable_`), then asks DirectInput for every attached game controller (`EnumDevices`, class GAMECTRL, flags
-0x101). DirectInput walks every HID device's registry keys and properties (cfgmgr32, SetupAPI, HID). On the test
-server's Windower client, whose registry names a pad that is not plugged in, that was 115 to 135 ms in one frame
-every 1.7 s (91 polls at 54 fps), the same with every addon unloaded (2026-11-30). With an XInput pad attached that
-is not the one named, it was 390 to 440 ms: for each game controller DirectInput lists, the enumeration's callback
-asks WMI whether it is an XInput device (0x8b4c on: IWbemLocator::ConnectServer, CoSetProxyBlanket,
-CreateInstanceEnum, IEnumWbemClassObject::Next with a 10 s timeout), and the game thread waits in
-MsgWaitForMultipleObjectsEx for it. An Ashita client, whose pad was not found either, searched as often, but its
-searches cost under 17 ms a frame (the worst frame of 10 s); why is not known. The detection's other callers
-(start-up, 0x5946; after a pad is lost, 0x6152) are left alone.
+When the gamepad is on in the game's settings (`padmode000`) and the pad they name (`padguid000`) is not attached, the game looks for it again and again. The input poll counts at its input object's +0xda4 (FFXiMain 0x7445) and, past 0x5a, calls the game's whole detection (0x83d0, the call at 0x7465): it loads and frees `xinputdll.dll` from the game's folder twice (0x8d90, 0x8e10, with GetProcAddress for `XInputGetState_`, `XInputSetState_`, `XInputEnable_`), then asks DirectInput for every attached game controller (`EnumDevices`, class GAMECTRL, flags 0x101). DirectInput walks every HID device's registry keys and properties (cfgmgr32, SetupAPI, HID). On the test server's Windower client, whose registry names a pad that is not plugged in, that was 115 to 135 ms in one frame every 1.7 s (91 polls at 54 fps), the same with every addon unloaded (2026-11-30). With an XInput pad attached that is not the one named, it was 390 to 440 ms: for each game controller DirectInput lists, the enumeration's callback asks WMI whether it is an XInput device (0x8b4c on: IWbemLocator::ConnectServer, CoSetProxyBlanket, CreateInstanceEnum, IEnumWbemClassObject::Next with a 10 s timeout), and the game thread waits in MsgWaitForMultipleObjectsEx for it. An Ashita client, whose pad was not found either, searched as often, but its searches cost under 17 ms a frame (the worst frame of 10 s); why is not known. The detection's other callers (start-up, 0x5946; after a pad is lost, 0x6152) are left alone.
 
-What the search finds changes only when a device comes or goes. xiperf points the timer's call at its own gate,
-which calls the game's detection the first time and after Windows has reported a device interface arriving or being
-removed (`CM_Register_Notification`, every interface class: a pad plugged in, out, switched on or off), and
-otherwise returns 0, as the detection does when it finds nothing (the timer ignores it). A pad plugged in is found by
-the next tick, as before. Only the call's 4-byte target changes; the call must go to code that starts like the
-detection (`mov al,[flag]; sub esp,7Ch; push ebx; xor ebx,ebx`), or nothing is changed. Without
-`CM_Register_Notification` (before Windows 8, some Wine builds) it says so and changes nothing. `/xiperf pads off`
-puts the game's call back.
+What the search finds changes only when a device comes or goes. xiperf points the timer's call at its own gate, which calls the game's detection the first time and after Windows has reported a device interface arriving or being removed (`CM_Register_Notification`, every interface class: a pad plugged in, out, switched on or off), and otherwise returns 0, as the detection does when it finds nothing (the timer ignores it). A pad plugged in is found by the next tick, as before. Only the call's 4-byte target changes; the call must go to code that starts like the detection (`mov al,[flag]; sub esp,7Ch; push ebx; xor ebx,ebx`), or nothing is changed. Without `CM_Register_Notification` (before Windows 8, some Wine builds) it says so and changes nothing. `/xiperf pads off` puts the game's call back.
 
 ### Model buffers
 
-FFXiMain 0x2ce20 builds a model's geometry into a dynamic vertex buffer that works as a vertex cache across calls:
-new vertices go in at a running index and later triangles reuse ones written before. It locks the whole buffer from 0
-with flags 0 (0x2cea5), so DXVK waits until the GPU has finished every draw from it: with texture reuse in,
-one such lock of 5-7.5 ms was in nearly every frame still dropped walking (12 of 13 profiled). The game also
-writes every vertex, at the same index, into a copy in system memory (`[esi+0x7a]`).
+FFXiMain 0x2ce20 builds a model's geometry into a dynamic vertex buffer that works as a vertex cache across calls: new vertices go in at a running index and later triangles reuse ones written before. It locks the whole buffer from 0 with flags 0 (0x2cea5), so DXVK waits until the GPU has finished every draw from it: with texture reuse in, one such lock of 5-7.5 ms was in nearly every frame still dropped walking (12 of 13 profiled). The game also writes every vertex, at the same index, into a copy in system memory (`[esi+0x7a]`).
 
-xiperf rewrites the call (`mov edx,[eax]; shl ecx,3; push ecx; push ebx; push eax; call [edx+2Ch]`, 11 bytes at
-0x2ce9d) as `shl ecx,3; push ecx; push ebx; push eax; call xiperf_vb_lock`; an entry stub notes esi (the game's
-object). When the buffer is dynamic and in the default pool, and the lock is from 0 with flags 0 for the game's whole
-vertex count (the buffer itself may be larger; the game draws only vertices below its count), it is locked with
-D3DLOCK_DISCARD (fresh memory, nothing waits) and the game's copy is copied into it before the game
-writes, so the vertices it reuses are there. Anything else is locked as the game asked. `/xiperf buffers off` puts
-the game's call back.
+xiperf rewrites the call (`mov edx,[eax]; shl ecx,3; push ecx; push ebx; push eax; call [edx+2Ch]`, 11 bytes at 0x2ce9d) as `shl ecx,3; push ecx; push ebx; push eax; call xiperf_vb_lock`; an entry stub notes esi (the game's object). When the buffer is dynamic and in the default pool, and the lock is from 0 with flags 0 for the game's whole vertex count (the buffer itself may be larger; the game draws only vertices below its count), it is locked with D3DLOCK_DISCARD (fresh memory, nothing waits) and the game's copy is copied into it before the game writes, so the vertices it reuses are there. Anything else is locked as the game asked. `/xiperf buffers off` puts the game's call back.
 
 ### Profile
 
-`/xiperf profile [seconds]` samples the game thread over every frame (the stall sampler only looks at long ones),
-about once a millisecond, the same way the sampler does, and writes `profile_<time>.txt`: CPU per thread, time by
-module, the busiest addresses, who called into each module, and the nearest FFXiMain return address under each
-sample.
+`/xiperf profile [seconds]` samples the game thread over every frame (the stall sampler only looks at long ones), about once a millisecond, the same way the sampler does, and writes `profile_<time>.txt`: CPU per thread, time by module, the busiest addresses, who called into each module, and the nearest FFXiMain return address under each sample.
 
-"The game thread", for the profile and the stall sampler, is the thread `xiperf_frame` was last called from (the
-addon's Present callback), not the thread the command came on: on Ashita a command could come on a thread that only
-waited (a profile of one, 2026-11-30, was 100% in one wait while the game drew on another).
+"The game thread", for the profile and the stall sampler, is the thread `xiperf_frame` was last called from (the addon's Present callback), not the thread the command came on: on Ashita a command could come on a thread that only waited (a profile of one, 2026-11-30, was 100% in one wait while the game drew on another).
 
-`/xp status all` and the report say which thread the stall log and a running profile sample, and whether it is the one
-seen drawing: the thread that last called `SetTexture`, as the state-block guard's hook sees it (not known while the
-guard is off). `xiperf_stats` gives the three (`out[10]` to `out[12]`).
+`/xp status all` and the report say which thread the stall log and a running profile sample, and whether it is the one seen drawing: the thread that last called `SetTexture`, as the state-block guard's hook sees it (not known while the guard is off). `xiperf_stats` gives the three (`out[10]` to `out[12]`).
 
 ### Stall sampler
 
-The addon calls the DLL at every Present, which measures each frame on the game thread. Once a frame has run past
-half the threshold, a background thread pauses each watched thread about once a millisecond and copies its
-instruction pointer and the top of its stack. While a thread is paused, the sampler makes only kernel calls, so it
-cannot deadlock on a lock that thread holds.
+The addon calls the DLL at every Present, which measures each frame on the game thread. Once a frame has run past half the threshold, a background thread pauses each watched thread about once a millisecond and copies its instruction pointer and the top of its stack. While a thread is paused, the sampler makes only kernel calls, so it cannot deadlock on a lock that thread holds.
 
-A frame that ends over the threshold (its length as the game thread measured it, so the sampler's own delays never
-count) is written to the log: the commonest code locations (module+offset) and callers, for the game thread and the
-others.
+A frame that ends over the threshold (its length as the game thread measured it, so the sampler's own delays never count) is written to the log: the commonest code locations (module+offset) and callers, for the game thread and the others.
 
-What it costs when no frame is long: its thread wakes at Windows' timer tick (about 15.6 ms) to look at the frame;
-it asks for 1 ms ticks (`timeBeginPeriod`) only while it samples a long frame, until that frame ends. Return addresses are recognised from the code in memory, and an address in no known module retakes the module list at most every 5 s. A zone load
-is a run of long frames: at most one is written every 2 s, the next saying how many were not. Past 1 MB the log is
-moved to `stalls.old.log` (replacing the one before) and begun anew.
+What it costs when no frame is long: its thread wakes at Windows' timer tick (about 15.6 ms) to look at the frame; it asks for 1 ms ticks (`timeBeginPeriod`) only while it samples a long frame, until that frame ends. Return addresses are recognised from the code in memory, and an address in no known module retakes the module list at most every 5 s. A zone load is a run of long frames: at most one is written every 2 s, the next saying how many were not. Past 1 MB the log is moved to `stalls.old.log` (replacing the one before) and begun anew.
 
 ## Measured
 
-Synthetic blocks against the game's own D3DX, on the mapped FFXiMain image (`tests/test.c`; the speeds as `bash
-build.sh` measured them on the 2026-11-02 game on 2026-12-01, over its runs at both load addresses: they vary with
-the PC and what else runs, and the test asks for at least 3x for DXT1 and DXT3, 2x for DXT5 and bump maps; a run
-under its bar is timed again, up to 3 runs, the best kept and the output saying so, as a busy PC slows one run more
-than another):
+Synthetic blocks against the game's own D3DX, on the mapped FFXiMain image (`tests/test.c`; the speeds as `bash build.sh` measured them on the 2026-11-02 game on 2026-12-01, over its runs at both load addresses: they vary with the PC and what else runs, and the test asks for at least 3x for DXT1 and DXT3, 2x for DXT5 and bump maps; a run under its bar is timed again, up to 3 runs, the best kept and the output saying so, as a busy PC slows one run more than another):
 
 | | Speed vs the game's | Quality |
 |---|---|---|
@@ -452,96 +247,45 @@ In game, on a Port Bastok zone-in in one session:
 | xiperf's encoder | 341 ms |
 | No compression | 127-129 ms |
 
-The encoder alone did not shorten that freeze much: the rest was the game's own loading. No compression cut it by
-2.6x.
+The encoder alone did not shorten that freeze much: the rest was the game's own loading. No compression cut it by 2.6x.
 
-Walking in Al Zahbi with the light glare fix on (`/xiperf profile 30`, 120 fps cap; one walk each, so not the
-same route), compression on against off:
+Walking in Al Zahbi with the light glare fix on (`/xiperf profile 30`, 120 fps cap; one walk each, so not the same route), compression on against off:
 
 | Setting | Slow frames (over ~12.6 ms) in 30 s | 95% | 99% | Worst | Game thread busy |
 |---|---|---|---|---|---|
 | No compression | 47 | 9.1 ms | 14.1 ms | 17.7 ms | 65% |
 | Compression (xiperf's encoder) | 20 | 9.8 ms | 11.3 ms | 19.4 ms | 79% |
 
-The slow frames that are left are the game creating textures as new models and gear load (FFXiMain 0x2d3033:
-D3DX's call to CreateTexture). Uncompressed textures are 4x the data for DXVK to allocate and upload, so with
-compression the single-frame hitches came less than half as often, for more CPU spent encoding. No compression stays
-the default for its sharper textures; `/xiperf compression on` is the smoother one.
+The slow frames that are left are the game creating textures as new models and gear load (FFXiMain 0x2d3033: D3DX's call to CreateTexture). Uncompressed textures are 4x the data for DXVK to allocate and upload, so with compression the single-frame hitches came less than half as often, for more CPU spent encoding. No compression stays the default for its sharper textures; `/xiperf compression on` is the smoother one.
 
 ## Leaving chains cleanly
 
-xiperf, xihdui and ximap each hook a few Direct3D vtable entries, so their hooks chain. Each DLL answers two
-exports for its own hook functions: `int xi_chain_next(void *hook, void **next)` (1 and what the hook calls next, or 0
-if it is not one of its own) and `int xi_chain_relink(void *hook, void *next)` (1 once it calls `next` instead).
-Leaving a slot it is not on top of, xiperf walks the chain from the vtable down and has the hook above its own call
-past it; a hook of a DLL without the protocol ends the walk, and xiperf's then stays as a pass-through. The chain code
-is the suite's shared `src/xi_chain.c` (xihdui's master copy, synced by its `tools/suite.py`; the contract is xihdui's
-`docs/PROTOCOL.md`), included once in `src/chain.c` with its registry of xiperf's hooks; the other files reach it
-through `xp_chain_register`, `xp_chain_place` and `xp_chain_unhook`.
+xiperf, xihdui and ximap each hook a few Direct3D vtable entries, so their hooks chain. Each DLL answers two exports for its own hook functions: `int xi_chain_next(void *hook, void **next)` (1 and what the hook calls next, or 0 if it is not one of its own) and `int xi_chain_relink(void *hook, void *next)` (1 once it calls `next` instead). Leaving a slot it is not on top of, xiperf walks the chain from the vtable down and has the hook above its own call past it; a hook of a DLL without the protocol ends the walk, and xiperf's then stays as a pass-through. The chain code is the suite's shared `src/xi_chain.c` (xihdui's master copy, synced by its `tools/suite.py`; the contract is xihdui's `docs/PROTOCOL.md`), included once in `src/chain.c` with its registry of xiperf's hooks; the other files reach it through `xp_chain_register`, `xp_chain_place` and `xp_chain_unhook`.
 
-Going in, xiperf places its hooks on the device (the state-block guard's, texture reuse's `CreateTexture`, a
-profile's) with `xp_chain_place`: on top, or under the hooks there that say they are to be called first (ximap's), as
-xihdui and ximap do. xiperf's own hook on `Present` (`src/later.c`: the unload, and Windower's frame work) is
-registered and placed the same way, so another DLL's walk passes it, and it is spliced out from under a hook of the
-suite that went over it. Only `src/render_call.h`'s boot hook, which carries Windower's switches before xiperf's own
-is in (the first frame), is outside the protocol: on top for a frame, and never put in twice.
+Going in, xiperf places its hooks on the device (the state-block guard's, texture reuse's `CreateTexture`, a profile's) with `xp_chain_place`: on top, or under the hooks there that say they are to be called first (ximap's), as xihdui and ximap do. xiperf's own hook on `Present` (`src/later.c`: the unload, and Windower's frame work) is registered and placed the same way, so another DLL's walk passes it, and it is spliced out from under a hook of the suite that went over it. Only `src/render_call.h`'s boot hook, which carries Windower's switches before xiperf's own is in (the first frame), is outside the protocol: on top for a frame, and never put in twice.
 
-Every hook is put in and taken out on the game thread, so xiperf never changes a chain while another addon does. A
-profile's timing hooks are taken out at the first frame after its run.
+Every hook is put in and taken out on the game thread, so xiperf never changes a chain while another addon does. A profile's timing hooks are taken out at the first frame after its run.
 
 ## The settings window
 
-`/xiperf` opens it (`addon/xiperf_ui.lua`, Ashita's imgui, laid out as xihdui's window is; its sizes follow the font,
-so imguiscale scales it). Four tabs:
+`/xiperf` opens it (`addon/xiperf_ui.lua`, Ashita's imgui, laid out as xihdui's window is; its sizes follow the font, so imguiscale scales it). Four tabs:
 
-- **Settings**: each fix on or off (texture compression, texture reuse, the faster encoder, light glare, model buffers)
-  and the stall log with its threshold. The same actions as the commands; compression and reuse are remembered in
-  `xiperf.cfg` the same way. A fix that did not take (its code not found) is greyed, with the reason, and counted
-  under Problems, beside the Copy report button (`/xiperf report`).
-- **Live**: frames a second and the worst frame in the last 5 s (measured at each Present), lights read without
-  waiting, textures reused and made anew, model buffer locks without waiting, address space used.
+- **Settings**: each fix on or off (texture compression, texture reuse, the faster encoder, light glare, model buffers) and the stall log with its threshold. The same actions as the commands; compression and reuse are remembered in `xiperf.cfg` the same way. A fix that did not take (its code not found) is greyed, with the reason, and counted under Problems, beside the Copy report button (`/xiperf report`).
+- **Live**: frames a second and the worst frame in the last 5 s (measured at each Present), lights read without waiting, textures reused and made anew, model buffer locks without waiting, address space used.
 - **Addons**: the addon test (below).
-- **Profile**: the benchmark (below) and a 30 s profile; when either is done, its headline lines show in the window,
-  with the file's path.
+- **Profile**: the benchmark (below) and a 30 s profile; when either is done, its headline lines show in the window, with the file's path.
 
 ## The addon test
 
-`/xiperf addons [s] [names]` (or the window's Addons tab) measures what each Lua addon costs the game's thread: for
-each addon, three pairs of s seconds with it and s seconds without it (5 by default), loaded back each time; the
-median of the pairs' differences, with half their spread as that addon's noise. It reads the game thread's CPU time per frame,
-not the frame time, since with headroom the frame rate cap keeps that at the cap's whatever an addon costs. The
-addons are the ones Ashita has loaded (its addon manager), else the ones the startup script loads (`scripts\xi.txt`,
-then `default.txt`; another with `script=<file>` in `xiperf.cfg`), xiperf itself never; stand still somewhere busy
-while it runs. Unloading xiperf during the test loads back the addon that is out. The results are ranked by what each saves and saved to `addons_<time>.txt`. A quiet spot (a Mog House) gives the
-steadiest numbers.
+`/xiperf addons [s] [names]` (or the window's Addons tab) measures what each Lua addon costs the game's thread: for each addon, three pairs of s seconds with it and s seconds without it (5 by default), loaded back each time; the median of the pairs' differences, with half their spread as that addon's noise. It reads the game thread's CPU time per frame, not the frame time, since with headroom the frame rate cap keeps that at the cap's whatever an addon costs. The addons are the ones Ashita has loaded (its addon manager), else the ones the startup script loads (`scripts\xi.txt`, then `default.txt`; another with `script=<file>` in `xiperf.cfg`), xiperf itself never; stand still somewhere busy while it runs. Unloading xiperf during the test loads back the addon that is out. The results are ranked by what each saves and saved to `addons_<time>.txt`. A quiet spot (a Mog House) gives the steadiest numbers.
 
 ## The benchmark
 
-`/xiperf bench [s]` (or the Profile tab) compares xiperf's fixes on against off in the same scene: every 5 s, every
-fix that is on goes off, or back on, in turn, for s seconds (60 by default; rounded to whole on-off pairs, 20 to 600).
-The first second after each switch is not counted (switching the encoder suspends the game's threads for a moment).
-Each half's frames give its average frame rate, median frame, 1% low (the 99th percentile frame time as a rate),
-worst frame, frames over 50 ms, and the game thread's CPU time per frame: with a frame-rate cap the frame times stay at
-the cap, and the CPU time is what shows the saving (the result says so when the rates are within 1%). Compression is
-left as it is, since it changes only the textures made from then on. The result goes to the window and
-`bench_<time>.txt` (with the report's lines about the PC); the chat log gets its difference in one line. Doing the same thing throughout matters more than where:
-standing in a busy town is best. `/xiperf bench stop` stops it, the fixes on again.
+`/xiperf bench [s]` (or the Profile tab) compares xiperf's fixes on against off in the same scene: every 5 s, every fix that is on goes off, or back on, in turn, for s seconds (60 by default; rounded to whole on-off pairs, 20 to 600). The first second after each switch is not counted (switching the encoder suspends the game's threads for a moment). Each half's frames give its average frame rate, median frame, 1% low (the 99th percentile frame time as a rate), worst frame, frames over 50 ms, and the game thread's CPU time per frame: with a frame-rate cap the frame times stay at the cap, and the CPU time is what shows the saving (the result says so when the rates are within 1%). Compression is left as it is, since it changes only the textures made from then on. The result goes to the window and `bench_<time>.txt` (with the report's lines about the PC); the chat log gets its difference in one line. Doing the same thing throughout matters more than where: standing in a busy town is best. `/xiperf bench stop` stops it, the fixes on again.
 
 ## The report
 
-`/xiperf report` (or Copy report in the Settings tab) writes `report.txt` in the addon's folder and puts it on the
-clipboard, for a GitHub issue. Its first part is the suite's, the same in every addon (`addon/xireport.lua`, with
-`tests/test_xireport.lua`; copied unchanged from xihdui, edit it there): Ashita's version, the suite's DLLs and the
-addons loaded, xiperf's last fixes that did not take, Ashita's last logged errors, and the PC's part as below, read in
-Lua; it takes paths, the Windows user name and your character's name out of every line. Then xiperf's own. In all: xiperf's version; the game's build (FFXiMain.dll's link time and image size, the same
-for everyone on one build); Windows' version (`RtlGetVersion`), and Wine's when it is Wine (`wine_get_version`); the
-CPU's brand string; which Direct3D 8 the game runs on (Windows' own or a replacement, and which of d3d9, d3d11, d3d12,
-Vulkan and DXGI it has loaded); each fix's state (on, off, or did not take and why); the address space; the long
-frames logged; what the fixes have done so far (texture reuse's made, handed back, kept and let go of, and what
-it holds now; the lights the glare fix read; the model buffer locks without waiting; the encoder's blocks and bump
-map texels), so a test, or a report, shows a fix that is on is also doing something; then what `/xp status all` says.
-It has no paths and no names. `xiperf_env` in `src/report.c` still gives the PC's part for the
-benchmark's file (the tests check it has no backslash and not the user's name).
+`/xiperf report` (or Copy report in the Settings tab) writes `report.txt` in the addon's folder and puts it on the clipboard, for a GitHub issue. Its first part is the suite's, the same in every addon (`addon/xireport.lua`, with `tests/test_xireport.lua`; copied unchanged from xihdui, edit it there): Ashita's version, the suite's DLLs and the addons loaded, xiperf's last fixes that did not take, Ashita's last logged errors, and the PC's part as below, read in Lua; it takes paths, the Windows user name and your character's name out of every line. Then xiperf's own. In all: xiperf's version; the game's build (FFXiMain.dll's link time and image size, the same for everyone on one build); Windows' version (`RtlGetVersion`), and Wine's when it is Wine (`wine_get_version`); the CPU's brand string; which Direct3D 8 the game runs on (Windows' own or a replacement, and which of d3d9, d3d11, d3d12, Vulkan and DXGI it has loaded); each fix's state (on, off, or did not take and why); the address space; the long frames logged; what the fixes have done so far (texture reuse's made, handed back, kept and let go of, and what it holds now; the lights the glare fix read; the model buffer locks without waiting; the encoder's blocks and bump map texels), so a test, or a report, shows a fix that is on is also doing something; then what `/xp status all` says. It has no paths and no names. `xiperf_env` in `src/report.c` still gives the PC's part for the benchmark's file (the tests check it has no backslash and not the user's name).
 
 ## Commands
 
@@ -572,17 +316,11 @@ Every command also answers to `/xp`, the short form: `/xp` opens the window, `/x
 | `/xiperf profile [s]` | Where the game's time goes over `s` seconds (default 30, 1 to 60), to `profile_<time>.txt` |
 | `/xiperf mark <label>` | A timestamped label (with the draw distances) in `marks.log`, for settings sweeps |
 
-`tools/sweep.py <marks.log> <truefps frames folder>` matches TrueFPS frame captures (`/truefps frames save`) to the
-marks and compares the settings.
+`tools/sweep.py <marks.log> <truefps frames folder>` matches TrueFPS frame captures (`/truefps frames save`) to the marks and compares the settings.
 
 ## Finding the game's code
 
-Each fix finds its code with `xi_find` (the suite's shared `src/xi_find.h`): a pattern of hex bytes, `?` for any byte, searched in
-FFXiMain.dll's executable sections. Only a pattern found exactly once is used; none, or two or more, and the fix
-stays off and nothing is written. The `?` bytes are the ones that change with where the code sits: absolute
-addresses (the rects of the glare copy, the texture code's table pointer, the bump generator's constants) and a call
-out of the function (the DXT1 entry's). Everything else, the struct offsets and constants a fix relies on included,
-must match, so a pattern still matching means the same instructions.
+Each fix finds its code with `xi_find` (the suite's shared `src/xi_find.h`): a pattern of hex bytes, `?` for any byte, searched in FFXiMain.dll's executable sections. Only a pattern found exactly once is used; none, or two or more, and the fix stays off and nothing is written. The `?` bytes are the ones that change with where the code sits: absolute addresses (the rects of the glare copy, the texture code's table pointer, the bump generator's constants) and a call out of the function (the DXT1 entry's). Everything else, the struct offsets and constants a fix relies on included, must match, so a pattern still matching means the same instructions.
 
 | Fix | Pattern (2026-10-05 address) | Then |
 |---|---|---|
@@ -592,87 +330,22 @@ must match, so a pattern still matching means the same instructions.
 | model buffers | the lock with 12 bytes before and 8 after (0x2ce91) | the lock at +12 |
 | SSE skinning | the CPU table reader `mov eax,[table]; mov al,[eax+9]; ret` (0xd680) | exactly two `call`s to it in the game's code; the table through the reader's address |
 
-The network fix hooks Windows' GetIfTable, and texture reuse the Direct3D device: neither depends on the game's
-build.
+The network fix hooks Windows' GetIfTable, and texture reuse the Direct3D device: neither depends on the game's build.
 
-`test.exe` checks this on the real image: every fix also goes in with the game's code moved 0x35 bytes up (as code
-added before it would move it: calls within it still meet, data stays put), at its new place, and comes out leaving
-the code exactly as it was; glare is refused with one byte of its code changed, and the buffers fix when its pattern
-is there twice.
+`test.exe` checks this on the real image: every fix also goes in with the game's code moved 0x35 bytes up (as code added before it would move it: calls within it still meet, data stays put), at its new place, and comes out leaving the code exactly as it was; glare is refused with one byte of its code changed, and the buffers fix when its pattern is there twice.
 
-To make a pattern for new code: take the bytes, make `?` every byte a relocation covers and every call or jump out of
-the function, and check it is found once (`xi_find`; a byte-pattern search over the unpacked image does the same).
+To make a pattern for new code: take the bytes, make `?` every byte a relocation covers and every call or jump out of the function, and check it is found once (`xi_find`; a byte-pattern search over the unpacked image does the same).
 
 ## Ashita and Windower
 
-- **One addon, two loaders.** `addon/xiperf_core.lua` is the addon on both: the fixes switched, what is remembered,
-  the commands, status, the report's lines, the stall log, the profile, the benchmark, the addon test. It is plain
-  Lua 5.1 (Windower's Lua: no LuaJIT, no ffi; `tests/lua51_check.lua` checks). It calls the DLL through `N`, the same
-  functions on both: on Ashita `addon/xiperf_native.lua` makes them of the ffi exports; on Windower the DLL is a Lua C
-  module (`src/windower/lua_module.c`, built only into `xiperf-<version>-windower.dll`) giving them itself. Each
-  loader's entry file (`addon/xiperf.lua`, `windower/xiperf/xiperf.lua`) loads the DLL and wires up its events and
-  commands; Ashita's has the settings window.
-- **The Windower DLL** is the same C, plus the module, linked against Windower's `LuaCore.dll` (which exports the Lua
-  5.1 API) by an import library made at build time from `src/windower/luacore.def`; nothing of Windower's is in the
-  repository. Windower loads it with `package.loadlib(<dll>, 'luaopen_xiperf')`, by its versioned name.
-- **The render thread** (Windower): Windower runs its addons' Lua on a thread of its own while the game draws, and
-  the game's device is not made for two threads. So the module makes every switch (each patch of the game's code, each
-  hook into the device's vtables, each letting go of device objects), the stall log's and the profile's start (so they
-  sample the thread that draws) and the profile's end at the next `Present`, on the thread that draws: posted
-  (`render_post` of `src/render_call.h`, the suite's shared copy, through `xp_post` in `src/later.c`: by xiperf's own
-  `Present` hook once it is in, by the header's boot hook before, which is never put in twice), each made after every
-  call posted before it. Nothing is made on the Lua thread, and the Lua never waits for a frame: Windower's render
-  thread may be waiting, in Windower's own hook, for the Lua thread to take an event, and a wait held both until it ran
-  out (frames of exactly 5 s at zone changes, 2026-12-01). A switch's result suspends the coroutine that asked for it
-  (the module yields): the entry (`windower/xiperf/xiperf.lua`) runs xiperf's work as tasks, one at a time (each
-  frame's own, the start in the first, each command), and goes on with a suspended one at a later prerender once its
-  switch is made (`collect`). With no frame, a task simply waits. With no device found, the module raises a Lua error
-  starting "no device". `thread_ms` is read from the Lua thread: the CPU time of the thread the frame work last ran on
-  (the one that draws). The first call made in a DLL settles another xiperf DLL's unload still waiting (a reload to
-  another version: `xiperf_posts_settle`). The frame's own work
-  (`xiperf_frame`: the glare read-back, which locks the device's surfaces; the profile's end, which takes its hooks out;
-  the frame clock and which thread draws) is not made from `prerender`, which comes on the Lua thread: the first
-  `prerender` asks for it (`xp_frames`), and xiperf's own `Present` hook (`src/later.c`, chain-registered and placed
-  like the others) makes it at every `Present` from then on. The unload posts every switch off to the next frame, no
-  one waiting, after every call posted before it (`unload_now` in the module). `thread_ms` of the drawing thread is what
-  lets the addon test and the benchmark measure the game thread on Windower; the Lua thread's own reads about 0. So loading switches nothing in the load event: the fixes go on at the first `prerender` after it
-  (`A.load(true)`), when the game draws again.
-- **Not ready at load:** a switch that needs something the game makes at start-up and does not have yet says "not
-  ready" rather than "not found": texture reuse and the state-block guard without a Direct3D device, SSE skinning
-  before the game has made its CPU table (`xiperf_sse` returns -2). Loading tries those again 1 s later, then after
-  2, 4 ... 64 s more, says nothing of one that goes on (the load line said "on"; `/xp status` lists it as waiting
-  meanwhile), and says in one line what is still not ready after that. Using that switch (its command, `/xp off` or
-  `on`) drops its retry.
-- **The render thread** (Ashita): Ashita runs an addon's load, unload and commands on the thread the command came on,
-  while another thread draws (2026-11-30: a profile asked for from thread 42716, the game drawing on 35420; the
-  profile's report says which asked and which draws). Its `d3d_present` event comes on the thread that draws, so the
-  entry file (`addon/xiperf.lua`) makes everything that switches there: `A.load` at the first frame after loading, and
-  a command queued and made at the next frame (blocked at once, its reply a frame later). The settings window is drawn
-  there already. Waiting for the frame, as Windower's module does, could hold forever: the waiting thread holds the
-  addon's Lua, and Ashita's Present runs the addon's `d3d_present` (that same Lua) before reaching the device. So the
-  unload is handed to the DLL instead (`src/later.c`, `xiperf_unload_later`): it stays loaded (pinned), puts a
-  `Present` hook of its own on the device and makes every switch off there at the next frame, with no one waiting,
-  then takes the hook out (left in, passing through, under another's hook; never put in twice). A load settles a
-  waiting unload at its first frame (`xiperf_unload_settle`), this DLL's and any other `xiperf-*.dll`'s in the game
-  (a reload to another version loads another DLL, whose fixes the old one's late unload would otherwise undo).
-- **The device without a loader** (`xi_device`, the suite's shared `src/xi_find.h`, behind `src/device.c`'s export): Ashita hands its addons the Direct3D device; Windower does not.
-  The game keeps its graphics object in a global, its `IDirect3DDevice8` at +0x0C (the global is read before 1595 of
-  the game's device calls in 2026-11-12's FFXiMain.dll: 748 SetRenderState, 706 SetTextureStageState, 111
-  SetTexture...). It is found by the game's code that reads it, as every fix finds its code: `SetTexture(0, NULL)` at
-  the end of a function (`a1 ? ? ? ? 6a 00 6a 00 8b 40 0c 50 8b 08 ff 91 f4 00 00 00 5e 81 c4 94 00 00 00 c3`), or
-  a second site if that one moved. What it points to is taken for a device only when its vtable's entries are code in
-  a loaded module. The global is at +0x45666c in 2026-10-05's image and +0x45781c in 2026-11-12's; the test finds it
-  in the image and checks a stand-in graphics object hands back the test's device, and that a non-device is refused.
-  On Ashita xiperf still uses Ashita's device; the report says whether the DLL finds the game's too (on Ashita it is
-  a layer apart from Ashita's: the game is handed Ashita's).
-- **Windower's layer**: the game's texture calls reach the device through Windower's `Hook.dll` as they do through
-  `Ashita.dll`; texture reuse lets either pass the game's calls on (checked on the test server: 152 textures handed
-  back over two zone changes, none counted as not the game's).
-- **What is Ashita's only**: the settings window (imgui), the update check and the clipboard report (the suite's
-  `xiupdate.lua` and `xireport.lua`, which need ffi). On Windower `//xp report` writes `report.txt` (the fixes'
-  states, their counts, the DLL's environment line). The addon test there takes the addons named, or those
-  `Windower\scripts\init.txt` loads (Windower cannot list the addons loaded), and unloads and loads them with
-  `lua unload` and `lua load`. Each frame's tick comes from Windower's `prerender` event.
+- **One addon, two loaders.** `addon/xiperf_core.lua` is the addon on both: the fixes switched, what is remembered, the commands, status, the report's lines, the stall log, the profile, the benchmark, the addon test. It is plain Lua 5.1 (Windower's Lua: no LuaJIT, no ffi; `tests/lua51_check.lua` checks). It calls the DLL through `N`, the same functions on both: on Ashita `addon/xiperf_native.lua` makes them of the ffi exports; on Windower the DLL is a Lua C module (`src/windower/lua_module.c`, built only into `xiperf-<version>-windower.dll`) giving them itself. Each loader's entry file (`addon/xiperf.lua`, `windower/xiperf/xiperf.lua`) loads the DLL and wires up its events and commands; Ashita's has the settings window.
+- **The Windower DLL** is the same C, plus the module, linked against Windower's `LuaCore.dll` (which exports the Lua 5.1 API) by an import library made at build time from `src/windower/luacore.def`; nothing of Windower's is in the repository. Windower loads it with `package.loadlib(<dll>, 'luaopen_xiperf')`, by its versioned name.
+- **The render thread** (Windower): Windower runs its addons' Lua on a thread of its own while the game draws, and the game's device is not made for two threads. So the module makes every switch (each patch of the game's code, each hook into the device's vtables, each letting go of device objects), the stall log's and the profile's start (so they sample the thread that draws) and the profile's end at the next `Present`, on the thread that draws: posted (`render_post` of `src/render_call.h`, the suite's shared copy, through `xp_post` in `src/later.c`: by xiperf's own `Present` hook once it is in, by the header's boot hook before, which is never put in twice), each made after every call posted before it. Nothing is made on the Lua thread, and the Lua never waits for a frame: Windower's render thread may be waiting, in Windower's own hook, for the Lua thread to take an event, and a wait held both until it ran out (frames of exactly 5 s at zone changes, 2026-12-01). A switch's result suspends the coroutine that asked for it (the module yields): the entry (`windower/xiperf/xiperf.lua`) runs xiperf's work as tasks, one at a time (each frame's own, the start in the first, each command), and goes on with a suspended one at a later prerender once its switch is made (`collect`). With no frame, a task simply waits. With no device found, the module raises a Lua error starting "no device". `thread_ms` is read from the Lua thread: the CPU time of the thread the frame work last ran on (the one that draws). The first call made in a DLL settles another xiperf DLL's unload still waiting (a reload to another version: `xiperf_posts_settle`). The frame's own work (`xiperf_frame`: the glare read-back, which locks the device's surfaces; the profile's end, which takes its hooks out; the frame clock and which thread draws) is not made from `prerender`, which comes on the Lua thread: the first `prerender` asks for it (`xp_frames`), and xiperf's own `Present` hook (`src/later.c`, chain-registered and placed like the others) makes it at every `Present` from then on. The unload posts every switch off to the next frame, no one waiting, after every call posted before it (`unload_now` in the module). `thread_ms` of the drawing thread is what lets the addon test and the benchmark measure the game thread on Windower; the Lua thread's own reads about 0. So loading switches nothing in the load event: the fixes go on at the first `prerender` after it (`A.load(true)`), when the game draws again.
+- **Not ready at load:** a switch that needs something the game makes at start-up and does not have yet says "not ready" rather than "not found": texture reuse and the state-block guard without a Direct3D device, SSE skinning before the game has made its CPU table (`xiperf_sse` returns -2). Loading tries those again 1 s later, then after 2, 4 ... 64 s more, says nothing of one that goes on (the load line said "on"; `/xp status` lists it as waiting meanwhile), and says in one line what is still not ready after that. Using that switch (its command, `/xp off` or `on`) drops its retry.
+- **The render thread** (Ashita): Ashita runs an addon's load, unload and commands on the thread the command came on, while another thread draws (2026-11-30: a profile asked for from thread 42716, the game drawing on 35420; the profile's report says which asked and which draws). Its `d3d_present` event comes on the thread that draws, so the entry file (`addon/xiperf.lua`) makes everything that switches there: `A.load` at the first frame after loading, and a command queued and made at the next frame (blocked at once, its reply a frame later). The settings window is drawn there already. Waiting for the frame, as Windower's module does, could hold forever: the waiting thread holds the addon's Lua, and Ashita's Present runs the addon's `d3d_present` (that same Lua) before reaching the device. So the unload is handed to the DLL instead (`src/later.c`, `xiperf_unload_later`): it stays loaded (pinned), puts a `Present` hook of its own on the device and makes every switch off there at the next frame, with no one waiting, then takes the hook out (left in, passing through, under another's hook; never put in twice). A load settles a waiting unload at its first frame (`xiperf_unload_settle`), this DLL's and any other `xiperf-*.dll`'s in the game (a reload to another version loads another DLL, whose fixes the old one's late unload would otherwise undo).
+- **The device without a loader** (`xi_device`, the suite's shared `src/xi_find.h`, behind `src/device.c`'s export): Ashita hands its addons the Direct3D device; Windower does not. The game keeps its graphics object in a global, its `IDirect3DDevice8` at +0x0C (the global is read before 1595 of the game's device calls in 2026-11-12's FFXiMain.dll: 748 SetRenderState, 706 SetTextureStageState, 111 SetTexture...). It is found by the game's code that reads it, as every fix finds its code: `SetTexture(0, NULL)` at the end of a function (`a1 ? ? ? ? 6a 00 6a 00 8b 40 0c 50 8b 08 ff 91 f4 00 00 00 5e 81 c4 94 00 00 00 c3`), or a second site if that one moved. What it points to is taken for a device only when its vtable's entries are code in a loaded module. The global is at +0x45666c in 2026-10-05's image and +0x45781c in 2026-11-12's; the test finds it in the image and checks a stand-in graphics object hands back the test's device, and that a non-device is refused. On Ashita xiperf still uses Ashita's device; the report says whether the DLL finds the game's too (on Ashita it is a layer apart from Ashita's: the game is handed Ashita's).
+- **Windower's layer**: the game's texture calls reach the device through Windower's `Hook.dll` as they do through `Ashita.dll`; texture reuse lets either pass the game's calls on (checked on the test server: 152 textures handed back over two zone changes, none counted as not the game's).
+- **What is Ashita's only**: the settings window (imgui), the update check and the clipboard report (the suite's `xiupdate.lua` and `xireport.lua`, which need ffi). On Windower `//xp report` writes `report.txt` (the fixes' states, their counts, the DLL's environment line). The addon test there takes the addons named, or those `Windower\scripts\init.txt` loads (Windower cannot list the addons loaded), and unloads and loads them with `lua unload` and `lua load`. Each frame's tick comes from Windower's `prerender` event.
 
 ## Build, test, install
 
@@ -680,29 +353,11 @@ the function, and check it is found once (`xi_find`; a byte-pattern search over 
 bash build.sh [unpacked FFXiMain image]
 ```
 
-Builds `build/xiperf-<version>.dll` (the version is `XI_VERSION` when set, as `install.ps1` sets it, else
-`addon/xiperf.lua`'s) and `build/xiperf-<version>-windower.dll`
-(the same code as a Windower Lua module; `i686-w64-mingw32-dlltool` makes its import library). It needs `i686-w64-mingw32-gcc` (on
-Windows, from WSL: `sudo apt install gcc-mingw-w64-i686`), `python3`, and `luajit` for the Lua tests. The tests on
-the game's code run against an unpacked FFXiMain.dll image at both load addresses the game uses (0x10000000 and
-0x0E8E0000); without one, they are skipped and only the Lua tests run. Images of the game's code are never committed.
+Builds `build/xiperf-<version>.dll` (the version is `XI_VERSION` when set, as `install.ps1` sets it, else `addon/xiperf.lua`'s) and `build/xiperf-<version>-windower.dll` (the same code as a Windower Lua module; `i686-w64-mingw32-dlltool` makes its import library). It needs `i686-w64-mingw32-gcc` (on Windows, from WSL: `sudo apt install gcc-mingw-w64-i686`), `python3`, and `luajit` for the Lua tests. The tests on the game's code run against an unpacked FFXiMain.dll image at both load addresses the game uses (0x10000000 and 0x0E8E0000); without one, they are skipped and only the Lua tests run. Images of the game's code are never committed.
 
-Only what changed is built again, and the tests run only when something they use (the DLL, the test program, the
-Lua, the images, the wrappers' files) changed since they last all passed (`build/.passed-<version>`); `--force` builds
-and tests everything. The test runs are independent and run at once, each with its own folder, log and temporary
-files: the installed game's check, the full test (its two load addresses one after the other, since its speed checks
-time the encoders), the glare test, DXVK, the three wrappers and the Lua tests. A build started while another runs
-waits for it (`build/.lock`). A full run takes about 20 s.
+Only what changed is built again, and the tests run only when something they use (the DLL, the test program, the Lua, the images, the wrappers' files) changed since they last all passed (`build/.passed-<version>`); `--force` builds and tests everything. The test runs are independent and run at once, each with its own folder, log and temporary files: the installed game's check, the full test (its two load addresses one after the other, since its speed checks time the encoders), the glare test, DXVK, the three wrappers and the Lua tests. A build started while another runs waits for it (`build/.lock`). A full run takes about 20 s.
 
-The image is made from the game's own file: `python3 tools/unpack.py <FFXiMain.dll> <image.bin>`. The file's code is
-LZSS-packed in its POL1 section (the game's start-up stub unpacks it); the tool lays out the sections as Windows loads
-them and unpacks the code into `.text`, giving what the game has in memory at 0x10000000, byte for byte (checked
-against an image dumped from memory). When `XIPERF_GAME` is set, the build unpacks the installed FFXiMain.dll into
-`build/game/` (again whenever the DLL is newer) and checks it: `test.exe <image> <dll> 10000000 check` says which fixes
-find their code in that build and that each goes in and out leaving it exactly as it was, and the build fails unless
-all six do. That works on any build, so after a game update it shows at once what still works. The full tests are
-written for 2026-10-05 (they call the game's functions at their addresses there); `XIPERF_IMAGE` names that image,
-and without it they use the installed game's.
+The image is made from the game's own file: `python3 tools/unpack.py <FFXiMain.dll> <image.bin>`. The file's code is LZSS-packed in its POL1 section (the game's start-up stub unpacks it); the tool lays out the sections as Windows loads them and unpacks the code into `.text`, giving what the game has in memory at 0x10000000, byte for byte (checked against an image dumped from memory). When `XIPERF_GAME` is set, the build unpacks the installed FFXiMain.dll into `build/game/` (again whenever the DLL is newer) and checks it: `test.exe <image> <dll> 10000000 check` says which fixes find their code in that build and that each goes in and out leaving it exactly as it was, and the build fails unless all six do. That works on any build, so after a game update it shows at once what still works. The full tests are written for 2026-10-05 (they call the game's functions at their addresses there); `XIPERF_IMAGE` names that image, and without it they use the installed game's.
 
 Settings for your machine go in `local.env` beside `build.sh` (not committed), one `KEY=value` a line:
 
@@ -713,9 +368,7 @@ Settings for your machine go in `local.env` beside `build.sh` (not committed), o
 | `XIPERF_ASHITA` | The Ashita folder (a Windows path), for `install.ps1` |
 | `XIPERF_WINDOWER` | The Windower folder (a Windows path): `install.ps1` then installs Windower's build too, from the same run |
 
-The device test (the glare read-back, texture reuse and model buffers on a real Direct3D 8 device) runs on every
-Direct3D 8 players use, each in a folder of its own beside a copy of the test program (a `d3d8.dll` beside the
-program wins the DLL search), and prints which `d3d8.dll` it got and what that loaded under it:
+The device test (the glare read-back, texture reuse and model buffers on a real Direct3D 8 device) runs on every Direct3D 8 players use, each in a folder of its own beside a copy of the test program (a `d3d8.dll` beside the program wins the DLL search), and prints which `d3d8.dll` it got and what that loaded under it:
 
 | Direct3D 8 | Runs on | When |
 |---|---|---|
@@ -724,10 +377,7 @@ program wins the DLL search), and prints which `d3d8.dll` it got and what that l
 | d3d8to9 (crosire) | Direct3D 9 | when downloaded (below) |
 | dgVoodoo2 (Dege) | Direct3D 11, and Direct3D 12 | when downloaded (below) |
 
-`tools/wrappers.sh` runs the last three; the build runs it when `build/wrappers/dl` exists. Their files are not
-committed: download d3d8to9's `d3d8.dll` (github.com/crosire/d3d8to9 releases) as `build/wrappers/dl/d3d8to9.dll`,
-and from dgVoodoo2's zip (github.com/dege-diosg/dgVoodoo2 releases) `MS/x86/D3D8.dll` as `dgv_D3D8.dll` and
-`dgVoodoo.conf`. The script sets dgVoodoo2's output API (`d3d11_fl11_0`, `d3d12_fl11_0`), windowed, no watermark.
+`tools/wrappers.sh` runs the last three; the build runs it when `build/wrappers/dl` exists. Their files are not committed: download d3d8to9's `d3d8.dll` (github.com/crosire/d3d8to9 releases) as `build/wrappers/dl/d3d8to9.dll`, and from dgVoodoo2's zip (github.com/dege-diosg/dgVoodoo2 releases) `MS/x86/D3D8.dll` as `dgv_D3D8.dll` and `dgVoodoo.conf`. The script sets dgVoodoo2's output API (`d3d11_fl11_0`, `d3d12_fl11_0`), windowed, no watermark.
 
 The test checks:
 - the three entry points return xiperf's blocks;
@@ -736,85 +386,42 @@ The test checks:
 - the no-compression switch sets its values and restores the game's;
 - the bump maps match the game's code bit for bit;
 - the stall sampler finds a thread calling into Direct3D and ignores DXVK's own;
-- on the device: texture reuse hands back only to the game's calls (this program stands for FFXiMain), also through a
-  stand-in `Ashita.dll` passing the call on and through the profile's hook, and not to another caller or to the
-  stand-in's own textures.
+- on the device: texture reuse hands back only to the game's calls (this program stands for FFXiMain), also through a stand-in `Ashita.dll` passing the call on and through the profile's hook, and not to another caller or to the stand-in's own textures.
 
 ```
 .\install.ps1 [-Ashita <ashita folder>] [-Windower <Windower folder>] [-AshitaOnly]
 ```
 
-Builds, tests, then copies the addon's Lua and the DLL to `ashita\addons\xiperf\`, or with `-Windower` (alone) the
-files `windower/MANIFEST` lists to `Windower\addons\xiperf\` (both when both are given). With `XIPERF_WINDOWER` in
-`local.env`, a plain run installs both; `-AshitaOnly` installs Ashita's alone. Install both loaders from one run,
-never two: the version comes from git, and a commit landing between two runs names the second's files with another.
-The version is this checkout's build (`tools/xiver.py build`, [Releases](#releases)): the DLLs are built with it and
-the entries copied say it, and `/xp status` says it in game. Load it with
-`/addon load xiperf` (Ashita) or `//lua load xiperf` (Windower). After an update, reload it.
+Builds, tests, then copies the addon's Lua and the DLL to `ashita\addons\xiperf\`, or with `-Windower` (alone) the files `windower/MANIFEST` lists to `Windower\addons\xiperf\` (both when both are given). With `XIPERF_WINDOWER` in `local.env`, a plain run installs both; `-AshitaOnly` installs Ashita's alone. Install both loaders from one run, never two: the version comes from git, and a commit landing between two runs names the second's files with another. The version is this checkout's build (`tools/xiver.py build`, [Releases](#releases)): the DLLs are built with it and the entries copied say it, and `/xp status` says it in game. Load it with `/addon load xiperf` (Ashita) or `//lua load xiperf` (Windower). After an update, reload it.
 
-The DLL pins itself while patched, so unloading the addon is safe. The game keeps a pinned DLL loaded, so each
-build has its own filename. The addon removes older ones at load (any the game still has loaded stay until it
-restarts).
+The DLL pins itself while patched, so unloading the addon is safe. The game keeps a pinned DLL loaded, so each build has its own filename. The addon removes older ones at load (any the game still has loaded stay until it restarts).
 
 ## Not shipped
 
-- **`__ftol`** (0x311c6c), the CRT float-to-int the game calls everywhere. An in-place SSE3 `fisttp` version gave
-  identical results for every input, but was no faster in real code: 3.00 ms per million calls either way. The CPU
-  hides the control-word loads.
-- **The object-list cleanup** (0x71fd0, a quadratic find-predecessor, up to 188 ms): a cache would go stale through
-  list changes xiperf cannot see, and could corrupt the game's object list.
+- **`__ftol`** (0x311c6c), the CRT float-to-int the game calls everywhere. An in-place SSE3 `fisttp` version gave identical results for every input, but was no faster in real code: 3.00 ms per million calls either way. The CPU hides the control-word loads.
+- **The object-list cleanup** (0x71fd0, a quadratic find-predecessor, up to 188 ms): a cache would go stale through list changes xiperf cannot see, and could corrupt the game's object list.
 - **The ~53 ms waits in Clear**: DXVK synchronising with its command-stream thread. They need a change inside DXVK.
 
 ## Releases
 
-Changes land on main one at a time, each tested; players get them in releases, made now and then when the maintainer
-decides, so an update notice means something worth installing. A release is made on GitHub, from main.
+Changes land on main one at a time, each tested; players get them in releases, made now and then when the maintainer decides, so an update notice means something worth installing. A release is made on GitHub, from main.
 
-- **The version in the repo is always a release's** (two numbers: 2.50): the last one, until the next is made. Only a
-  release sets it, in `addon/xiperf.lua` and `windower/xiperf/xiperf.lua` (`tests/test_windower.lua` checks they
-  match); no change and no pull request touches it or `CHANGELOG.md`.
-- **A build between releases** is the last release and one more number: how many commits it has since
-  that release, merged branches' too (2.50.3). It comes from git when you build (`python tools/xiver.py build`), never a commit:
-  `install.ps1` names the DLLs with it (`xiperf-2.50.3.dll`, so every build has its own file name) and writes it into
-  the entries it installs. The addon removes older DLLs at load, whatever their number of parts. Versions sort as
-  numbers (2.50 < 2.50.3 < 2.51), and the update check compares them so, so a build never says a release is out unless
-  a newer one is.
-- **Each change** says what it does for a player (or `- For contributors:` what only contributors see) in a file of its
-  own, `changes/<name>.md` ([how](https://github.com/xirefined/xiperf/blob/main/changes/README.md)), so two changes never touch the same lines.
-  `python tools/xiver.py pending` lists what is waiting.
+- **The version in the repo is always a release's** (two numbers: 2.50): the last one, until the next is made. Only a release sets it, in `addon/xiperf.lua` and `windower/xiperf/xiperf.lua` (`tests/test_windower.lua` checks they match); no change and no pull request touches it or `CHANGELOG.md`.
+- **A build between releases** is the last release and one more number: how many commits it has since that release, merged branches' too (2.50.3). It comes from git when you build (`python tools/xiver.py build`), never a commit: `install.ps1` names the DLLs with it (`xiperf-2.50.3.dll`, so every build has its own file name) and writes it into the entries it installs. The addon removes older DLLs at load, whatever their number of parts. Versions sort as numbers (2.50 < 2.50.3 < 2.51), and the update check compares them so, so a build never says a release is out unless a newer one is.
+- **Each change** says what it does for a player (or `- For contributors:` what only contributors see) in a file of its own, `changes/<name>.md` ([how](https://github.com/xirefined/xiperf/blob/main/changes/README.md)), so two changes never touch the same lines. `python tools/xiver.py pending` lists what is waiting.
 
-GitHub runs `tools/ci.sh` (the DLL build, the Lua tests, nothing that must not be shared) on every push to main and
-every pull request (`.github/workflows/checks.yml`). The last check needs git to read the checkout: where it can't (a
-worktree made on Windows, run from WSL), `ci.sh` says it skipped it, and on GitHub fails. GitHub also refuses a pull
-request that sets a version or edits `CHANGELOG.md` (`tools/xiver.py pr`).
+GitHub runs `tools/ci.sh` (the DLL build, the Lua tests, nothing that must not be shared) on every push to main and every pull request (`.github/workflows/checks.yml`). The last check needs git to read the checkout: where it can't (a worktree made on Windows, run from WSL), `ci.sh` says it skipped it, and on GitHub fails. GitHub also refuses a pull request that sets a version or edits `CHANGELOG.md` (`tools/xiver.py pr`).
 
-Making one: first `bash build.sh --force` on main with the game (the tests on the game's code, which GitHub's runner
-can't run), and main pushed. Then on GitHub: Actions, **prepare release**, Run workflow on main, with patch or minor
-(both 2.50 to 2.51), major (3.0) or an exact version; "dry run" makes and tests it and pushes nothing.
+Making one: first `bash build.sh --force` on main with the game (the tests on the game's code, which GitHub's runner can't run), and main pushed. Then on GitHub: Actions, **prepare release**, Run workflow on main, with patch or minor (both 2.50 to 2.51), major (3.0) or an exact version; "dry run" makes and tests it and pushes nothing.
 
-The workflow (`.github/workflows/prepare-release.yml`) gathers the change files into `CHANGELOG.md` as
-`## 2.51 (<date>)`, in the order they came onto main, deletes them and sets the version in both entries
-(`tools/xiver.py release`); runs `tools/ci.sh` and `release.sh` on that; commits `2.51: release`, tags `v2.51` and
-pushes both at once (nothing if main moved on meanwhile: run it again). Then `.github/workflows/release.yml` runs
-`release.sh` again from the tag and creates the release named `xiperf 2.51`, its notes that version's section of
-`CHANGELOG.md` and the zips' SHA-256, with the zips and `SHA256SUMS.txt` attached. It is a pre-release while
-`PRERELEASE` in that file is `'true'`. Afterwards, pull main: the release commit is GitHub's.
+The workflow (`.github/workflows/prepare-release.yml`) gathers the change files into `CHANGELOG.md` as `## 2.51 (<date>)`, in the order they came onto main, deletes them and sets the version in both entries (`tools/xiver.py release`); runs `tools/ci.sh` and `release.sh` on that; commits `2.51: release`, tags `v2.51` and pushes both at once (nothing if main moved on meanwhile: run it again). Then `.github/workflows/release.yml` runs `release.sh` again from the tag and creates the release named `xiperf 2.51`, its notes that version's section of `CHANGELOG.md` and the zips' SHA-256, with the zips and `SHA256SUMS.txt` attached. It is a pre-release while `PRERELEASE` in that file is `'true'`. Afterwards, pull main: the release commit is GitHub's.
 
 ```
 bash release.sh [unpacked FFXiMain image]
 ```
 
-packs only a release as made (`tools/xiver.py packable`: nothing waiting in `changes/`, the changelog's newest section
-this version's); it builds and tests, and packs `build/release/xiperf-<version>.zip` (Ashita's: `addons/xiperf/` with
-the Lua files and the DLL) and `xiperf-<version>-windower.zip` (the files `windower/MANIFEST` lists), each with
-`LICENSE`, the README, this file, the changelog and `docs/`. With `XIREFINED_CI` set, as on GitHub, the game's tests
-are skipped.
+packs only a release as made (`tools/xiver.py packable`: nothing waiting in `changes/`, the changelog's newest section this version's); it builds and tests, and packs `build/release/xiperf-<version>.zip` (Ashita's: `addons/xiperf/` with the Lua files and the DLL) and `xiperf-<version>-windower.zip` (the files `windower/MANIFEST` lists), each with `LICENSE`, the README, this file, the changelog and `docs/`. With `XIREFINED_CI` set, as on GitHub, the game's tests are skipped.
 
-If main is protected so that GitHub Actions may not push to it: a repository secret `RELEASE_TOKEN` (a token that
-may), or let GitHub Actions bypass the rule. A release run that failed after the tag was pushed: Actions, **release**,
-Run workflow, with the tag. A fix for a released version that can't wait: a branch from its tag, the fix and its
-change file, then `python tools/xiver.py release <version>`, a commit `<version>: release` and its tag, the tag pushed
-on its own (it runs `release.yml`), and the branch merged back into main.
+If main is protected so that GitHub Actions may not push to it: a repository secret `RELEASE_TOKEN` (a token that may), or let GitHub Actions bypass the rule. A release run that failed after the tag was pushed: Actions, **release**, Run workflow, with the tag. A fix for a released version that can't wait: a branch from its tag, the fix and its change file, then `python tools/xiver.py release <version>`, a commit `<version>: release` and its tag, the tag pushed on its own (it runs `release.yml`), and the branch merged back into main.
 
-`tools/xiver.py`, `tools/test_xiver.py` and the three workflows are the same files in every xirefined repo: change
-them in xihdui, whose `tools/suite.py` copies them.
+`tools/xiver.py`, `tools/test_xiver.py` and the three workflows are the same files in every xirefined repo: change them in xihdui, whose `tools/suite.py` copies them.
