@@ -792,6 +792,26 @@ static int GlareTest(unsigned char* base, HMODULE m) {
         sbs(ss);
         printf("      state blocks: %g references taken, %g slots read back from the device\n", ss[3], ss[4]);
         GCHECK(ss[0] == 1 && ss[1] == 0 && ss[2] == 0 && ss[3] >= 2, "state blocks: each block deleted, nothing held after (%g blocks, %g held, %g taken)", ss[1], ss[2], ss[3]);
+        // a texture set through xiperf's setter, then unbound below it (as xihdui binds its own below xiperf's hooks) and
+        // let go of by the game: freed. A block made then saves what the device binds, not what xiperf saw set (an
+        // AddRef on the freed texture, and its Release at the block's delete, crashed the game on dgVoodoo2)
+        {
+            typedef HRESULT(__stdcall * SetTexFn)(IDirect3DDevice8*, DWORD, IDirect3DBaseTexture8*);
+            IDirect3DTexture8* ft = NULL; DWORD fk = 0;
+            IDirect3DDevice8_CreateTexture(dev, 64, 64, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &ft);
+            if (ft) {
+                IDirect3DDevice8_SetTexture(dev, 0, (IDirect3DBaseTexture8*)ft);
+                ((SetTexFn)settex0)(dev, 0, NULL);          // (below xiperf's hook: not seen)
+                ULONG fr = IDirect3DTexture8_Release(ft);   // (freed: nothing holds it now)
+                double before[12] = { 0 };
+                sbs(before);
+                IDirect3DDevice8_CreateStateBlock(dev, D3DSBT_ALL, &fk);
+                sbs(ss);
+                GCHECK(fr == 0 && ss[2] == before[2] && ss[3] == before[3],
+                       "state blocks: a texture unbound below xiperf's setter and freed is not held by a block made after (%g held, %g taken; before %g, %g)", ss[2], ss[3], before[2], before[3]);
+                IDirect3DDevice8_DeleteStateBlock(dev, fk);
+            }
+        }
         // a block made before the guard was on (as the game makes some before addons load), applied with it on: what it
         // binds is not known, read back when an all-state block saves it, and held
         {
