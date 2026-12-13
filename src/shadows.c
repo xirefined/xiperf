@@ -52,6 +52,43 @@ static int g_on;
 static double g_meshes, g_passed, g_tris_passed;
 
 #define MARGIN (1.0f / 64.0f)
+
+// the box of a mesh's triangles' vertices
+static void mesh_box(const float* vert, const uint16_t* idx, int n, float lo[3], float hi[3]) {
+    for (int c = 0; c < 3; c++) { lo[c] = 1e30f; hi[c] = -1e30f; }
+    for (int t = 0; t < n; t++, idx += 4) {
+        unsigned ix[3] = { idx[0] & 0x7fffu, idx[1] & 0x3fffu, idx[2] & 0x3fffu };   // (the game's masks)
+        for (int k = 0; k < 3; k++) {
+            const float* p = vert + 3 * ix[k];
+            for (int c = 0; c < 3; c++) { if (p[c] < lo[c]) lo[c] = p[c]; if (p[c] > hi[c]) hi[c] = p[c]; }
+        }
+    }
+}
+// Boxes kept from earlier frames: the ground's meshes are the same every frame, and working a box out again was most
+// of this fix's own time (with 100 characters around, 1.9% of the game's thread; xiperf's profile, 2026-12-12). Kept
+// by the mesh's address, its vertices', its indices' and its count, with its first and last triangle's indices, so
+// a mesh made again in the same memory (another zone) is worked out again.
+typedef struct { const void* tris; const float* vert; const uint16_t* idx; int n; uint32_t first, last; float lo[3], hi[3]; } Box;
+#define BOXES 2048
+static Box g_box[BOXES];
+static int g_check;              // XIPERF_SHADOWS_CHECK: work every box out again and count those that differ
+static double g_differ;
+static const Box* box_of(const void* tris, const float* vert, const uint16_t* idx, int n) {
+    uint32_t first = *(const uint32_t*)idx, last = *(const uint32_t*)(idx + 4 * (n - 1));
+    Box* b = &g_box[((uintptr_t)tris >> 4 ^ (uintptr_t)tris >> 15) & (BOXES - 1)];
+    if (b->tris == tris && b->vert == vert && b->idx == idx && b->n == n && b->first == first && b->last == last) {
+        if (g_check) {
+            float lo[3], hi[3];
+            mesh_box(vert, idx, n, lo, hi);
+            if (memcmp(lo, b->lo, sizeof lo) || memcmp(hi, b->hi, sizeof hi)) g_differ++;
+        }
+        return b;
+    }
+    b->tris = tris; b->vert = vert; b->idx = idx; b->n = n; b->first = first; b->last = last;
+    mesh_box(vert, idx, n, b->lo, b->hi);
+    return b;
+}
+
 // whether the mesh at this frame (the game's esp at the site) has no triangle within the shadow's texture
 int __cdecl shadow_pass(uint8_t* frame) {
     uint8_t* tris = *(uint8_t**)(frame + 0x6c);
@@ -61,14 +98,8 @@ int __cdecl shadow_pass(uint8_t* frame) {
     const uint16_t* idx = *(const uint16_t**)(tris + 8);
     g_meshes++;
     if (n <= 0 || !vert || !idx) return 0;
-    float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
-    for (int t = 0; t < n; t++, idx += 4) {
-        unsigned ix[3] = { idx[0] & 0x7fffu, idx[1] & 0x3fffu, idx[2] & 0x3fffu };   // (the game's masks)
-        for (int k = 0; k < 3; k++) {
-            const float* p = vert + 3 * ix[k];
-            for (int c = 0; c < 3; c++) { if (p[c] < lo[c]) lo[c] = p[c]; if (p[c] > hi[c]) hi[c] = p[c]; }
-        }
-    }
+    const Box* b = box_of(tris, vert, idx, n);
+    const float *lo = b->lo, *hi = b->hi;
     const float* m = (const float*)(frame + 0x1c);   // (the projection: column 0 u, column 2 v; rows of 16 bytes)
     float umin = 1e30f, umax = -1e30f, vmin = 1e30f, vmax = -1e30f;
     for (int c = 0; c < 8; c++) {
@@ -124,6 +155,8 @@ EXPORT int xiperf_shadows(void* base, int on) {
         return 1;
     }
     if (g_on) return 1;
+    memset(g_box, 0, sizeof g_box);   // (boxes kept from before it went out may be another zone's)
+    g_check = GetEnvironmentVariableA("XIPERF_SHADOWS_CHECK", NULL, 0) > 0;
     uint8_t* site = xp_find_shadows(b);
     if (!site || site[0] == 0xE9) return 0;
     uint8_t* t = site - SITE_AT;
@@ -141,9 +174,11 @@ EXPORT int xiperf_shadows(void* base, int on) {
     g_on = 1;
     return 1;
 }
-// out[0] on, [1] meshes looked at, [2] meshes passed over (beside the shadow), [3] their triangles (at least 4)
-EXPORT void xiperf_shadows_stats(double* out) { out[0] = g_on; out[1] = g_meshes; out[2] = g_passed; out[3] = g_tris_passed; }
+// out[0] on, [1] meshes looked at, [2] meshes passed over (beside the shadow), [3] their triangles (at least 4); with
+// XIPERF_SHADOWS_CHECK set when it went in, [3] is instead the kept boxes that differed from one worked out again
+EXPORT void xiperf_shadows_stats(double* out) { out[0] = g_on; out[1] = g_meshes; out[2] = g_passed; out[3] = g_check ? g_differ : g_tris_passed; }
 // for the tests: where the site is in the image at base (an offset; -1 not found)
 EXPORT int xiperf_shadows_site(void* base) { uint8_t* s = xp_find_shadows((uint8_t*)base); return s ? (int)(s - (uint8_t*)base) : -1; }
-// for the tests: the question for a frame laid out as the game's (1: passed over)
-EXPORT int xiperf_shadows_ask(void* frame) { return shadow_pass((uint8_t*)frame); }
+// for the tests: the question for a frame laid out as the game's (1: passed over), with no box kept from before (the
+// tests change a mesh's vertices in place)
+EXPORT int xiperf_shadows_ask(void* frame) { memset(g_box, 0, sizeof g_box); return shadow_pass((uint8_t*)frame); }
