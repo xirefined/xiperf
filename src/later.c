@@ -13,6 +13,8 @@
 //   thread: the read-back locked the device's surfaces there, and the stall log and the profile sampled that thread).
 //   And Windower's switches, each made at the next frame while its Lua waits (render_call); they come through this
 //   hook while it is in, through render_call.h's own before.
+// - The x87 conversion (x87.c), while it is asked for, on both loaders: its work at each Present, where the thread that
+//   draws has its FPU as the game has it (inside Ashita's Lua callback it need not be).
 // The hook is in the suite's chain (registered, placed by its rules), so another DLL's walk goes past it.
 #include <windows.h>
 #include <tlhelp32.h>
@@ -37,6 +39,8 @@ int xiperf_events(int on);
 int xiperf_skin(void* base, int on);
 int xiperf_shadows(void* base, int on);
 int xiperf_net(int on);
+void xiperf_x87_frame(void);                                             // x87.c
+void xp_x87_unload(void);
 void xp_chain_register(void* hook, void** next);                         // chain.c
 void xp_chain_place(void** vtbl, int slot, void* hook, void** next);
 int xp_chain_unhook(void** vtbl, int slot, void* hook, void* next);
@@ -46,6 +50,7 @@ typedef HRESULT(__stdcall* Present_t)(void*, const RECT*, const RECT*, HWND, con
 void xiperf_frame(void);
 static volatile LONG g_pending;      // 1: an unload waits for the next frame
 static volatile LONG g_each;         // 1: the frame's own work made at each Present (Windower's, while loaded)
+static volatile LONG g_x87;          // 1: the x87 conversion's work made at each Present
 static void** g_vt; static void* g_orig;
 static int g_in;                     // the hook is in (in the chain, or left under another's and passing through)
 static rc_job_t g_each_job;          // (Windower's frame work started: below)
@@ -54,6 +59,7 @@ static volatile DWORD g_draw_tid;    // (the thread the frame work last ran on: 
 // every switch off, as the addon's unload did it on the caller's thread before
 static void unload_now(void) {
     InterlockedExchange(&g_each, 0);   // (no frame work after the addon is gone)
+    xp_x87_unload();                   // (first: the game's own code back before the fixes put theirs back)
     xiperf_sampler_stop();
     xiperf_profile_unhook();
     xiperf_uncompressed(NULL, 0);
@@ -76,10 +82,11 @@ static HRESULT __stdcall later_present(void* self, const RECT* a, const RECT* b,
     if (InterlockedExchange(&g_pending, 0)) unload_now();   // (first: a reload's switches come after its unload)
     render_run();                                           // (Windower's calls waiting for this frame)
     if (g_each) { g_draw_tid = GetCurrentThreadId(); xiperf_frame(); }
+    if (g_x87) xiperf_x87_frame();
     // out again by the suite's chain when there is nothing more for it (put back when on top, spliced out from under a
     // hook of the suite above it); under another's hook that cannot be asked it stays, passing through, and is used
     // again rather than put in twice (it would call itself)
-    if (!g_each && !g_pending && xp_chain_unhook(g_vt, V_PRESENT, (void*)later_present, g_orig)) g_in = 0;
+    if (!g_each && !g_pending && !g_x87 && xp_chain_unhook(g_vt, V_PRESENT, (void*)later_present, g_orig)) g_in = 0;
     return orig(self, a, b, w, r);
 }
 // the hook in (on the thread that draws, or Ashita's unload's caller): 1 if it is
@@ -96,6 +103,15 @@ static int hook_in(void* dev) {
         xp_chain_place(g_vt, V_PRESENT, (void*)later_present, &g_orig);
         g_in = 1;
     }
+    return 1;
+}
+
+// the x87 conversion's work at each Present, on or off (x87.c; on the thread that draws): 1, or 0 without a device
+int xp_x87_frames(void* dev, int on) {
+    InterlockedExchange(&g_x87, 0);
+    if (!on) return 1;                 // (the hook takes itself out at the next frame)
+    if (!dev || !hook_in(dev)) return 0;
+    InterlockedExchange(&g_x87, 1);
     return 1;
 }
 

@@ -18,7 +18,7 @@
 
 ## The fixes
 
-Each is on by default except texture compression. Only texture compression, texture reuse and the state-block guard are remembered; the others come back on when xiperf loads.
+Each is on by default except texture compression. Only texture compression, texture reuse, the state-block guard and the x87 code are remembered; the others come back on when xiperf loads.
 
 | Command | What it does |
 |---|---|
@@ -34,17 +34,18 @@ Each is on by default except texture compression. Only texture compression, text
 | `/xp pads on` or `off` | The gamepad looked for only when a device is plugged in or out. While the one set in the game's settings is missing, the game looks for it every second and a half, a hitch each time |
 | `/xp net on` or `off` | The Network window's numbers without waiting on Windows |
 | `/xp encoder on` or `off` | The faster texture encoder (used with texture compression on) |
+| `/xp x87 auto`, `off`, `exact` or `fast` | For Macs: the game's x87 maths run as SSE2, which a Mac runs many times faster (remembered). `auto`, the default, is `exact` on a Mac and `off` everywhere else. `exact` gives the game's own results and is slower than the game's code on a PC; `fast` holds values as floats. It comes into use a few seconds later, after a pause of about half a second. `/xp x87` alone says which it is ([On a Mac](../README.md#on-a-mac)) |
 
 ## Measuring
 
 | Command | What it does |
 |---|---|
-| `/xp bench [seconds]` | Compares the game with xiperf's fixes on and off, switching every 5 seconds (60 seconds by default, 20 to 600, rounded to a multiple of 10). Stand somewhere busy and do the same thing throughout. The chat log says the difference in one line; every number is in the window and `bench_<time>.txt` |
+| `/xp bench [seconds]` | Compares the game with xiperf's fixes on and off, switching every 5 seconds (60 seconds by default, 20 to 600, rounded to a multiple of 10). On a Mac, turn the x87 code off first (`/xp x87 off`): with it on, functions a fix changes run as slow x87 code while that fix is off, which makes the fixes look better than they are. Stand somewhere busy and do the same thing throughout. The chat log says the difference in one line; every number is in the window and `bench_<time>.txt` |
 | `/xp bench stop` | Stops the benchmark; the fixes come back on |
-| `/xp profile [seconds]` | Records where the game's time goes (30 seconds by default, 1 to 60), to `profile_<time>.txt`. The chat log says the frame rate, the median and the worst frame; the window's Profile tab has a summary |
+| `/xp profile [seconds]` | Records where the game's time goes (30 seconds by default, 1 to 60), to `profile_<time>.txt`. Not on a Mac, where pausing the game's thread can crash the game. The chat log says the frame rate, the median and the worst frame; the window's Profile tab has a summary |
 | `/xp addons [seconds] [names]` | Measures what each of your other addons costs, by unloading each in turn and loading it back. Stand still somewhere busy. The chat log names the three that cost the most; every addon is in `addons_<time>.txt` |
 | `/xp addons stop` | Stops the addon test; the addon that is out is loaded back |
-| `/xp sample [ms]` or `off` | Logs every frame longer than `ms` (5 to 10000) to `stalls.log`, with what the game was doing. On at load, at 50 ms; without a number, the last one set |
+| `/xp sample [ms]` or `off` | Logs every frame longer than `ms` (5 to 10000) to `stalls.log`, with what the game was doing. On at load, at 50 ms (never on a Mac, for the same reason as the profile); without a number, the last one set |
 | `/xp mark <label>` | Writes a timestamped label to `marks.log`, for comparing settings |
 
 How each fix works: [TECHNICAL.md](../TECHNICAL.md).

@@ -21,6 +21,7 @@ function X.new(host, N)
 
     -- The remembered choices (xiperf.cfg, one key=value a line): texture compression (off unless turned on; before 2.3
     -- the file said uncompressed=0 for compression on), texture reuse and the state-block guard (on unless turned off),
+    -- the CPU priority, how the game's x87 code is run (auto: exact on a Mac, off elsewhere),
     -- and the startup script the addon test reads when the loader cannot list the addons loaded (script=<file>;
     -- written by hand).
     local function read_cfg()
@@ -32,14 +33,15 @@ function X.new(host, N)
             reuse = t:find('reuse=off', 1, true) == nil,
             blocks = t:find('blocks=off', 1, true) == nil,
             priority = (function () local p = t:match('priority=(%a+)'); return (p == 'normal' or p == 'high') and p or 'above'; end)(),
+            x87 = (function () local v = t:match('x87=(%a+)'); return (v == 'off' or v == 'exact' or v == 'fast') and v or 'auto'; end)(),
             script = t:match('script=([^\r\n]+)'),
         };
     end
     local function save_cfg(c)
         local f = io.open(cfg, 'w');
         if (f ~= nil) then
-            f:write(('compression=%s\nreuse=%s\nblocks=%s\npriority=%s\n'):format(c.compression and 'on' or 'off', c.reuse and 'on' or 'off',
-                c.blocks and 'on' or 'off', c.priority or 'above'));
+            f:write(('compression=%s\nreuse=%s\nblocks=%s\npriority=%s\nx87=%s\n'):format(c.compression and 'on' or 'off', c.reuse and 'on' or 'off',
+                c.blocks and 'on' or 'off', c.priority or 'above', c.x87 or 'auto'));
             if (c.script ~= nil) then f:write(('script=%s\n'):format(c.script)); end
             f:close();
         end
@@ -164,6 +166,42 @@ function X.new(host, N)
         local c = read_cfg(); c.priority = level; save_cfg(c);
         return ('CPU priority: %s (remembered).'):format(PRIORITY_SAID[level]);
     end
+    -- The game's x87 code run as SSE2 (src/x87.c): 'auto' (the default: exact on a Mac, where x87 code is slow, off
+    -- everywhere else, where exact is the slower one), 'off', 'exact' or 'fast', remembered; nosave: for /xp off and on.
+    local X87 = { off = 0, exact = 1, fast = 2 };
+    local X87_STATE = { [0] = 'off', 'starting', 'starting', 'in use', 'off: the game\'s FPU mode changed', 'off: it could not be made' };
+    local mac = N.mac() == 1;
+    local function x87_is(mode) if (mode == 'auto') then return mac and 'exact' or 'off'; end return mode; end
+    local function x87_said(mode)
+        if (mode ~= 'auto') then return mode; end
+        return mac and 'auto, exact on this Mac' or 'auto, off here: this isn\'t a Mac';
+    end
+    function act.x87(mode, nosave)
+        if (mode == nil or mode == '') then return ('x87 code: %s. Type %s x87 auto, off, exact or fast.'):format(x87_said(st.x87 or 'off'), XP); end
+        if (mode ~= 'auto' and X87[mode] == nil) then return 'x87 takes auto, off, exact or fast.'; end
+        local is = x87_is(mode);
+        local r = N.x87(X87[is]);
+        not_ready.x87 = (r == -2 or (r == 0 and is ~= 'off')) or nil;
+        if (not_ready.x87) then return 'Couldn\'t switch the x87 code yet: the game isn\'t ready. Try again in a moment.'; end
+        if (r == -1) then
+            st.x87 = 'off'; st.x87_why = 'VanaCore is loaded, and changes the game\'s code itself';
+            return 'x87 code: off here. VanaCore is loaded, and changes the game\'s code itself.';
+        end
+        if (r == 0) then return 'Couldn\'t switch the x87 code off. Try again.'; end
+        st.x87 = mode; st.x87_why = nil; st.x87_seen = nil;
+        if (nosave) then return ''; end
+        local c = read_cfg(); c.x87 = mode; save_cfg(c);
+        if (is == 'off') then return ('x87 code: %s (remembered).'):format(x87_said(mode)); end
+        return ('x87 code: %s (remembered). In use in a few seconds.%s'):format(x87_said(mode), mac and '' or ' It is for Macs: on a PC exact is slower than the game\'s own.');
+    end
+    -- what it is doing, in a few words; nil while it is off and nothing is wrong
+    local function x87_now()
+        if (st.x87 == nil or x87_is(st.x87) == 'off') then return nil; end
+        local x = N.x87_stats(16);
+        if (x[1] == 3) then return ('%s, %d functions'):format(x87_is(st.x87), x[2]); end
+        if (x[1] == 1 or x[1] == 2) then return x87_is(st.x87) .. ', starting'; end
+        return X87_STATE[x[1]] or '?';
+    end
     function act.glare(on)
         local r = N.glare(on);
         if (r == -1) then   -- (the game's device isn't a d3d8.dll's: a renderer's own, VanaCore's D3D11 or D3D12)
@@ -242,6 +280,7 @@ function X.new(host, N)
             .. (math.floor(N.priority_held() / 4) % 2 == 1 and '; the last change did not take' or ''));
         lines[#lines + 1] = ('address space: %.0f of %.0f MB; long frames: %d'):format(s[5], s[6], N.long_frames());
         lines[#lines + 1] = ('threads: %s'):format(A.watch_line() or 'the stall log is off');
+        lines[#lines + 1] = ('x87: %s%s; %s'):format(x87_said(st.x87 or 'off'), st.x87_why and (' (' .. st.x87_why .. ')') or '', x87_now() or 'off');
         -- what each fix has done so far (a test can see it worked: texture reuse kept and handed some back)
         local t = N.texpool_stats(10);
         lines[#lines + 1] = ('reuse counts: %d made, %d handed back, %d kept, %d let go of, %d kept now (%.1f of %.0f MB%s), %d not the game\'s')
@@ -280,10 +319,14 @@ function X.new(host, N)
         return table.concat(parts, '; ') .. (draw == 0 and ', the drawing thread seen only with the state-block guard on' or '');
     end
     function act.report() return host.report(A.report_lines()); end
+    -- (the stall log and the profile pause the game's thread about once a millisecond; on a Mac that can lose the x87
+    -- values it holds: a sampler that works the same way crashed the game there in 2 of 7 runs of 10 s, 2026-12-15)
+    local NOT_ON_MAC = 'It pauses the game\'s thread to look at it, which can crash the game there.';
     function act.sampler(on, ms)
         N.sampler_stop();
         st.sampler = false;
         if (not on) then return 'Stall log: off.'; end
+        if (mac) then return ('Stall log: off on a Mac. %s'):format(NOT_ON_MAC); end
         local note;
         ms, note = number_arg(ms ~= nil and tostring(ms) or nil, st.sample_ms or 50, 5, 10000, 'ms', XP .. ' sample', 'off');
         if (ms == nil) then return note; end
@@ -324,6 +367,7 @@ function X.new(host, N)
         local note;
         secs, note = number_arg(secs, 30, 1, 60, 's', XP .. ' profile');
         if (secs == nil) then return note; end
+        if (mac) then return 'The profile doesn\'t run on a Mac. ' .. NOT_ON_MAC; end
         if (prof.running) then return 'A profile is already running.'; end
         if (bench.running or at.running) then return 'Stop the benchmark or the addon test first.'; end
         local p = ('%s\\profile_%s.txt'):format(dir, os.date('%Y%m%d_%H%M%S'));
@@ -572,6 +616,7 @@ function X.new(host, N)
     -- fixes' counts.
     local FT_N = 1200;
     local ft_t, ft_ms, ft_i, ft_n = {}, {}, 0, 0;
+    local x87_look = nil;   -- (when the x87 conversion is looked at next)
     local last_t = nil;
     local function frames()
         local t = now();
@@ -633,6 +678,14 @@ function X.new(host, N)
             local e = N.events_stats(5);
             say(('addon draw events: %s, %d draws skipped (no addon handled them), %d passed on, %d checks'):format(onoff(e[0]), e[1], e[2], e[3]));
         end
+        local f = N.x87_stats(16);
+        say(('x87 code: %s%s%s'):format(x87_said(st.x87 or 'off'), x87_now() ~= nil and (', ' .. X87_STATE[f[1]]) or '', st.x87_why and (', ' .. st.x87_why) or ''));
+        if (f[11] > 0) then
+            say(('  %d of %d functions in use, %d of %d x87 instructions converted'):format(f[2], f[3], f[4], f[5]));
+            say(('  left to the game: %d for a pattern (%d read), %d changed since'):format(f[6], f[7], f[9]));
+            say(('  made %d times, the last in %.0f ms, FPU in %s precision'):format(f[11], f[10], f[12] == 1 and 'single' or 'double'));
+            say(('  paused %d times for a DLL loading%s'):format(f[8], f[14] == 1 and '' or ' (none can be seen here)'));
+        end
         for _, k in ipairs(FIXES) do
             if (known[k] == false) then say(('%s: %s'):format(lc(NAME[k]), aside[k] and 'stepped aside' or 'did not take')); say('  ' .. (why[k] or '?'):gsub('; ', ', '):gsub('%.$', '')); end
         end
@@ -686,6 +739,8 @@ function X.new(host, N)
         if (#wait > 0) then out[#out + 1] = ('Not on yet: %s. Waiting for the game.'):format(words(wait)); end
         local h = held_by(true);
         if (h ~= nil) then out[#out + 1] = ('CPU priority: %s.'):format(h); end
+        local x = x87_now();
+        if (x ~= nil) then out[#out + 1] = ('x87 code: %s.'):format(x); end
         local s = N.stats(10);
         if ((s[6] or 0) > 0 and (s[5] or 0) / s[6] > 0.85) then
             out[#out + 1] = ('Memory nearly full. Type %s compression on.'):format(XP);
@@ -790,8 +845,10 @@ function X.new(host, N)
         if (c.reuse) then try('reuse', true); else st.reuse = false; end
         act.priority(c.priority, true);   -- (the remembered priority)
         if (st.priority ~= c.priority) then failed[#failed + 1] = 'CPU priority'; end
+        act.x87(c.x87, true);             -- (last: the copies are made of the game's code with the fixes in)
+        if (not_ready.x87) then retry_later('x87', c.x87, 'x87 code'); end
         act.sampler(true, 50);
-        if (not st.sampler) then failed[#failed + 1] = 'stall log'; end
+        if (not st.sampler and not mac) then failed[#failed + 1] = 'stall log'; end
         -- one line; what is still being tried says nothing unless it never takes (retry_now)
         say(('%s on. %s'):format(host.version, host.settings_hint or ''));
         if (#failed > 0) then
@@ -809,6 +866,7 @@ function X.new(host, N)
         bench.running = false;
         if (later and N.unload_later ~= nil) then N.unload_later(); return; end
         if (N.unload_now ~= nil) then N.unload_now(); return; end   -- (every switch below in one call, where the DLL has it)
+        N.x87(0);            -- (first: the fixes below put the game's own code back)
         N.sampler_stop();
         N.profile_unhook();  -- (a profile under way: its hooks out; its thread ends by itself)
         N.uncompressed(false);
@@ -840,6 +898,12 @@ function X.new(host, N)
             if (bench.running) then bench.tick(t, (t - last_t) * 1000); end
         end
         last_t = t;
+        -- (the x87 conversion gone off by itself: said once)
+        if (st.x87 ~= nil and x87_is(st.x87) ~= 'off' and t >= (x87_look or 0)) then
+            x87_look = t + 2;
+            local s = N.x87_stats(16)[1];
+            if ((s == 4 or s == 5) and st.x87_seen ~= s) then st.x87_seen = s; say(('x87 code: %s. Type %s x87 %s to try again.'):format(X87_STATE[s], XP, st.x87)); end
+        end
         if (prof.running and prof.left() <= 0 and N.profile_busy() == 0) then
             prof.running = false;
             prof.summary = summarize(prof.path);
@@ -862,6 +926,8 @@ function X.new(host, N)
                 if (known[k] ~= false and st[k] ~= v) then act[k](v, true); end
             end
             if (st.sampler) then act.sampler(false); end
+            all_was.x87 = st.x87;
+            act.x87('off', true);
             all_was.priority = st.priority;
             if (st.priority and st.priority ~= 'normal') then N.priority(0); st.priority = nil; end   -- (as it was before xiperf)
             return 'xiperf off: the game runs as without it. Type ' .. XP .. ' on to switch it back on.';
@@ -877,6 +943,7 @@ function X.new(host, N)
             end
             if (known[k] ~= false and st[k] ~= want) then act[k](want, true); end
         end
+        act.x87(was.x87 or c.x87, true);
         if (was.sampler ~= false and not st.sampler) then act.sampler(true); end
         act.priority(was.priority or c.priority, true);
         return 'xiperf on: the fixes are back as they were.';
@@ -914,6 +981,7 @@ function X.new(host, N)
                 say(act.addons(secs, names));
             end
         elseif (a2 == 'priority') then say(act.priority(a3));
+        elseif (a2 == 'x87') then cancel_retry('x87'); say(act.x87(a3));
         elseif (a2 == 'report') then say(act.report());
         elseif (a2 == 'bench') then say(a3 == 'stop' and bench.stop() or act.bench(args[3]));
         elseif (a2 == 'mark') then mark((line or ''):match('^%S+%s+%S+%s+(.+)$') or 'unnamed');

@@ -41,6 +41,8 @@ Every fix finds the code it patches by a pattern of that code's bytes, not at a 
 | `src/addonevents.c` | Ashita's per-draw addon events, asked only while an addon has a handler (Ashita only) |
 | `src/netcache.c` | network numbers from a copy |
 | `src/priority.c` | the CPU priority |
+| `src/x87.c` | the game's x87 code run as SSE2 (for Macs): when it goes in and comes back, and which functions are left out |
+| `src/x87sse/` | x87sse, the converter it uses: vendored, never edited here (`src/x87sse/README.md` has the commit) |
 | `src/sbguard.c` | the state-block guard |
 | `src/profile.c` | `/xiperf profile`, and the game thread's CPU time (`xiperf_thread_ms`) |
 | `src/report.c` | the PC's part of the report (`xiperf_env`) |
@@ -66,6 +68,7 @@ Every fix finds the code it patches by a pattern of that code's bytes, not at a 
 | `tools/sweep.py` | TrueFPS frame captures matched to `/xiperf mark` labels |
 | `tests/test.c` | the C test: the encoders against the game's D3DX, every fix in and out on the image, the device test |
 | `tests/fake_ashita.c`, `tests/fake_d3d9.c` | stand-ins for `Ashita.dll` and `d3d9.dll` in the test |
+| `tests/test_x87.c`, `tests/fake_plugin.c` | the x87 conversion beside the loaders, on the image: what looks for the game's code or changes it while the copies are in use; a stand-in plugin |
 | `tests/run.sh` | the Lua tests and every Lua file's syntax |
 | `tests/test_addons.lua`, `tests/test_ui.lua`, `tests/test_windower.lua` | the addon test's sequence; the settings window under a stand-in imgui; Windower's build under a stand-in Windower |
 | `tests/lua51_check.lua`, `tests/test_xireport.lua` | the Windower files are plain Lua 5.1; the shared report |
@@ -80,6 +83,8 @@ Every fix finds the code it patches by a pattern of that code's bytes, not at a 
 **Invariant:** no fix writes at a fixed address. Each finds its code with `xi_find`, and a pattern that is missing or found twice leaves the fix off with nothing written. The addresses in this file are 2026-10-05's, for reading only.
 
 **Invariant:** a fix that comes out leaves the game's code as it was, byte for byte. `tests/test.c` checks this for the encoder, no compression, the glare and the model buffers. It puts back only bytes that are still the ones it wrote (`xp_unpatch`): another tool's patch made over the same place since is left as it is.
+
+**Invariant:** no function is run as its converted copy while its first 5 bytes are in a pattern xiperf has read, and the game's own code is back in place before a newly loaded DLL's code first runs. The conversion is made and checked only at xiperf's own `Present` hook, on the thread that draws. `tests/test_x87.c` checks each.
 
 **Invariant:** texture reuse's `Release` hook never calls into the device. Only the game's own `CreateTexture` calls get a texture back; every other caller's goes straight through. The device test checks both.
 
@@ -107,6 +112,7 @@ Every fix finds the code it patches by a pattern of that code's bytes, not at a 
 | Gamepad search | on (`/xiperf pads off` puts the game's way back) | While the gamepad set in the game's settings is missing, the game looks for it only after Windows says a device was plugged in or out, not every 1.5 s (see [Gamepad search](#gamepad-search)) |
 | Addon draw events (Ashita only) | on (`/xiperf events off` puts Ashita's way back) | Ashita's addons plugin is given a draw call only while one of its addons has a handler for that draw event (see [Addon draw events](#addon-draw-events)) |
 | CPU priority | above normal (remembered) | The game's process runs before other programs' when the CPU is busy (see [CPU priority](#cpu-priority)) |
+| x87 code (for Macs) | auto: exact on a Mac, off elsewhere (remembered) | The game's x87 functions run as SSE2 copies made in memory (see [The x87 code](#the-x87-code)) |
 | Stall sampler | on, 50 ms | Frames over the threshold are written to `stalls.log` (at most one every 2 s; past 1 MB it becomes `stalls.old.log`): where the game thread was, and what DXVK's threads and any other thread inside Direct3D were doing |
 
 ### The encoder
@@ -189,6 +195,36 @@ xiperf sets its own process's priority class (`SetPriorityClass`; it runs inside
 
 Both loaders hook `SetPriorityClass` in the game's process (Ashita in Ashita.dll, Windower in Hook.dll). Ashita's hook takes the call and leaves the class as it was, so from 2.38 to 2.45 the priority never took on Ashita, while `/xp priority` said it had (found 2026-11-29: `/xp report`'s "Windows says normal", base priority 8 from outside). Since 2.49 xiperf reads the class back after each change; when it did not change, xiperf sets it again with ntdll's `NtSetInformationProcess` (`ProcessPriorityClass`, what `SetPriorityClass` itself calls), past any hook in kernel32 or KernelBase, and reads it back again. A job that fixes the priority class holds it whatever is called: then `/xp priority` says so and nothing is remembered. `xiperf_priority_held` gives what xiperf can tell (bits: 1 its own job fixes the class, 2 a jump at the start of `SetPriorityClass`, 4 the last change did not take), and `xiperf_priority_hook` names the module a hook's jump goes into, for the report. Tests: a job that fixes the class (the test run again inside one), and a hook placed in KernelBase that takes the call and does nothing.
 
+### The x87 code
+
+FFXiMain.dll is compiled for the x87 FPU. On an Apple silicon Mac, Rosetta emulates the x87 in software. A small test program on one took 4,800 ns for a 4x4 matrix product in x87 code (96 ns on a PC) and 25 ns in SSE2 code (19 ns on the PC), and the game's own work was 44 ms a frame in Al Zahbi, against 1.0 ms on the PC (2026-12-15).
+
+`src/x87sse` is a converter of its own (MIT, vendored): it reads the unpacked game in memory, works out the x87 stack at every instruction, writes an SSE2 copy of each function it can follow with certainty, and puts a 5-byte jump to the copy at the start of the original. Its README has what is exact and what isn't. On the 2026-12-03 game, with xiperf's fixes in, it converts 1,328 functions (40,491 of 53,855 x87 instructions) in half a second on a PC, and takes about 23 MB of address space.
+
+`src/x87.c` decides when. Ashita, Windower, their plugins and addons search the game's code by patterns and hook it, at times xiperf doesn't see:
+
+| What happens | What xiperf does |
+|---|---|
+| A pattern covers the start of a converted function: the jump hides it, or another place matches instead | The function is left to the game. The patterns are read beforehand: as text (hex bytes, `??` or `?`) in the memory of every DLL that isn't Windows', in every `.lua` of the loader's `addons` folder and in Ashita's `config\ashita\*.pointers.ini`; and as bytes, when 8 in a row of a function's start are in a DLL's data |
+| A plugin loads and searches as it starts | A loader notification (`LdrRegisterDllNotification`) comes before any of the DLL's code runs: the game's own code is put back there and then, and stays for 5 s with no other DLL loading. The new DLL's patterns are read before the copies come back. DLLs of Windows' and in the game's own folder don't count |
+| An Ashita addon is loaded or reloaded | Every addon on the disk was read already. At `/addon load` and `reload` that addon's files are read again, and what is new is left to the game at once |
+| Something hooks or patches a function before the conversion | It is converted as it is then, or left alone when the patch jumps or calls out of the game's code |
+| Something patches a function later | It goes back to the game's code, patch included, within a second, and to its copy when the patch is taken out. A hook put over xiperf's jump stays, and still works after xiperf is off: the copies are in memory of their own |
+| One of xiperf's own fixes is switched | The function it is in goes back to the game's code at the next frame, and its copy is used again when the fix is switched back. After 10 s the game is read again as it is then (at most 8 times in one run of the game: each leaves about 1.6 MB behind) |
+| A loader's thread calls a game function | It runs an untouched x87 copy: its FPU is in another precision. Only the thread that draws runs the SSE2 copies |
+| A return address or a sample lies in a copy | Texture reuse, the stall log and the profile take it as the place in the game it stands for |
+| The FPU's precision or rounding, or the SSE unit's, changes on the thread that draws | All of it goes back to the game's code, and the chat says so |
+
+Checked on one installation's files (Ashita with 16 plugins and its addons, Windower with 5 plugins and its addons), on the unpacked 2026-12-03 game: 330 of Ashita's 790 patterns and 86 of Windower's 146 are in the game's code, and every one still matches the same places with the copies in use. 31 functions were left out for Ashita and 7 for Windower. The twelve functions a Mac spent most of its time in are converted on both.
+
+What this can't see: a pattern kept in neither form (bytes broken up by wildcards every few, or made at run time), searched for long after its DLL loaded; a tool that follows a call to a converted function and reads that function's first bytes; and code of another DLL's that checks whether its caller is inside `FFXiMain.dll`, which a copy isn't.
+
+Two of xiperf's own fixes cost it something. Character shadows used to jump out of the game's routine and back, which the converter can't follow, and that routine (0x1866a0) was the hottest on a Mac: the patch is now a call through a pointer and a branch. Skinned vertices, the light glare's two marked calls and the gamepad search point a 5-byte `call` at xiperf, so the functions those calls are in stay x87 while the fixes are on.
+
+It is off with VanaCore loaded. The stall log and the profile are off on a Mac: they suspend the game's thread about once a millisecond, and a sampler that works the same way crashed the game on a Mac in 2 of 7 runs of 10 s (2026-12-15; the likely cause, not proven, is that the x87's state isn't kept over a suspension there).
+
+**Measured:** not yet in xiperf. The same converter in VanaCore took Al Zahbi from 20 to 97 FPS on an Apple silicon Mac, and 6 to 54 with 60 people around (2026-12-15, exact). **Not tested:** xiperf's hosting of it in a running game on either loader, on any system.
+
 ### State-block guard
 
 `src/sbguard.c`. A Direct3D 8 state block saves the textures, vertex buffers and index buffer bound when it is made (`CreateStateBlock` with `D3DSBT_ALL`), recaptured (`CaptureStateBlock`) or recorded (`BeginStateBlock` .. `EndStateBlock`), and binds them again when applied. DXVK's d3d8 keeps plain pointers to them, so a block applied after the game let go of one binds freed memory. The game can crash that way: in DXVK's d3d8 `SetIndices`, called from its state-block apply with the block's index buffer, whose memory held text by then.
@@ -226,7 +262,7 @@ Measured on the test server (build 2.50.167, Ashita on DXVK, portfix loaded, Al 
 
 The round shadow under each character is drawn by FFXiMain 0x1866a0 (its one caller at 0x33e76 picks it among three shadow routines by a mode setting) onto the ground's own triangles. It takes the zone's grid cells of 4 yalms (0.25 a yalm, `[0x1032ace4]`) in a 3x3 block around the character, and for every ground mesh in them and every triangle of the mesh (8 bytes each: three vertex indices, masked 0x7FFF, 0x3FFF, 0x3FFF, and a normal's), it projects each vertex with x87 code through a 4x4 the routine makes for that mesh: the shadow texture's u (column 0), its v (column 2) and the height from the character (column 1). The height gives each vertex's darkness (96 minus 48 times the height, through the C library's float-to-int at 0x31336c, which sets the FPU's control word twice), and a triangle is dropped only when all three vertices are too far above or below; the kept ones go into an array (24 bytes a vertex) drawn at the mesh's end (DrawPrimitiveUP, at most 1,501 a mesh). Nothing is dropped for being beside the shadow, so on flat ground every triangle of the 12x12 yalms is projected and drawn, while only the spot under the character, where u and v are within 0 to 1, darkens: the rest draws nothing. Skipping the routine entirely (a test build) took the median frame from 11.17 to 8.98 ms with 100 NPCs around, the routine 17% of the game's thread; the shadows disappeared.
 
-xiperf jumps from each mesh's start (12 bytes at 0x186bc9: `mov edx,[esp+6Ch]; mov dword [esp+74h],0`, where the mesh's triangles and the projection are ready) to a stub that makes those two instructions and asks: the box the mesh's triangle vertices are in, its 8 corners through the projection's u and v columns; when all of them are below 0 or above 1 in u, or in v (with a margin of 1/64), every triangle of the mesh would be beside the shadow, and the stub goes to the mesh's end (0x18723d, where the game goes for a mesh with no triangles, before anything was put in the array). Otherwise the game's own loop makes the mesh, unchanged. Found by its bytes with the projection's last loop before it, the `mov edx,<array>` after it, the loop's u and v instructions (which say where the projection's columns are) and the end the `jle` goes to.
+xiperf calls from each mesh's start (12 bytes at 0x186bc9: `mov edx,[esp+6Ch]; mov dword [esp+74h],0`, where the mesh's triangles and the projection are ready) to a stub that makes those two instructions and asks: the box the mesh's triangle vertices are in, its 8 corners through the projection's u and v columns; when all of them are below 0 or above 1 in u, or in v (with a margin of 1/64), every triangle of the mesh would be beside the shadow, and its answer, in the flags, sends the patch's `jnz` to the mesh's end (0x18723d, where the game goes for a mesh with no triangles, before anything was put in the array). Otherwise the game's own loop makes the mesh, unchanged. Found by its bytes with the projection's last loop before it, the `mov edx,<array>` after it, the loop's u and v instructions (which say where the projection's columns are) and the end the `jle` goes to.
 
 Each mesh's box is kept from frame to frame (2,048 places, by the mesh's address; a box is worked out again when the mesh's address, its vertices', its indices', its count or its first or last triangle's indices differ), and kept boxes are dropped when the fix goes in. Working the box out every time was most of the fix's own time: 1.9% of the game's thread with 100 NPCs. With `XIPERF_SHADOWS_CHECK` set in the game's process when the fix goes in, every kept box is worked out again and compared, and `/xp status all`'s triangle count becomes the number that differed: 0 of 1,116,546 meshes (build 2.50.175, the scene below). Measured with that check (which does the old work and a compare) against without it, switched in the same scene (build 2.50.176, 2026-12-12): 9.91 and 9.89 ms against 9.54 and 9.43 ms. With the boxes kept, xiperf's own code was 1.8% of the game's thread, against 4.7% before.
 
@@ -424,6 +460,7 @@ Every command also answers to `/xp`, the short form: `/xp` opens the window, `/x
 | `/xiperf net off`, `/xiperf net on` | The network adapters' table asked of Windows each time, or from xiperf's copy (the default); not remembered |
 | `/xiperf reuse off`, `/xiperf reuse on` | Texture reuse off or on (the default); remembered in `xiperf.cfg` |
 | `/xiperf priority normal`, `above`, `high` | The game's CPU priority class (above normal by default); remembered in `xiperf.cfg`. No word after it: which it is (see [CPU priority](#cpu-priority)) |
+| `/xiperf x87 auto`, `off`, `exact`, `fast` | The game's x87 code run as SSE2 copies: `auto` (the default) is exact on a Mac and off elsewhere; remembered in `xiperf.cfg`. No word after it: which it is (see [The x87 code](#the-x87-code)) |
 | `/xiperf blocks off`, `/xiperf blocks on` | The state-block guard off or on (the default); remembered in `xiperf.cfg`. Off holds no new block; what blocks hold then is let go of as each is deleted |
 | `/xiperf addons [s] [names]`, `/xiperf addons stop` | The addon test: three pairs with and without each addon, s seconds each (default 5); what it costs per frame |
 | `/xiperf profile [s]` | Where the game's time goes over `s` seconds (default 30, 1 to 60), to `profile_<time>.txt` |
@@ -498,6 +535,7 @@ The test checks:
 - uninstalling leaves the code byte-identical;
 - the no-compression switch sets its values and restores the game's;
 - the bump maps match the game's code bit for bit;
+- the x87 conversion (`test_x87.exe`, on both images and at both load addresses): the functions a Mac spends its time in are converted with xiperf's fixes in, and each row of [The x87 code](#the-x87-code)'s table (each check was seen to fail with its protection taken out); on the device, that it goes in and comes out by the `Present` hook;
 - the stall sampler finds a thread calling into Direct3D and ignores DXVK's own;
 - on the device: texture reuse hands back only to the game's calls (this program stands for FFXiMain), also through a stand-in `Ashita.dll` passing the call on and through the profile's hook, and not to another caller or to the stand-in's own textures.
 

@@ -30,6 +30,8 @@
 *                           makes one of the same kind, instead of made anew
 *   /xiperf priority [normal | above | high]   (remembered; above normal by default) the game's CPU priority: above
 *                           normal runs it before other programs, high before much of Windows too (for playing)
+*   /xiperf x87 [auto | off | exact | fast]   (remembered; auto by default: exact on a Mac, off elsewhere) the game's x87
+*                           code run as SSE2, which a Mac runs many times faster; fast holds values as floats
 *   /xiperf blocks off | on   (remembered; on by default) the state-block guard: what the game's state blocks save
 *                           (textures, vertex and index buffers) held until the block is deleted, so a block applied
 *                           later never binds freed memory (DXVK's d3d8 keeps plain pointers: a crash, 2026-10-29)
@@ -175,6 +177,8 @@ ashita.events.register('command', 'command_cb', function (e)
     local args = e.command:args();
     if (#args == 0) then return; end
     local cmd = args[1]:lower();
+    -- (an addon about to be loaded: the x87 conversion reads what it will look for in the game's code first)
+    if (cmd == '/addon' and NV ~= nil and args[3] ~= nil and ((args[2] or ''):lower() == 'load' or args[2]:lower() == 'reload')) then NV.x87_addon(args[3]); end
     if (cmd ~= '/xiperf' and cmd ~= '/xp') then return; end
     e.blocked = true;
     local a2 = (args[2] or ''):lower();

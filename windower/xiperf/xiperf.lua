@@ -17,6 +17,7 @@
 *   //xp sample [ms] | off      the stall log (stalls.log)
 *   //xp profile [s]            where the game's time goes, to profile_<time>.txt
 *   //xp bench [s] | stop       the fixes on against off, to bench_<time>.txt
+*   //xp x87 [auto | off | exact | fast]   the game's x87 code run as SSE2, for Macs (remembered; auto: on a Mac only)
 *   //xp addons [s] [names]     what each addon costs (named, or those Windower\scripts\init.txt loads)
 *   //xp mark <label>           a label in marks.log
 --]]

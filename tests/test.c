@@ -327,6 +327,22 @@ static int GlareTest(unsigned char* base, HMODULE m) {
             IDirect3DDevice8_Present(dev, NULL, NULL, NULL, NULL);
             IDirect3DDevice8_Present(dev, NULL, NULL, NULL, NULL);
             GCHECK(r == 1 && vt[15] == pres && pending() == 0, "frame work: the unload stops it, the hook out at the next Present");
+            // the x87 conversion (tests/test_x87.c has the rest), on this Direct3D 8: its work at each Present by the same
+            // hook, the FPU there in the mode the device set, and the unload handed to the next frame putting it all back
+            int (*x87)(void*, void*, int) = (int (*)(void*, void*, int))GetProcAddress(m, "xiperf_x87");
+            void (*xs)(double*) = (void (*)(double*))GetProcAddress(m, "xiperf_x87_stats"); void (*xq)(unsigned) = (void (*)(unsigned))GetProcAddress(m, "xiperf_x87_quiet");
+            if (x87 && xs && xq) {
+                size_t len = ((const IMAGE_NT_HEADERS32*)(base + ((const IMAGE_DOS_HEADER*)base)->e_lfanew))->OptionalHeader.SizeOfCode;
+                uint8_t* was = (uint8_t*)malloc(len); double x[16] = { 0 }; memcpy(was, base + 0x1000, len);
+                xq(200);
+                int a = x87(dev, base, 1), in = vt[15] != pres;
+                for (DWORD t = GetTickCount(); GetTickCount() - t < 30000 && x[1] != 3;) { IDirect3DDevice8_Present(dev, NULL, NULL, NULL, NULL); xs(x); Sleep(5); }
+                GCHECK(a == 1 && in && x[1] == 3 && x[2] > 1000 && x[12] == 1, "x87: in use by the Present hook (%d, %.0f functions), the FPU as the device set it", a, x[2]);
+                r = later(dev);
+                IDirect3DDevice8_Present(dev, NULL, NULL, NULL, NULL); IDirect3DDevice8_Present(dev, NULL, NULL, NULL, NULL);
+                GCHECK(r == 1 && vt[15] == pres && !memcmp(was, base + 0x1000, len), "x87: the unload puts the game's code back at the next Present, the hook out");
+                free(was);
+            } else GCHECK(0, "x87: exported");
         }
         *(void**)(gfx + 0x0C) = gfx;   // (not a device: its "vtable" not code)
         GCHECK(devat && devat(base, NULL) == NULL, "device: something that is not a device refused");
@@ -998,6 +1014,33 @@ static int DiffsOnlyAt(const uint8_t* a, const uint8_t* b, size_t len, const uin
 // (the priority test's hook: takes SetPriorityClass and changes nothing, as Ashita's does)
 static BOOL WINAPI SwallowPriority(HANDLE h, DWORD c) { (void)h; (void)c; return TRUE; }
 
+// The character shadows' patch run as the game runs it: its 12 bytes (the jnz sent to the second jump after them) on a
+// frame laid out as the game's. g_shRes: 0 went on, 1 went to the loop's end; g_shRegs: edx, ebx, esi, edi, ebp, ecx and
+// the triangle index after it.
+uint8_t* g_shCode; void* g_shFrame; uint32_t g_shRegs[7], g_shSp; int g_shRes;
+extern void sh_run(void), sh_no(void), sh_yes(void);
+__asm__(
+    ".globl _sh_run\n_sh_run:\n pushal\n movl %esp, _g_shSp\n subl $0x100, %esp\n"
+    " movl _g_shFrame, %esi\n movl %esp, %edi\n movl $64, %ecx\n cld\n rep movsl\n"
+    " movl $0x11, %ebx\n movl $0x22, %esi\n movl $0x33, %edi\n movl $0x44, %ebp\n movl $0x55, %ecx\n jmp *_g_shCode\n"
+    ".globl _sh_no\n_sh_no: movl $0, _g_shRes\n jmp 1f\n"
+    ".globl _sh_yes\n_sh_yes: movl $1, _g_shRes\n"
+    "1: movl %edx, _g_shRegs\n movl %ebx, _g_shRegs+4\n movl %esi, _g_shRegs+8\n movl %edi, _g_shRegs+12\n movl %ebp, _g_shRegs+16\n"
+    " movl %ecx, _g_shRegs+20\n movl 0x74(%esp), %eax\n movl %eax, _g_shRegs+24\n movl _g_shSp, %esp\n popal\n ret\n");
+static int ShadowsRun(const uint8_t* patch, void* frame) {
+    g_shCode = (uint8_t*)VirtualAlloc(NULL, 64, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+    memcpy(g_shCode, patch, 12);
+    int32_t r = 5; memcpy(g_shCode + 8, &r, 4);
+    g_shCode[12] = g_shCode[17] = 0xE9;
+    r = (int32_t)((uint8_t*)sh_no - (g_shCode + 17)); memcpy(g_shCode + 13, &r, 4);
+    r = (int32_t)((uint8_t*)sh_yes - (g_shCode + 22)); memcpy(g_shCode + 18, &r, 4);
+    g_shFrame = frame; memset(g_shRegs, 0xEE, sizeof g_shRegs); g_shRes = -1;
+    sh_run();
+    const uint32_t* q = g_shRegs;
+    int kept = q[0] == *(uint32_t*)((uint8_t*)frame + 0x6c) && q[1] == 0x11 && q[2] == 0x22 && q[3] == 0x33 && q[4] == 0x44 && q[5] == 0x55 && q[6] == 0;
+    return kept ? g_shRes : -2;
+}
+
 int main(int argc, char** argv) {
     setvbuf(stdout, NULL, _IONBF, 0);   // (all of it shown, even if it crashes)
     atexit(CleanTemp);
@@ -1431,7 +1474,11 @@ int main(int argc, char** argv) {
         int off = shsite(base);
         CHECK(off > 0 && base[off] == 0x8B && base[off + 1] == 0x54 && base[off + 2] == 0x24 && base[off + 3] == 0x6C, "shadows: the site found (0x%x)", off);
         int r = sh(base, 1);
-        CHECK(r == 1 && off > 0 && base[off] == 0xE9 && base[off + 5] == 0x90 && base[off + 11] == 0x90, "shadows: in (%d)", r);
+        CHECK(r == 1 && off > 0 && base[off] == 0xFF && base[off + 1] == 0x15 && base[off + 6] == 0x0F && base[off + 7] == 0x85, "shadows: in (%d)", r);
+        *(uint32_t*)((uint8_t*)frame + 0x74) = 99;
+        memcpy(verts, under, sizeof verts);  int go = ShadowsRun(base + off, frame);
+        memcpy(verts, beside, sizeof verts); verts[1] = 0.001f; tris[0xc] = 1; int past = ShadowsRun(base + off, frame); tris[0xc] = 2;
+        CHECK(go == 0 && past == 1, "shadows: the patch run: goes on under the shadow, past a mesh beside it, the registers kept (%d, %d)", go, past);
         CHECK(sh(base, 0) == 1 && memcmp(before, base + 0x1000, textLen) == 0, "shadows: out, code identical to before");
     }
     // a game update that moves the code: every fix finds its code by its bytes, not at a fixed address. The game's code
@@ -1476,7 +1523,7 @@ int main(int argc, char** argv) {
             OnFn shadows = (OnFn)GetProcAddress(m, "xiperf_shadows");
             int (*shsite)(void*) = (int (*)(void*))GetProcAddress(m, "xiperf_shadows_site");
             int so = shsite ? shsite(base) : -1;
-            int sh = shadows && so > 0 && shadows(base, 1) == 1 && base[so] == 0xE9 && DIFFS_ONLY_AT((uint32_t)so, 12);
+            int sh = shadows && so > 0 && shadows(base, 1) == 1 && base[so] == 0xFF && DIFFS_ONLY_AT((uint32_t)so, 12);
             CHECK(sh && shadows(base, 0) == 1 && !memcmp(text, moved, textLen), "moved code: character shadows in at the new place, and out");
         }
         // code it is not sure of: a byte changed inside what glare looks for, or what the buffers fix looks for twice over

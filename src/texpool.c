@@ -59,6 +59,7 @@ void xp_chain_place(void** vtbl, int slot, void* hook, void** next);
 int xp_chain_unhook(void** vtbl, int slot, void* hook, void* next);
 int xp_write(void* at, const void* b, int n);                         // util.c
 int xp_looks_like_return(uint32_t v);
+uint32_t xp_game_code(uint32_t a);   // x87.c: a place in a converted copy as the game's it stands for
 int uncompressed_on(void);                                            // xiperf.c
 int sb_holds(void* o);                                                // sbguard.c
 #define TP_KINDS 32
@@ -92,6 +93,7 @@ static uintptr_t g_from_lo, g_from_hi;   // the game's code: FFXiMain.dll's imag
 // 2 the game's code, 1 code that passes the call on (a hook), 0 any other (by its module; the last few remembered)
 static int CodeKind(uint32_t a) {
     static uint32_t ca[16]; static uint8_t ck[16];
+    a = xp_game_code(a);
     if (a - g_from_lo < g_from_hi - g_from_lo) return 2;
     unsigned i = (a >> 2) & 15;
     if (ca[i] == a) return ck[i];

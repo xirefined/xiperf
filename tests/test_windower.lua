@@ -29,7 +29,7 @@ local N = setmetatable({
         f:close();
         return 0;
     end,
-    env = function () return 'Windows 10, test'; end, sbguard_unseen = function () return ''; end,
+    mac = function () return 0; end, env = function () return 'Windows 10, test'; end, sbguard_unseen = function () return ''; end,
     draw_distance = function () return 1.5, 2.0; end,
     -- (the switch a task waits on, as the module's: made once held is false)
     collect = function () if (waiting == nil or held) then return false; end local r = waiting; waiting = nil; return true, r; end,

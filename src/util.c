@@ -10,10 +10,15 @@
 #include <stdint.h>
 #include <string.h>
 
+// (how often xiperf has written over code or a vtable: x87.c reads the game's code again after a fix is switched)
+static unsigned g_writes;
+unsigned xp_code_writes(void) { return g_writes; }
+
 int xp_write(void* at, const void* b, int n) {
     DWORD old;
     if (!VirtualProtect(at, n, PAGE_EXECUTE_READWRITE, &old)) return 0;
     memcpy(at, b, n);
+    g_writes++;
     VirtualProtect(at, n, old, &old);
     FlushInstructionCache(GetCurrentProcess(), at, n);
     return 1;

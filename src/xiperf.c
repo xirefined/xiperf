@@ -440,6 +440,7 @@ static void ResumeOthers(void) {
 }
 int xp_write(void* at, const void* b, int n);   // util.c
 int xp_looks_like_return(uint32_t v);
+uint32_t xp_game_code(uint32_t a);   // x87.c: a place in a converted copy as the game's it stands for
 #define Write xp_write
 
 EXPORT int xiperf_install(void* base) {
@@ -757,10 +758,10 @@ static void TakeSample(Watched* w) {
     if (!ok) return;
     StallSample* s = &w->s[w->n++];
     memset(s, 0, sizeof(*s));
-    s->eip = c.Eip;
+    s->eip = xp_game_code(c.Eip);
     int k = 0;
     for (size_t i = 0; i < got / 4 && k < XS_RETS; i++)
-        if (LooksLikeReturn(g_stack[i])) s->ret[k++] = g_stack[i];
+        if (LooksLikeReturn(g_stack[i] = xp_game_code(g_stack[i]))) s->ret[k++] = g_stack[i];
 }
 
 typedef struct { uint32_t key; int count; } Count;

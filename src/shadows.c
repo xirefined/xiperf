@@ -18,9 +18,10 @@
 // the shadow's texture: when all of them are beyond one edge of it (u or v below 0 or above 1, with a margin), every
 // triangle of the mesh would be too, and the mesh is passed over as the game passes over a mesh with no triangles.
 // Otherwise the game's own code makes it, unchanged. The patch: the two instructions at the mesh's start (mov edx,
-// [esp+6Ch]; mov dword [esp+74h],0; 12 bytes at 0x186bc9) become a jump to xiperf's stub, which makes them, asks, and
-// goes on at 0x186bd5 (the game's triangle loop) or at the loop's end (0x18723d, where the game goes for a mesh with
-// no triangles).
+// [esp+6Ch]; mov dword [esp+74h],0; 12 bytes at 0x186bc9) become a call of xiperf's stub through a pointer of xiperf's,
+// and a jnz to the loop's end (0x18723d, where the game goes for a mesh with no triangles). The stub makes the two
+// instructions and asks; its answer is in the flags. A call that comes back and a branch within the routine, not a jump
+// out of it and back: the x87 conversion (x87.c) can follow that, and this is the routine that gains most from it.
 #include <windows.h>
 #include <stdint.h>
 #include <string.h>
@@ -46,8 +47,7 @@ static const char* kV = "d9 44 24 44 d8 48 08 d9 44 24 34 d8 48 04 de c1 d9 44 2
 
 static uint8_t* g_site;
 static uint8_t g_orig[SITE_LEN], g_mine[SITE_LEN];
-void* g_sh_back;   // the game's triangle loop (the site + 12)
-void* g_sh_end;    // the loop's end (the jle's target)
+static uint8_t* g_sh_end;    // the loop's end (the jle's target)
 static int g_on;
 static double g_meshes, g_passed, g_tris_passed;
 
@@ -119,25 +119,24 @@ int __cdecl shadow_pass(uint8_t* frame) {
 extern void shadow_stub(void);
 __asm__(
     ".globl _shadow_stub\n_shadow_stub:\n"
-    "movl 0x6c(%esp), %edx\n"
-    "movl $0, 0x74(%esp)\n"
+    "movl 0x70(%esp), %edx\n"      // (the game's esp is 4 up: its call's return address)
+    "movl $0, 0x78(%esp)\n"
     "pushal\n"
-    "leal 32(%esp), %eax\n"
+    "leal 36(%esp), %eax\n"
     "pushl %eax\n"
     "call _shadow_pass\n"
     "addl $4, %esp\n"
     "testl %eax, %eax\n"
-    "popal\n"                      // (popal leaves the flags as the test set them)
-    "jnz 1f\n"
-    "jmp *_g_sh_back\n"
-    "1: jmp *_g_sh_end\n");
+    "popal\n"                      // (popal and ret leave the flags as the test set them)
+    "ret\n");
+static void (*g_sh_stub)(void) = shadow_stub;   // (what the site calls through)
 
 // the site, when found with the loop's u and v after it and its jle going to the loop's end; else NULL (report.c)
 uint8_t* xp_find_shadows(uint8_t* b) {
     uint8_t* t = b ? xi_find(b, kSite) : NULL;
     if (!t) return NULL;
     uint8_t* site = t + SITE_AT;
-    if (site[0] == 0xE9) return site;   // (already xiperf's: its own checks were made when it went in)
+    if (site[0] == 0xFF) return site;   // (already xiperf's: its own checks were made when it went in)
     uint8_t* end = t + JLE_AT + 6 + *(int32_t*)(t + JLE_AT + 2);
     if (IsBadReadPtr(site, 0x300) || IsBadReadPtr(end, 16) || xi_find_in(end, 14, kEnd) != end) return NULL;
     uint8_t* u = xi_find_in(site, 0x300, kU);
@@ -158,18 +157,19 @@ EXPORT int xiperf_shadows(void* base, int on) {
     memset(g_box, 0, sizeof g_box);   // (boxes kept from before it went out may be another zone's)
     g_check = GetEnvironmentVariableA("XIPERF_SHADOWS_CHECK", NULL, 0) > 0;
     uint8_t* site = xp_find_shadows(b);
-    if (!site || site[0] == 0xE9) return 0;
+    if (!site || site[0] == 0xFF) return 0;
     uint8_t* t = site - SITE_AT;
     HMODULE self;
     GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)&xiperf_shadows, &self);
     g_site = site;
-    g_sh_back = site + SITE_LEN;
     g_sh_end = t + JLE_AT + 6 + *(int32_t*)(t + JLE_AT + 2);
     memcpy(g_orig, site, SITE_LEN);
-    memset(g_mine, 0x90, SITE_LEN);   // (jmp stub, then nops to the game's next instruction)
-    g_mine[0] = 0xE9;
-    int32_t rel = (int32_t)((uint8_t*)shadow_stub - (site + 5));
-    memcpy(g_mine + 1, &rel, 4);
+    g_mine[0] = 0xFF; g_mine[1] = 0x15;                  // call [g_sh_stub]
+    void* through = (void*)&g_sh_stub;
+    memcpy(g_mine + 2, &through, 4);
+    g_mine[6] = 0x0F; g_mine[7] = 0x85;                  // jnz <the loop's end>
+    int32_t rel = (int32_t)(g_sh_end - (site + SITE_LEN));
+    memcpy(g_mine + 8, &rel, 4);
     if (!xp_write(site, g_mine, SITE_LEN)) return 0;
     g_on = 1;
     return 1;

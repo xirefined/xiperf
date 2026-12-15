@@ -27,7 +27,11 @@ local sbguard_on = nil;   -- (the state-block guard, as the addon last set it)
 local prio = nil;         -- (the priority level the addon last asked for: 0 as it was, 1 normal, 2 above, 3 high)
 local held = false;       -- (a Windows job holds the game's priority: set, but not changed)
 local glare_on = false;   -- (the benchmark's test: the game is 1 ms slower a frame with the glare fix off)
-local libfake = setmetatable({ xiperf_thread_ms = function () return cpu_ms; end, xiperf_install = function () return 1; end,
+local x87, mac, x87_state, x87_asked, vanacore = nil, 0, 0, nil, false;   -- (the x87 conversion: the mode last asked for, a Mac, its state, the addon told of)
+local libfake = setmetatable({ xiperf_x87 = function (_, _, m) if (vanacore and m > 0) then return -1; end x87 = m; return 1; end,
+    xiperf_mac = function () return mac; end, xiperf_x87_addon = function (n) x87_asked = n; return 0; end,
+    xiperf_x87_stats = function (o) for i = 0, 15 do o[i] = 0; end o[0] = x87 or 0; o[1] = x87_state; o[2] = 1310; o[3] = 1328; o[11] = 1; end,
+    xiperf_thread_ms = function () return cpu_ms; end, xiperf_install = function () return 1; end,
     xiperf_uncompressed = function () uncomp_calls = uncomp_calls + 1; return 1; end, xiperf_glare = function (_, on) glare_on = on == 1; return 1; end, xiperf_vb = function () return 1; end,
     xiperf_net = function () return 1; end, xiperf_texpool = function () return 1; end, xiperf_events = function () return 0; end, xiperf_skin = function () return 1; end, xiperf_shadows = function () return 1; end,   -- (a changed Ashita plugin: steps aside, not in "Not working")
     xiperf_sbguard = function (_, on) sbguard_on = on == 1; return 1; end, xiperf_priority = function (l) prio = l; return held and -1 or 1; end, xiperf_priority_held = function () return held and 5 or 0; end, xiperf_sampler_start = function (_, ms) sample_ms = ms; return 1; end,
@@ -171,6 +175,30 @@ check(said[#said]:find('Windows keeps', 1, true) ~= nil and pt:find('priority=hi
 cmd('/xp priority');
 check(said[#said]:find('Windows keeps', 1, true) ~= nil, '/xp priority while held says so: ' .. said[#said]);
 held = false;
+-- the game's x87 code: off on a PC by default, remembered, a wrong word refused
+local function cfg_text() local f = io.open(tmp .. '/xiperf.cfg', 'r'); local t = f and f:read('*a') or ''; if (f) then f:close(); end return t; end
+check(x87 == 0 and cfg_text():find('x87=auto', 1, true) ~= nil, 'x87 on a PC: auto is off: ' .. tostring(x87) .. ' / ' .. cfg_text());
+cmd('/xp x87');
+check(said[#said] == 'x87 code: auto, off here: this isn\'t a Mac. Type /xp x87 auto, off, exact or fast.', '/xp x87 says what it is: ' .. said[#said]);
+cmd('/xp x87 exact');
+check(x87 == 1 and cfg_text():find('x87=exact', 1, true) ~= nil and said[#said]:find('on a PC exact is slower', 1, true) ~= nil, '/xp x87 exact: asked for, remembered, said what it costs on a PC: ' .. said[#said]);
+cmd('/xp x87 quick');
+check(x87 == 1 and said[#said] == 'x87 takes auto, off, exact or fast.', '/xp x87 quick refused: ' .. said[#said]);
+x87_state = 3; said = {}; cmd('/xp status');
+check(table.concat(said, '|'):find('x87 code: exact, 1310 functions.', 1, true) ~= nil, '/xp status names it while in use: ' .. table.concat(said, '|'));
+cmd('/xp off');
+check(x87 == 0, '/xp off: the game\'s own x87 code');
+cmd('/xp on');
+check(x87 == 1 and cfg_text():find('x87=exact', 1, true) ~= nil, '/xp on: back, as remembered');
+said = {}; x87_state = 4; for _ = 1, 8 do clock_us = clock_us + 1e6; cb['d3d_present'](); end
+check(#said == 1 and said[1] == 'x87 code: off: the game\'s FPU mode changed. Type /xp x87 exact to try again.', 'gone off by itself: said once: ' .. table.concat(said, '|'));
+x87_state = 0;
+cmd('/addon load something'); check(x87_asked == 'something', 'an addon about to be loaded: the DLL told of it first');
+x87_asked = nil; cmd('/addon unload something'); check(x87_asked == nil, 'one unloaded: nothing to tell');
+vanacore = true; cmd('/xp x87 fast');
+check(said[#said]:find('VanaCore is loaded', 1, true) ~= nil and cfg_text():find('x87=exact', 1, true) ~= nil, 'under VanaCore it stays off, said so, not remembered: ' .. said[#said]);
+vanacore = false; cmd('/xp x87 auto');
+check(x87 == 0 and cfg_text():find('x87=auto', 1, true) ~= nil, '/xp x87 auto on a PC: off again');
 -- /xp sample with no number keeps the threshold last set
 cmd('/xp sample 80'); cmd('/xp sample off'); cmd('/xp sample');
 check(sample_ms == 80, '/xp sample without a number keeps the last threshold: ' .. tostring(sample_ms));
@@ -340,6 +368,18 @@ dofile('addon/xiperf.lua'); cb['load']();
 check(said[#said]:find(dllname .. ' is missing', 1, true) ~= nil and said[#said]:find('release zip', 1, true) ~= nil,
       'the DLL missing: extracting the zip said: ' .. said[#said]);
 package.loaded.ffi.load = realload;
+-- on a Mac: the x87 code converted by default, and no stall log or profile (they pause the game's thread)
+do
+    local f = real_open(tmp .. '/' .. dllname, 'w'); if (f) then f:close(); end
+    mac, sample_ms, x87 = 1, nil, nil; said = {};
+    package.loaded.xiperf_core = nil;
+    dofile('addon/xiperf.lua'); cb['load'](); cb['d3d_present']();
+    check(x87 == 1 and sample_ms == nil, 'on a Mac: auto is exact, the stall log stays off');
+    check(not table.concat(said, '|'):find('stall log', 1, true), 'and that is not said as a fault: ' .. table.concat(said, '|'));
+    cmd('/xp x87'); check(said[#said]:find('auto, exact on this Mac', 1, true) ~= nil, '/xp x87 on a Mac: ' .. said[#said]);
+    cmd('/xp profile 5'); check(said[#said]:find('doesn\'t run on a Mac', 1, true) ~= nil, '/xp profile on a Mac refused, with why: ' .. said[#said]);
+    cmd('/xp sample 50'); check(sample_ms == nil and said[#said]:find('off on a Mac', 1, true) ~= nil, '/xp sample on a Mac refused, with why: ' .. said[#said]);
+end
 os.execute('rm -rf ' .. tmp);
 print = function (...) io.write(table.concat({ ... }, ' '), '\n'); end
 print(('test_addons.lua: %d checks, %d failed'):format(checks, fails));

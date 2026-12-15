@@ -23,6 +23,7 @@ void xp_chain_place(void **vtbl, int slot, void *hook, void **next);
 int xp_chain_unhook(void **vtbl, int slot, void *hook, void *next);
 int xp_write(void *at, const void *b, int n);                         /* util.c */
 int xp_looks_like_return(uint32_t v);
+uint32_t xp_game_code(uint32_t a);   // x87.c: a place in a converted copy as the game's it stands for
 /* a value on the stack (in a known module) that points just past a call instruction */
 #define LooksLikeReturn(v) xp_looks_like_return(v)
 
@@ -377,6 +378,8 @@ static DWORD WINAPI prof_thread(void *unused) {
         int increate = g_in_create;
         ResumeThread(t);
         if (!ok) { nfail++; Sleep(1); continue; }
+        cx.Eip = xp_game_code(cx.Eip);
+        for (unsigned i = 0; i < got / 4; i++) stk[i] = xp_game_code(stk[i]);
         int fr = g_pf_n;                            /* (the frame under way: stored at this index when it ends) */
         n++;
         int m = modof(cx.Eip);

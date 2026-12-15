@@ -77,6 +77,13 @@ local function draw_settings(imgui, env)
         if (imgui.Button(mark .. lv[2] .. '##xiperf_prio_' .. lv[1])) then ui.last = env.act.priority(lv[1]); end
     end
     tip(imgui, 'The game\'s share of the CPU when other programs are busy (remembered). Above normal: before other programs. High: before much of Windows too, for playing.');
+    head(imgui, 'x87 code (for Macs)');
+    for i, lv in ipairs({ { 'auto', 'Auto' }, { 'off', 'Off' }, { 'exact', 'Exact' }, { 'fast', 'Fast' } }) do
+        if (i > 1) then imgui.SameLine(); end
+        local mark = (env.st.x87 == lv[1]) and '> ' or '';
+        if (imgui.Button(mark .. lv[2] .. '##xiperf_x87_' .. lv[1])) then ui.last = env.act.x87(lv[1]); end
+    end
+    tip(imgui, 'The game\'s x87 maths run as SSE2, which a Mac runs many times faster (remembered). Auto: exact on a Mac, off everywhere else. Exact: the game\'s own results; slower on a PC. Fast: values held as floats.');
     head(imgui, 'Crash guard');
     switch(imgui, env, 'blocks', 'State-block guard',
         'Textures and buffers the game\'s state blocks saved kept until the block is deleted. With DXVK, a block applied after the game let go of what it saved could crash the game.');

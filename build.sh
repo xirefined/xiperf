@@ -39,19 +39,23 @@ cc=i686-w64-mingw32-gcc
 dll="$out/xiperf-$ver.dll"
 # the sources: src/*.c but the suite's xi_chain.c, which chain.c includes (it is not built alone)
 srcs=(); for f in "$here"/src/*.c; do [ "$(basename "$f")" = xi_chain.c ] || srcs+=("$f"); done
-stale "$dll" "$here"/src/*.c "$here"/src/*.h && $cc -O2 -msse2 -mfpmath=sse -Wall -shared -static-libgcc -s -Wl,--no-insert-timestamp -o "$dll" "${srcs[@]}" -lwinmm -Wl,--kill-at
+srcs+=("$here/src/x87sse/x87sse.c")   # (vendored: src/x87sse/README.md)
+stale "$dll" "$here"/src/*.c "$here"/src/*.h "$here"/src/x87sse/* && $cc -O2 -msse2 -mfpmath=sse -Wall -Wno-misleading-indentation -shared -static-libgcc -s -Wl,--no-insert-timestamp -o "$dll" "${srcs[@]}" -lwinmm -Wl,--kill-at
 # Windower 4's: the same code, as a Lua C module (src/windower/lua_module.c) calling Lua through Windower's LuaCore.dll,
 # by an import library made from src/windower/luacore.def
 wdll="$out/xiperf-$ver-windower.dll"
-if stale "$wdll" "$here"/src/*.c "$here"/src/*.h "$here"/src/windower/*; then
+if stale "$wdll" "$here"/src/*.c "$here"/src/*.h "$here"/src/windower/* "$here"/src/x87sse/*; then
     i686-w64-mingw32-dlltool -d "$here/src/windower/luacore.def" -l "$out/libluacore.a" -D LuaCore.dll
-    $cc -O2 -msse2 -mfpmath=sse -Wall -shared -static-libgcc -s -Wl,--no-insert-timestamp -o "$wdll" "${srcs[@]}" "$here/src/windower/lua_module.c" "$out/libluacore.a" -lwinmm -Wl,--kill-at
+    $cc -O2 -msse2 -mfpmath=sse -Wall -Wno-misleading-indentation -shared -static-libgcc -s -Wl,--no-insert-timestamp -o "$wdll" "${srcs[@]}" "$here/src/windower/lua_module.c" "$out/libluacore.a" -lwinmm -Wl,--kill-at
 fi
 stale "$out/test.exe" "$here/tests/test.c" && $cc -O2 -msse2 -mfpmath=sse -o "$out/test.exe" "$here/tests/test.c" -lm -lwinmm
 # the suite's render-thread calls (src/render_call.h, shared) on a vtable of their own: no game, no device
 stale "$out/test_render_call.exe" "$here/tests/test_render_call.c" "$here/src/render_call.h" && $cc -O1 -Wall -I"$here/src" -o "$out/test_render_call.exe" "$here/tests/test_render_call.c"
 stale "$out/fake/d3d9.dll" "$here/tests/fake_d3d9.c" && $cc -O1 -shared -o "$out/fake/d3d9.dll" "$here/tests/fake_d3d9.c"
 stale "$out/fake/Ashita.dll" "$here/tests/fake_ashita.c" && $cc -O1 -shared -o "$out/fake/Ashita.dll" "$here/tests/fake_ashita.c" -Wl,--kill-at
+# the x87 conversion beside the loaders (tests/test_x87.c), with a stand-in plugin whose text has a pattern
+stale "$out/test_x87.exe" "$here/tests/test_x87.c" && $cc -O1 -msse2 -mfpmath=sse -Wall -o "$out/test_x87.exe" "$here/tests/test_x87.c"
+stale "$out/fake/plugin.dll" "$here/tests/fake_plugin.c" && $cc -O1 -shared -DFAKE_PATTERN='"83 EC 1C 56 8B F1 8D 4C 24 10 E8 ?? ?? ?? ??"' -o "$out/fake/plugin.dll" "$here/tests/fake_plugin.c"
 echo "built build/xiperf-$ver.dll and xiperf-$ver-windower.dll"
 [ $notest = 1 ] && exit 0
 win() { if command -v wslpath >/dev/null; then wslpath -w "$1"; else echo "$1"; fi; }   # test.exe is a Windows program
@@ -68,7 +72,7 @@ dxvk=0; [ -n "$img" ] && [ -n "$game" ] && [ -f "$game/d3d8.dll" ] && [ -f "$gam
 wrap=0; [ -n "$img" ] && [ -d "$out/wrappers/dl" ] && wrap=1
 # nothing the tests use changed since they last all passed: not run again
 stamp="$out/.passed-$ver"
-if ! stale "$stamp" "$dll" "$out/test.exe" "$out/test_render_call.exe" "$out"/fake/*.dll "$here"/addon/*.lua "$here"/tests/*.lua "$here/build.sh" \
+if ! stale "$stamp" "$dll" "$out/test.exe" "$out/test_render_call.exe" "$out/test_x87.exe" "$out"/fake/*.dll "$here"/addon/*.lua "$here"/tests/*.lua "$here/build.sh" \
         "$here/tools/wrappers.sh" "$here"/windower/xiperf/*.lua "$img" "$gimg" "$game/d3d8.dll" "$game/d3d9.dll" "$out"/wrappers/dl/*; then
     echo "the tests all passed on this build before, and nothing they use has changed (--force to run them again)"
     exit 0
@@ -89,7 +93,11 @@ if [ -n "$img" ]; then
     # (the two full runs one after the other: their speed checks time the encoders, and two at once slow each other)
     { for at in "" 0e8e0000; do "$out/test.exe" "$(win "$img")" "$(win "$dll")" $at > "$out/test$at.log" 2>&1; done; } & pids+=($!)
     "$out/test.exe" "$(win "$img")" "$(win "$dll")" 10000000 glare > "$out/test_glare.log" 2>&1 & pids+=($!)
+    # (the x87 conversion beside the loaders, at both load addresses)
+    { for at in 10000000 0e8e0000; do "$out/test_x87.exe" "$(win "$img")" "$(win "$dll")" "$(win "$out/fake/plugin.dll")" $at > "$out/test_x87_$at.log" 2>&1; done; } & pids+=($!)
 fi
+# (and on the installed game's build)
+[ -n "$gimg" ] && { "$out/test_x87.exe" "$(win "$gimg")" "$(win "$dll")" "$(win "$out/fake/plugin.dll")" > "$out/test_x87_game.log" 2>&1 & pids+=($!); }
 if [ $dxvk = 1 ]; then
     mkdir -p "$out/dxvk"
     cp "$game/d3d8.dll" "$game/d3d9.dll" "$out/test.exe" "$dll" "$out/dxvk/"
@@ -110,7 +118,10 @@ if [ -n "$gimg" ]; then
     sed 's/^/installed game: /' "$out/test_check.log"
     tr -d '\r' < "$out/test_check.log" | grep -qx "8 of 8 fixes find their code in this build" || bad=1   # (the whole line: a fix that left the code changed adds "; FAIL: ...")
 fi
+x87_passed() { grep -E "FAIL|not found" "$1" | sed "s/^/x87, $2: /" || true; if passed "$1"; then echo "x87 conversion, $2: all passed"; else bad=1; fi; }
+[ -n "$gimg" ] && x87_passed "$out/test_x87_game.log" "installed game"
 if [ -n "$img" ]; then
+    for at in 10000000 0e8e0000; do x87_passed "$out/test_x87_$at.log" "loaded at $at"; done
     for at in "" 0e8e0000; do grep -E "FAIL|failed|faster|cannot" "$out/test$at.log" || true; passed "$out/test$at.log" || bad=1; done
     grep -E "FAIL" "$out/test_glare.log" || true; passed "$out/test_glare.log" || bad=1
     if [ $dxvk = 1 ]; then

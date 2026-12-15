@@ -10,7 +10,7 @@ An [Ashita v4](https://www.ashitaxi.com/) and [Windower 4](https://www.windower.
 |---|---|
 | `addon/` | `xiperf_core.lua` the addon on both loaders (plain Lua 5.1); Ashita's: `xiperf.lua` the entry, `xiperf_native.lua` the DLL through ffi, `xiperf_ui.lua` the settings window |
 | `windower/` | Windower 4's entry (`xiperf/xiperf.lua`) and `MANIFEST`, the files its zip takes |
-| `src/` | C: one file per fix or tool; `chain.c` the hook chain (the suite's shared `xi_chain.c`, with `xi_find.h` the shared finder of the game's code and device and `render_call.h` the calls made on the thread that draws: synced from xihdui, never edited here), `sbguard.c` the state-block guard, `device.c` the device for the Windower build; `windower/` the Lua module the Windower DLL adds |
+| `src/` | C: one file per fix or tool; `chain.c` the hook chain (the suite's shared `xi_chain.c`, with `xi_find.h` the shared finder of the game's code and device and `render_call.h` the calls made on the thread that draws: synced from xihdui, never edited here), `sbguard.c` the state-block guard, `device.c` the device for the Windower build; `x87.c` the x87 conversion for Macs and `x87sse/` the converter it uses (vendored: changed only in its own repository); `windower/` the Lua module the Windower DLL adds |
 | `tests/`, `tools/` | the device and code tests; `tools/`: `unpack.py` the game's code unpacked, `wrappers.sh` the Direct3D 8 wrappers, `sweep.py`, `ci.sh` what GitHub checks; `release.sh` (top) packs the zips |
 | `changes/` | one file per change waiting for the next release: its changelog lines ([changes/README.md](changes/README.md)) |
 | `addon/xireport.lua`, `addon/xiupdate.lua`, `tests/test_xireport.lua`, `tests/lua51_check.lua`, `tools/xiver.py` (the version, the change files, the changelog), `tools/test_xiver.py`, `.github/workflows/` (`checks.yml`, `prepare-release.yml`, `release.yml`) | shared by the suite, the same file in each: change them in xihdui, then run `python tools/suite.py sync` there |
@@ -43,6 +43,7 @@ GitHub runs `tools/ci.sh` on every push and pull request (it refuses game files 
 - Every claim of speed is measured (`/xp bench`, TECHNICAL.md "Measured"), with the fix on and off in the same scene. Approaches not used are in "Not shipped".
 - Windows' d3d8, DXVK, d3d8to9 and dgVoodoo2 all have to work. Freed state blocks, stale references and calling into the device inside a Release can each crash the game.
 - Performance fixes that are not about the interface belong here, not in xihdui.
+- A patch that jumps or calls straight out of the game's code keeps the function it is in from being converted on a Mac (TECHNICAL.md "The x87 code"): in a function with much x87 code, call through a pointer (`call [mem]`) and branch within the function instead.
 - One addon on two loaders: logic goes in `xiperf_core.lua`; loader calls only in the entry files and `xiperf_native.lua`. A function the DLL gives the Lua is added to both `xiperf_native.lua` and `src/windower/lua_module.c`, with the same name and result. What Windower gets is plain Lua 5.1 (`tests/lua51_check.lua`).
 - An image of the game's code (`unpack.py` makes one) is never committed, uploaded or pasted.
 
