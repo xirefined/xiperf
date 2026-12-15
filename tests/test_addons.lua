@@ -184,6 +184,12 @@ cmd('/xp x87 exact');
 check(x87 == 1 and cfg_text():find('x87=exact', 1, true) ~= nil and said[#said]:find('on a PC exact is slower', 1, true) ~= nil, '/xp x87 exact: asked for, remembered, said what it costs on a PC: ' .. said[#said]);
 cmd('/xp x87 quick');
 check(x87 == 1 and said[#said] == 'x87 takes auto, off, exact or fast.', '/xp x87 quick refused: ' .. said[#said]);
+-- (the stand-in DLL says no DLL's loading can be seen, as with an old Wine: a warning, so only while the copies are asked for)
+said = {}; cmd('/xp status all');
+check(table.concat(said, '|'):find('paused 0 times for a DLL loading (none can be seen here)', 1, true) ~= nil, '/xp status all warns when a DLL loading can\'t be seen');
+cmd('/xp x87 off'); said = {}; cmd('/xp status all');
+check(table.concat(said, '|'):find('paused 0 times for a DLL loading', 1, true) ~= nil and not table.concat(said, '|'):find('none can be seen', 1, true), 'but not with the x87 code off, when nothing looks');
+cmd('/xp x87 exact');
 x87_state = 3; said = {}; cmd('/xp status');
 check(table.concat(said, '|'):find('x87 code: exact, 1310 functions.', 1, true) ~= nil, '/xp status names it while in use: ' .. table.concat(said, '|'));
 cmd('/xp off');

@@ -223,7 +223,9 @@ Two of xiperf's own fixes cost it something. Character shadows used to jump out 
 
 It is off with VanaCore loaded. The stall log and the profile are off on a Mac: they suspend the game's thread about once a millisecond, and a sampler that works the same way crashed the game on a Mac in 2 of 7 runs of 10 s (2026-12-15; the likely cause, not proven, is that the x87's state isn't kept over a suspension there).
 
-**Measured:** not yet in xiperf. The same converter in VanaCore took Al Zahbi from 20 to 97 FPS on an Apple silicon Mac, and 6 to 54 with 60 people around (2026-12-15, exact). **Not tested:** xiperf's hosting of it in a running game on either loader, on any system.
+**Measured:** not yet in xiperf. The same converter in VanaCore took Al Zahbi from 20 to 97 FPS on an Apple silicon Mac, and 6 to 54 with 60 people around (2026-12-15, exact).
+
+**Tested in the game:** with Ashita on Windows, build 2.50.183, `/xp x87 exact`, about 5 minutes (2026-12-15), 1,255 to 1,258 functions in use. The portfix, minimap and TrueFPS plugins were unloaded and loaded; xihdui, ximap, xirange, xikeys, drawdistance and macrofix reloaded; mapdot, aspect, XIUI, cfhblock and enternity loaded for the first time; xiperf unloaded and loaded; two zone changes and a fight. There was no crash, and no addon or plugin reported anything not found that it doesn't report with 2.50.180 too. DLLs loading were seen. **Not tested:** on a Mac, with Windower, or for longer.
 
 ### State-block guard
 

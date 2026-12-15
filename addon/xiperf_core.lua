@@ -684,7 +684,7 @@ function X.new(host, N)
             say(('  %d of %d functions in use, %d of %d x87 instructions converted'):format(f[2], f[3], f[4], f[5]));
             say(('  left to the game: %d for a pattern (%d read), %d changed since'):format(f[6], f[7], f[9]));
             say(('  made %d times, the last in %.0f ms, FPU in %s precision'):format(f[11], f[10], f[12] == 1 and 'single' or 'double'));
-            say(('  paused %d times for a DLL loading%s'):format(f[8], f[14] == 1 and '' or ' (none can be seen here)'));
+            say(('  paused %d times for a DLL loading%s'):format(f[8], (f[0] == 0 or f[14] == 1) and '' or ' (none can be seen here)'));   -- (off: not looked for)
         end
         for _, k in ipairs(FIXES) do
             if (known[k] == false) then say(('%s: %s'):format(lc(NAME[k]), aside[k] and 'stepped aside' or 'did not take')); say('  ' .. (why[k] or '?'):gsub('; ', ', '):gsub('%.$', '')); end

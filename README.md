@@ -22,7 +22,7 @@
 
 FFXI does most of its work on one thread, which often stops to wait for textures, the graphics card or Windows. xiperf takes those waits out, changing the game's code in memory, never a file. `/xp bench` compares its fixes on and off on your PC.
 
-It has been tested on Windows with Ashita and Windower, in a window at 16:9, 4:3 and 21:9. Its graphics fixes are also tested on the game's Direct3D 8, DXVK, d3d8to9 and dgVoodoo2. Not tested yet: exclusive full screen, Linux, Wine and Macs. The [Mac part](#on-a-mac) has run only in offline tests so far.
+It has been tested on Windows with Ashita and Windower, in a window at 16:9, 4:3 and 21:9. Its graphics fixes are also tested on the game's Direct3D 8, DXVK, d3d8to9 and dgVoodoo2. Not tested yet: exclusive full screen, Linux, Wine and Macs. The [Mac part](#on-a-mac) has run in the game on Windows, with Ashita.
 
 The code is written by AI (Claude, by Anthropic). The maintainer decides what gets made and what ships. Changes are tested before they ship, and what hasn't been tested yet is listed above. [How AI is used and tested](docs/ai.md)
 
@@ -159,7 +159,7 @@ FFXI is compiled for the x87 FPU. On an Apple silicon Mac, Rosetta emulates the 
 
 It comes into use some seconds after xiperf loads, with a pause of about half a second. `/xp status` then says `x87 code: exact` and the number of functions. When a plugin loads, the game's own code comes back for about 5 seconds, so the plugin finds what it looks for.
 
-**Not tested yet:** xiperf's use of it in a running game, on any Mac, on Ashita or on Windower. The converter itself has run in the game on one Mac as part of another program. If an addon or plugin says it can't find something in the game, or anything looks wrong, type `/xp x87 off` and report it.
+**Tested so far:** in the game with Ashita on Windows, for a few minutes: plugins and addons loaded and unloaded, two zone changes and a fight, with no crash and nothing newly not found. **Not tested yet:** on a Mac, or with Windower. The converter itself has run in the game on one Mac as part of another program. If an addon or plugin says it can't find something in the game, or anything looks wrong, type `/xp x87 off` and report it.
 
 The stall log and `/xp profile` don't run on a Mac: they pause the game's thread to look at it, and that can crash the game there.
 
