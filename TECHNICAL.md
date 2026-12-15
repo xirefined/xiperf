@@ -87,7 +87,7 @@ Every fix finds the code it patches by a pattern of that code's bytes, not at a 
 
 **Invariant:** every build's DLL has its own name (`xiperf-<version>.dll`, `xiperf-<version>-windower.dll`). The game keeps a pinned DLL loaded, so a reused name would run the old code. `install.ps1` names it from `tools/xiver.py build`, and the addon removes older DLLs when it loads.
 
-**Invariant:** the suite's shared files are changed only in xihdui. Its `tools/suite.py sync` copies them here. They are `src/xi_find.h`, `src/xi_chain.c`, `addon/xiupdate.lua`, `addon/xireport.lua`, `tests/lua51_check.lua`, `tests/test_xireport.lua`, `tools/xiver.py`, `tools/test_xiver.py` and the three workflows.
+**Invariant:** the suite's shared files are changed only in xihdui. Its `tools/suite.py sync` copies them here. They are `src/xi_find.h`, `src/xi_chain.c`, `addon/xiupdate.lua`, `addon/xireport.lua`, `tests/lua51_check.lua`, `tests/test_xireport.lua`, `tools/xiver.py`, `tools/test_xiver.py`, `docs/ai.md` and the three workflows.
 
 ## What it does
 

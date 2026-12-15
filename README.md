@@ -24,6 +24,8 @@ FFXI does most of its work on one thread, which often stops to wait for textures
 
 It has been tested on Windows with Ashita and Windower, in a window at 16:9, 4:3 and 21:9. Its graphics fixes are also tested on the game's Direct3D 8, DXVK, d3d8to9 and dgVoodoo2. Not tested yet: exclusive full screen, Linux and Wine.
 
+The code is written by AI (Claude, by Anthropic). The maintainer decides what gets made and what ships. Changes are tested before they ship, and what hasn't been tested yet is listed above. [How AI is used and tested](docs/ai.md)
+
 ## What you get
 
 - The game compresses each texture as it loads. xiperf leaves them uncompressed, so textures are sharper and zoning freezes shorter, 127-129 ms in place of 322-355 ms in Port Bastok. They take 4 times the memory.
@@ -188,4 +190,4 @@ Bug reports and pull requests go to the [repository](https://github.com/xirefine
 
 ## Credits and licence
 
-MIT ([LICENSE](LICENSE)). The code is written with AI (Claude, by Anthropic) and tested in game. No third-party code. How it works: [TECHNICAL.md](TECHNICAL.md). Changes: [CHANGELOG.md](CHANGELOG.md).
+MIT ([LICENSE](LICENSE)). The code is written by AI (Claude, by Anthropic). No third-party code. How it works: [TECHNICAL.md](TECHNICAL.md). Changes: [CHANGELOG.md](CHANGELOG.md).

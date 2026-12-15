@@ -1,0 +1,1 @@
+- The README says that AI writes the code, and links a new page, docs/ai.md: how AI is used, who decides what, and how changes are tested.
