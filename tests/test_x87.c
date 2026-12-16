@@ -104,12 +104,13 @@ static int relocate(void) {
     return n;
 }
 
+// (The DLLs copied for a test have the process's number in their names: build.sh runs two of these at once.)
 // A plugin that puts calls of its own into the game's functions and takes them out as it goes (Ashita's Nameplate, which crashed the
 // game on a Mac when it was unloaded, 2026-12-15); a hook into memory already freed; a DLL with gaps between its sections. In a
 // fresh DLL of xiperf's, before anything else.
 static void patches(const char* dll, const char* plugin, const char* gaps) {
     char name[MAX_PATH]; uint8_t patch[8] = { 0xBE, 0, 0, 0, 0, 0xFF, 0xD6, 0x90 }, *e = base + at[PRODUCT] + 12, hook[5] = { 0xE9 };   // mov esi, callee; call esi; nop
-    strcpy(name, dll); strcpy(strrchr(name, '\\') ? strrchr(name, '\\') + 1 : name, "test_x87_patches.dll"); CopyFileA(dll, name, FALSE);
+    strcpy(name, dll); wsprintfA(strrchr(name, '\\') ? strrchr(name, '\\') + 1 : name, "test_x87_patches_%lu.dll", GetCurrentProcessId()); CopyFileA(dll, name, FALSE);
     HMODULE x = LoadLibraryA(name), p = LoadLibraryA(plugin), g = LoadLibraryA(gaps);
     if (!x || !p || !g) { printf("FAIL cannot load %s, %s or %s\n", name, plugin, gaps); fails++; return; }
     take(x);
@@ -212,7 +213,7 @@ int main(int argc, char** argv) {
     }
 
     {
-        GetModuleFileNameA(m, g_again, MAX_PATH); strcpy(strrchr(g_again, '\\') + 1, "test_x87_plugin.dll"); CopyFileA(argv[3], g_again, FALSE);
+        GetModuleFileNameA(m, g_again, MAX_PATH); wsprintfA(strrchr(g_again, '\\') + 1, "test_x87_plugin_%lu.dll", GetCurrentProcessId()); CopyFileA(argv[3], g_again, FALSE);
         quiet(60); int in = 0; double before = stat(8);
         th = CreateThread(NULL, 0, loads, NULL, 0, NULL);
         for (DWORD t = GetTickCount(), d; (d = GetTickCount() - t) < 5000 || (d < 30000 && (g_loads <= 20 || stat(8) - before < 5)); Sleep(1)) { frame(); in += base[at[BLEND]] == 0xE9; }   // (5 s, longer on a busy PC)
@@ -268,7 +269,7 @@ int main(int argc, char** argv) {
 
     // ---- another build of xiperf loaded after this one's unload
     {
-        wchar_t p[MAX_PATH], q[MAX_PATH]; GetModuleFileNameW(m, p, MAX_PATH); wcscpy(q, p); wcscpy(wcsrchr(q, L'\\') + 1, L"test_x87_second.dll"); CopyFileW(p, q, FALSE);
+        wchar_t p[MAX_PATH], q[MAX_PATH]; GetModuleFileNameW(m, p, MAX_PATH); wcscpy(q, p); wsprintfW(wcsrchr(q, L'\\') + 1, L"test_x87_second_%lu.dll", GetCurrentProcessId()); CopyFileW(p, q, FALSE);
         void (*unload)(void) = get(m, "xiperf_unload_now");
         plain(base, 0); unload();        // (that one looks for FFXiMain.dll itself, which is not loaded here)
         CHECK(as_it_was(), "unloaded: the game's code as it was before xiperf");
