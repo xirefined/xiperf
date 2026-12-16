@@ -34,7 +34,17 @@ Each is on by default except texture compression. Only texture compression, text
 | `/xp pads on` or `off` | The gamepad looked for only when a device is plugged in or out. While the one set in the game's settings is missing, the game looks for it every second and a half, a hitch each time |
 | `/xp net on` or `off` | The Network window's numbers without waiting on Windows |
 | `/xp encoder on` or `off` | The faster texture encoder (used with texture compression on) |
-| `/xp x87 auto`, `off`, `exact` or `fast` | For Macs: the game's x87 maths run as SSE2, which a Mac runs many times faster (remembered). `auto`, the default, is `exact` on a Mac and `off` everywhere else. `exact` gives the game's own results and is slower than the game's code on a PC; `fast` holds values as floats. It comes into use a few seconds later, after a pause of about half a second. `/xp x87` alone says which it is ([On a Mac](../README.md#on-a-mac)) |
+| `/xp x87 auto`, `off`, `exact` or `fast` | How the game's x87 maths runs ([On a Mac](../README.md#on-a-mac)), remembered. `auto`, the default, is `exact` on a Mac and `off` everywhere else. `off` is the game's code. `exact` runs it as SSE2 code with the same results. On a PC that is slower than `off`. `fast` is SSE2 code too, with numbers held as floats, so very large and very small ones can come out differently. `/xp x87` alone says which it is |
+
+### The x87 code in `/xp status all`
+
+| Line | What it means |
+|---|---|
+| `x87 code: auto, exact on this Mac, in use` | The setting, then its state. `starting`: it waits for a quiet moment, or reads what plugins and addons look for. `off: the game's FPU mode changed`: something changed how the game rounds numbers. `off: it could not be made`: restart the game |
+| `1266 of 1290 functions in use, 39500 of 53855 x87 instructions converted` | How many of the game's functions run as SSE2 code now, of those that could, and how much of its x87 code they hold |
+| `left to the game: 20 for a pattern (1979 read), 2 changed since` | Functions that run the game's code on purpose: those a plugin or addon may search for, and those something patched after xiperf read them |
+| `made 1 times, the last in 500 ms, FPU in single precision` | How often the copies were made. Each time is a short stop, and the eighth is the last until the game restarts |
+| `paused 2 times for a DLL coming or going` | How often a plugin's loading or unloading put the game's code back for a while. `(none can be seen here)` after it means xiperf isn't told about them in this version of Wine. Then load your plugins before you log in, or use `/xp x87 off` |
 
 ## Measuring
 
