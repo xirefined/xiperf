@@ -251,7 +251,11 @@ function X.new(host, N)
         return on and 'Gamepad search: on, only when a device comes or goes.' or 'Gamepad search: off, every 1.5 s while missing, as the game does.';
     end
     function act.net(on)
-        if (N.net(on) ~= 1) then return nope('net', 'Windows\' GetIfTable cannot be hooked here; nothing changed.', 'Windows\' network table can\'t be reached here'); end
+        if (N.net(on) ~= 1) then
+            aside.net = N.wine() == 1 or nil;   -- (Wine's GetIfTable has no room at its start for the jump Windows' has)
+            if (aside.net) then return nope('net', 'it takes over Windows\' GetIfTable, and Wine\'s can\'t be taken over that way; nothing changed.', 'it takes over a function of Windows\' own, and Wine\'s can\'t be taken over that way'); end
+            return nope('net', 'Windows\' GetIfTable cannot be hooked here; nothing changed.', 'Windows\' network table can\'t be reached here');
+        end
         st.net = on;
         return on and 'Network numbers: on, from a copy.' or 'Network numbers: off, asked of Windows each time.';
     end
@@ -684,7 +688,7 @@ function X.new(host, N)
             say(('  %d of %d functions in use, %d of %d x87 instructions converted'):format(f[2], f[3], f[4], f[5]));
             say(('  left to the game: %d for a pattern (%d read), %d changed since'):format(f[6], f[7], f[9]));
             say(('  made %d times, the last in %.0f ms, FPU in %s precision'):format(f[11], f[10], f[12] == 1 and 'single' or 'double'));
-            say(('  paused %d times for a DLL loading%s'):format(f[8], (f[0] == 0 or f[14] == 1) and '' or ' (none can be seen here)'));   -- (off: not looked for)
+            say(('  paused %d times for a DLL coming or going%s'):format(f[8], (f[0] == 0 or f[14] == 1) and '' or ' (none can be seen here)'));   -- (off: not looked for)
         end
         for _, k in ipairs(FIXES) do
             if (known[k] == false) then say(('%s: %s'):format(lc(NAME[k]), aside[k] and 'stepped aside' or 'did not take')); say('  ' .. (why[k] or '?'):gsub('; ', ', '):gsub('%.$', '')); end

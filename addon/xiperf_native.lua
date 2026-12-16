@@ -50,6 +50,7 @@ ffi.cdef[[
     int xiperf_x87_addon(const char* name);
     void xiperf_x87_stats(double* out);
     int xiperf_mac(void);
+    int xiperf_wine(void);
     int xiperf_net(int on);
     int xiperf_env(char* out, int n);
     void xiperf_net_stats(double* out);
@@ -86,6 +87,7 @@ function M.load(path)
     function N.x87(mode) return lib.xiperf_x87(mode > 0 and device() or nil, nil, mode); end
     function N.x87_addon(name) return lib.xiperf_x87_addon(name); end
     function N.mac() return lib.xiperf_mac(); end
+    function N.wine() return lib.xiperf_wine(); end
     function N.net(on) return lib.xiperf_net(b(on)); end
     function N.texpool(on) return lib.xiperf_texpool(on and device() or nil, b(on)); end
     function N.sbguard(on) return lib.xiperf_sbguard(on and device() or nil, b(on)); end

@@ -19,6 +19,10 @@
 //   - When another DLL is loaded, the game's own code is put back before that DLL's code first runs (a loader
 //     notification), and stays until 5 s have passed with no other; its patterns are read before the copies
 //     come back. An addon about to be loaded has its files read again first (xiperf_x87_addon).
+//   - The same when a DLL is unloaded. A plugin takes its patches out of the game as it goes, and a copy made with them in
+//     would go on running them, into a DLL that is no longer there. For the same reason a function that holds the address
+//     of something outside the game (but for this DLL, which stays) is never converted: Ashita's Nameplate puts calls of
+//     its own into the game's functions that way, and crashed the game on a Mac when it was unloaded (2026-12-15).
 //   - A function that something changed before the conversion is converted as it is then, if it can be followed (a jump
 //     out of the game's code can't); one changed later goes back to the game's own code within a second.
 // A pattern kept in neither form can't be read: a search with one, made long after its DLL was loaded, could miss a
@@ -56,6 +60,7 @@ static unsigned g_quiet = 5000;   // ms with no DLL loaded before the copies com
 int xiperf_vanacore(void);                       // util.c
 unsigned xp_code_writes(void);
 int xp_x87_frames(void* dev, int on);            // later.c
+__declspec(dllexport) int xiperf_x87(void* dev, void* base, int mode);
 
 enum { X_OFF, X_WAIT, X_READ, X_ON, X_MODE, X_FAILED };
 static CRITICAL_SECTION g_cs; static volatile LONG g_csReady;
@@ -217,35 +222,69 @@ static int of_game(const wchar_t* path) {
 }
 #define MODS 512
 static HMODULE g_seen[MODS]; static uint32_t g_seenStamp[MODS]; static int g_nseen;   // DLLs read (the worker's alone)
+static uint8_t* g_chunk;                         // (the worker's: what it reads, copied here first)
+#define CHUNK 65536u
+#define LAP 4096u            // read again at the start of the next chunk: longer than any pattern as text
+// n bytes of memory that may be gone, or not to be read, by the time they are read: asked page by page what can be, then
+// copied by the system, which answers a fault with an error instead of raising it (mingw has no frame handler to catch
+// one). What can't be read is left zero. How many bytes were.
+static size_t copy_safely(const uint8_t* from, uint8_t* to, size_t n) {
+    size_t at = 0, read = 0;
+    memset(to, 0, n);
+    while (at < n) {
+        MEMORY_BASIC_INFORMATION q; SIZE_T got = 0;
+        size_t k = 4096 - ((uintptr_t)(from + at) & 4095);
+        if (k > n - at) k = n - at;
+        if (VirtualQuery(from + at, &q, sizeof q) && q.State == MEM_COMMIT && !(q.Protect & (PAGE_NOACCESS | PAGE_GUARD | PAGE_EXECUTE))
+            && ReadProcessMemory(GetCurrentProcess(), from + at, to + at, k, &got)) read += k;
+        at += k;
+    }
+    return read;
+}
+// a section's text, chunk by chunk, each with the end of the one before
+static void read_section(const uint8_t* p, size_t n) {
+    for (size_t at = 0; at < n; at += CHUNK - LAP) {
+        size_t k = n - at < CHUNK ? n - at : CHUNK, skip = 0;
+        if (copy_safely(p + at, g_chunk, k)) {
+            // (a later chunk may begin inside a pattern, read whole with the chunk before: from after it)
+            if (at) while (skip < LAP && skip < k && (wordc(g_chunk[skip]) || strchr("?* ,\\", g_chunk[skip] ? g_chunk[skip] : 1))) skip++;
+            read_text(g_chunk + skip, k - skip);
+            read_raw(g_chunk, k);
+        }
+        if (k < CHUNK) break;
+    }
+}
+// Every DLL in the game that isn't Windows'. One may be on its way out while it is read: nothing is taken from the list
+// on trust, and it isn't held loaded either (letting go of it here would run its own clean-up on this thread).
 static void read_modules(void) {
-    HANDLE sn = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, GetCurrentProcessId());
-    MODULEENTRY32W e;
+    HANDLE sn; MODULEENTRY32W e;
+    if (!g_chunk) g_chunk = (uint8_t*)VirtualAlloc(NULL, CHUNK, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!g_chunk) return;
+    sn = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, GetCurrentProcessId());
     if (sn == INVALID_HANDLE_VALUE) return;
     e.dwSize = sizeof e;
     for (BOOL ok = Module32FirstW(sn, &e); ok; ok = Module32NextW(sn, &e)) {
-        HMODULE h; int i;
+        static union { uint8_t b[4096]; IMAGE_DOS_HEADER dos; } head; int i;
+        IMAGE_SECTION_HEADER s[32]; int ns; uint32_t stamp, size, pe;
+        const uint8_t* b = e.modBaseAddr;
         if (of_windows(e.szExePath) || e.hModule == (HMODULE)g_base || e.hModule == GetModuleHandleW(NULL)) continue;
-        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCWSTR)e.modBaseAddr, &h)) continue;   // (kept while read)
-        const uint8_t* b = (const uint8_t*)h;
-        const IMAGE_NT_HEADERS* nt = (const IMAGE_NT_HEADERS*)(b + ((const IMAGE_DOS_HEADER*)b)->e_lfanew);
-        uint32_t stamp = nt->FileHeader.TimeDateStamp ^ nt->OptionalHeader.SizeOfImage;
-        for (i = 0; i < g_nseen && !(g_seen[i] == h && g_seenStamp[i] == stamp); i++) {}
-        if (i == g_nseen) {
-            const IMAGE_SECTION_HEADER* s = IMAGE_FIRST_SECTION(nt);
-            for (int k = 0; k < nt->FileHeader.NumberOfSections; k++) {
-                if (s[k].Characteristics & IMAGE_SCN_MEM_EXECUTE) continue;
-                for (size_t at = 0; at < s[k].Misc.VirtualSize;) {   // (by runs of readable pages)
-                    MEMORY_BASIC_INFORMATION q; const uint8_t* p = b + s[k].VirtualAddress + at;
-                    if (!VirtualQuery(p, &q, sizeof q)) break;
-                    size_t n = (size_t)((const uint8_t*)q.BaseAddress + q.RegionSize - p);
-                    if (n > s[k].Misc.VirtualSize - at) n = s[k].Misc.VirtualSize - at;
-                    if (q.State == MEM_COMMIT && !(q.Protect & (PAGE_NOACCESS | PAGE_GUARD | PAGE_EXECUTE))) { read_text(p, n); read_raw(p, n); }
-                    at += n;
-                }
-            }
-            if (g_nseen < MODS) { g_seen[g_nseen] = h; g_seenStamp[g_nseen++] = stamp; }
+        if (copy_safely(b, head.b, sizeof head.b) < sizeof head.b || head.dos.e_magic != IMAGE_DOS_SIGNATURE) continue;
+        pe = (uint32_t)head.dos.e_lfanew;
+        if (pe > sizeof head.b - sizeof(IMAGE_NT_HEADERS32)) continue;
+        const IMAGE_NT_HEADERS32* nt = (const IMAGE_NT_HEADERS32*)(head.b + pe);
+        if (nt->Signature != IMAGE_NT_SIGNATURE) continue;
+        size = nt->OptionalHeader.SizeOfImage; stamp = nt->FileHeader.TimeDateStamp ^ size;
+        for (i = 0; i < g_nseen && !(g_seen[i] == e.hModule && g_seenStamp[i] == stamp); i++) {}
+        if (i < g_nseen) continue;
+        ns = nt->FileHeader.NumberOfSections < 32 ? nt->FileHeader.NumberOfSections : 32;
+        i = (int)((const uint8_t*)IMAGE_FIRST_SECTION(nt) - head.b);
+        if (i + ns * (int)sizeof s[0] > (int)sizeof head.b) continue;
+        memcpy(s, head.b + i, (size_t)ns * sizeof s[0]);
+        for (i = 0; i < ns; i++) {
+            if ((s[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) || s[i].VirtualAddress >= size) continue;
+            read_section(b + s[i].VirtualAddress, s[i].Misc.VirtualSize < size - s[i].VirtualAddress ? s[i].Misc.VirtualSize : size - s[i].VirtualAddress);
         }
-        FreeLibrary(h);
+        if (g_nseen < MODS) { g_seen[g_nseen] = e.hModule; g_seenStamp[g_nseen++] = stamp; }
     }
     CloseHandle(sn);
 }
@@ -321,7 +360,7 @@ static void forget(int close) {                  // (with g_cs; the copies stay:
     g_text = NULL;
 }
 
-// A DLL is being loaded: told before any of its code runs, on the thread that loads it, with Windows' loader lock held
+// A DLL is being loaded or unloaded: told before any of its code runs, or before it is gone, on the thread that loads it, with Windows' loader lock held
 // (so nothing here may wait for a thread that could want that lock: the game's thread holds g_cs for at most the moment
 // a switch takes, or for a conversion, which looks at g_waiting before it switches anything on).
 typedef struct { USHORT Length, MaximumLength; const wchar_t* Buffer; } UStr;
@@ -344,12 +383,12 @@ static void hold(void) {
 static void CALLBACK dll_note(ULONG why, const DllNote* n, void* ctx) {
     wchar_t path[MAX_PATH]; size_t len;
     (void)ctx;
-    if (why != 1 || !g_want || !n || !n->Full || !n->Full->Buffer) return;
+    if ((why != 1 && why != 2) || !g_want || !n || !n->Full || !n->Full->Buffer) return;
     len = n->Full->Length / 2;
     if (len >= MAX_PATH) len = MAX_PATH - 1;
     memcpy(path, n->Full->Buffer, len * 2); path[len] = 0;
     if (of_windows(path) || of_game(path)) return;
-    InterlockedExchange(&g_new, 1);
+    if (why == 1) InterlockedExchange(&g_new, 1);
     hold();
 }
 static void watch_dlls(int on) {
@@ -373,6 +412,7 @@ static int make(void) {
     memset(&o, 0, sizeof o);
     o.pc24 = g_pc24 = fpu_single();
     o.float_range = g_want == 2;
+    o.own = (const void*)&xiperf_x87;            // (pinned: the shadow fix's call through a pointer may stay in a copy)
     o.thread_check = 2;                          // (a loader's threads may call the game's functions too, in their own precision)
     g_opens++;
     g_openWrites = xp_code_writes();
@@ -563,8 +603,8 @@ EXPORT int xiperf_mac(void) {
 
 // out[0] the mode asked for, [1] 0 off, 1 waiting for a quiet moment, 2 reading patterns, 3 on, 4 off: the FPU's mode
 // changed, 5 could not be made; [2] functions in use, [3] functions converted, [4] x87 instructions in them, [5] in all;
-// [6] functions left to the game as a pattern covers their start, [7] patterns read; [8] times a DLL's loading put the
-// game's code back, [9] functions left to the game as something changed them since; [10] ms the last conversion took, [11] conversions made;
+// [6] functions left to the game as a pattern covers their start, [7] patterns read; [8] times a DLL's loading or unloading
+// put the game's code back, [9] functions left to the game as something changed them since; [10] ms the last conversion took, [11] conversions made;
 // [12] the game's FPU in single precision; [13] on a Mac; [14] DLL loading is seen (16 doubles)
 EXPORT void xiperf_x87_stats(double* out) {
     uint32_t i, on = 0, left = 0;

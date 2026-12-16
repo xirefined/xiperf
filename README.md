@@ -22,7 +22,7 @@
 
 FFXI does most of its work on one thread, which often stops to wait for textures, the graphics card or Windows. xiperf takes those waits out, changing the game's code in memory, never a file. `/xp bench` compares its fixes on and off on your PC.
 
-It has been tested on Windows with Ashita and Windower, in a window at 16:9, 4:3 and 21:9. Its graphics fixes are also tested on the game's Direct3D 8, DXVK, d3d8to9 and dgVoodoo2. Not tested yet: exclusive full screen, Linux, Wine and Macs. The [Mac part](#on-a-mac) has run in the game on Windows, with Ashita.
+It has been tested on Windows with Ashita and Windower, in a window at 16:9, 4:3 and 21:9. Its graphics fixes are also tested on the game's Direct3D 8, DXVK, d3d8to9 and dgVoodoo2. It has also run on one Mac, with Ashita ([On a Mac](#on-a-mac)). Not tested yet: exclusive full screen, Linux, and Windower on a Mac.
 
 The code is written by AI (Claude, by Anthropic). The maintainer decides what gets made and what ships. Changes are tested before they ship, and what hasn't been tested yet is listed above. [How AI is used and tested](docs/ai.md)
 
@@ -157,9 +157,9 @@ FFXI is compiled for the x87 FPU. On an Apple silicon Mac, Rosetta emulates the 
 - **`/xp x87 fast`**: a little faster. Values are held as floats, so very large or very small numbers along the way can come out differently.
 - **`/xp x87 off`**: the game's own code.
 
-It comes into use some seconds after xiperf loads, with a pause of about half a second. `/xp status` then says `x87 code: exact` and the number of functions. When a plugin loads, the game's own code comes back for about 5 seconds, so the plugin finds what it looks for.
+It comes into use some seconds after xiperf loads, with a pause of about half a second. `/xp status` then says `x87 code: exact` and the number of functions. When a plugin loads or unloads, the game's own code comes back for about 5 seconds, so the plugin finds what it looks for and takes out what it put in.
 
-**Tested so far:** in the game with Ashita on Windows, for a few minutes: plugins and addons loaded and unloaded, two zone changes and a fight, with no crash and nothing newly not found. **Not tested yet:** on a Mac, or with Windower. The converter itself has run in the game on one Mac as part of another program. If an addon or plugin says it can't find something in the game, or anything looks wrong, type `/xp x87 off` and report it.
+**Tested so far:** in the game with Ashita, for a few minutes each: on Windows, and on one Mac, where Al Zahbi went from 12 to 22 FPS with Wine's own Direct3D. Plugins and addons were loaded and unloaded, with zone changes. On the Mac the game crashed when the Nameplate plugin was unloaded. The likely cause is fixed since, but the fix hasn't run there yet. **Not tested yet:** with Windower, or for longer. If an addon or plugin says it can't find something in the game, or anything looks wrong, type `/xp x87 off` and report it.
 
 The stall log and `/xp profile` don't run on a Mac: they pause the game's thread to look at it, and that can crash the game there.
 
@@ -182,6 +182,7 @@ With VanaCore loaded it stays off.
 | **"`xiperf-<version>.dll` couldn't be loaded"** | Your antivirus probably blocked the DLL. Restore it, add an exception for `addons\xiperf`, then reload. |
 | **"Not working: light glare"** (or another fix) after a game update | `/xp status` says why. That fix stays off, and the game runs as it would without it, until a new xiperf release. Report it. |
 | **"Off here: light glare"** | Nothing is wrong. The game draws through a renderer's own Direct3D 8 (VanaCore's D3D11 or D3D12), where that fix would only slow it, so it stays off ([Which Direct3D 8](#which-direct3d-8)). |
+| **"Off here: network numbers"** | Nothing is wrong. That fix takes over a function of Windows' own, and Wine's version (on a Mac or Linux) can't be taken over that way. |
 | The game runs out of memory in crowded areas, or `/xp status` says **"Memory nearly full"** | Turn texture compression on: `/xp compression on`. |
 | **"x87 code: off: the game's FPU mode changed"** (on a Mac) | Something changed how the game's thread rounds numbers, so xiperf put the game's own code back. Type the command it names to try again, and report it. |
 

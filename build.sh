@@ -56,6 +56,8 @@ stale "$out/fake/Ashita.dll" "$here/tests/fake_ashita.c" && $cc -O1 -shared -o "
 # the x87 conversion beside the loaders (tests/test_x87.c), with a stand-in plugin whose text has a pattern
 stale "$out/test_x87.exe" "$here/tests/test_x87.c" && $cc -O1 -msse2 -mfpmath=sse -Wall -o "$out/test_x87.exe" "$here/tests/test_x87.c"
 stale "$out/fake/plugin.dll" "$here/tests/fake_plugin.c" && $cc -O1 -shared -DFAKE_PATTERN='"83 EC 1C 56 8B F1 8D 4C 24 10 E8 ?? ?? ?? ??"' -o "$out/fake/plugin.dll" "$here/tests/fake_plugin.c"
+# (one with gaps between its sections, and a pattern for another function)
+stale "$out/fake/gaps.dll" "$here/tests/fake_plugin.c" && $cc -O1 -shared -Wl,--section-alignment,65536 -DFAKE_PATTERN='"83 EC 10 56 57 8B F9 8B 54 24"' -o "$out/fake/gaps.dll" "$here/tests/fake_plugin.c"
 echo "built build/xiperf-$ver.dll and xiperf-$ver-windower.dll"
 [ $notest = 1 ] && exit 0
 win() { if command -v wslpath >/dev/null; then wslpath -w "$1"; else echo "$1"; fi; }   # test.exe is a Windows program
@@ -94,10 +96,10 @@ if [ -n "$img" ]; then
     { for at in "" 0e8e0000; do "$out/test.exe" "$(win "$img")" "$(win "$dll")" $at > "$out/test$at.log" 2>&1; done; } & pids+=($!)
     "$out/test.exe" "$(win "$img")" "$(win "$dll")" 10000000 glare > "$out/test_glare.log" 2>&1 & pids+=($!)
     # (the x87 conversion beside the loaders, at both load addresses)
-    { for at in 10000000 0e8e0000; do "$out/test_x87.exe" "$(win "$img")" "$(win "$dll")" "$(win "$out/fake/plugin.dll")" $at > "$out/test_x87_$at.log" 2>&1; done; } & pids+=($!)
+    { for at in 10000000 0e8e0000; do "$out/test_x87.exe" "$(win "$img")" "$(win "$dll")" "$(win "$out/fake/plugin.dll")" "$(win "$out/fake/gaps.dll")" $at > "$out/test_x87_$at.log" 2>&1; done; } & pids+=($!)
 fi
 # (and on the installed game's build)
-[ -n "$gimg" ] && { "$out/test_x87.exe" "$(win "$gimg")" "$(win "$dll")" "$(win "$out/fake/plugin.dll")" > "$out/test_x87_game.log" 2>&1 & pids+=($!); }
+[ -n "$gimg" ] && { "$out/test_x87.exe" "$(win "$gimg")" "$(win "$dll")" "$(win "$out/fake/plugin.dll")" "$(win "$out/fake/gaps.dll")" > "$out/test_x87_game.log" 2>&1 & pids+=($!); }
 if [ $dxvk = 1 ]; then
     mkdir -p "$out/dxvk"
     cp "$game/d3d8.dll" "$game/d3d9.dll" "$out/test.exe" "$dll" "$out/dxvk/"

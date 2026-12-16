@@ -30,6 +30,9 @@ typedef struct x87sse_options {
                            copy with the x87 code as it was. 2: the same for every function. */
     const uint32_t* exclude; /* addresses (from the module's base) of functions to leave alone, */
     uint32_t nexclude;       /* how many. A function that runs in a thread whose FPU is set otherwise belongs here. */
+    const void* own; /* an address in the host's own DLL, or NULL. A function that holds the address of something outside the
+                           module was patched, and isn't converted: the patch and what it leads to may go at any time. Those
+                           that lead into this DLL are let through: it has to stay loaded. */
     void (*log)(const char* line, void* ctx);
     void* ctx;
 } x87sse_options;

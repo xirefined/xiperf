@@ -29,15 +29,27 @@ int xp_unpatch(void* at, const void* orig, const void* mine, int n) {
     return xp_write(at, orig, n);
 }
 
+// 1 when Windows is Wine
+__declspec(dllexport) int xiperf_wine(void) { return GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version") != NULL; }
+
 // 1 while VanaCore is loaded in the game (its core DLL): it changes the game's code in places xiperf looks too
 __declspec(dllexport) int xiperf_vanacore(void) { return GetModuleHandleA("VanaCore.Core.dll") != NULL; }
 
 int xp_looks_like_return(uint32_t v) {
-    const uint8_t* c = (const uint8_t*)(uintptr_t)v;
-    if (v < 0x10000 || IsBadReadPtr(c - 7, 7)) return 0;
-    return c[-5] == 0xE8                                    // call rel32
+    // (asked of the same places again and again, by the stall log and the profile for every value on a stack: kept. The 7
+    // bytes are copied by the system, as the DLL they are in may be unloading on another thread)
+    static volatile uint32_t yes[1024], no[1024];
+    const unsigned h = (v ^ v >> 10) & 1023;
+    uint8_t b[7]; const uint8_t* c = b + 7; SIZE_T got = 0;
+    if (v < 0x10000) return 0;
+    if (yes[h] == v) return 1;
+    if (no[h] == v) return 0;
+    if (!ReadProcessMemory(GetCurrentProcess(), (const void*)(uintptr_t)(v - 7), b, 7, &got) || got != 7) return 0;
+    int r = c[-5] == 0xE8                                    // call rel32
         || (c[-6] == 0xFF && (c[-5] & 0x38) == 0x10)        // call [mem] / [reg+disp32] (6 bytes, e.g. FF 15)
         || (c[-3] == 0xFF && (c[-2] & 0x38) == 0x10)        // call [reg+disp8] (3 bytes)
         || (c[-2] == 0xFF && (c[-1] & 0x38) == 0x10)        // call reg / [reg] (2 bytes)
         || (c[-7] == 0xFF && (c[-6] & 0x38) == 0x10);       // call [reg+index*s+disp32] (7 bytes)
+    *(r ? &yes[h] : &no[h]) = v;
+    return r;
 }

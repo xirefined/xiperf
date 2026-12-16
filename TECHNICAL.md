@@ -105,7 +105,7 @@ Every fix finds the code it patches by a pattern of that code's bytes, not at a 
 | Skinned vertices | on (`/xiperf skin off` puts the game's way back) | Characters' skinned vertices are written into ordinary memory and copied into the game's locked vertex buffers in one pass, instead of straight into them (see [Skinned vertices](#skinned-vertices)) |
 | Character shadows | on (`/xiperf shadows off` puts the game's way back) | The round shadow under each character is made only from the ground meshes it falls on (see [Character shadows](#character-shadows)) |
 | SSE skinning | on | Sets the game's own "CPU has SSE" flag, which its 2000s detection only sets on Intel CPUs, so characters are skinned with its SSE code instead of x87 |
-| Network numbers from a copy | on | Windows' GetIfTable, which PlayOnline's core calls from the game's thread for the Network window, answered from a copy refreshed every 500 ms off it |
+| Network numbers from a copy | on | Windows' GetIfTable, which PlayOnline's core calls from the game's thread for the Network window, answered from a copy refreshed every 500 ms off it. Not under Wine, whose GetIfTable has no room at its start for the hook: said as off here, not as a fault |
 | Texture reuse | on (remembered) | A texture the game lets go of, of the kinds it makes (managed, 32x32 and up), is kept and handed back the next time it makes one of that kind, instead of DXVK making one anew |
 | State-block guard | on (remembered) | What the game's state blocks save (textures, vertex and index buffers) is held until the block is deleted, so a block applied later never binds freed memory on DXVK (see [State-block guard](#state-block-guard)) |
 | Light glare without waiting | on | The game's per-light 16x16 brightness read-back is given the sample from a few frames before instead of waiting for the GPU |
@@ -207,8 +207,10 @@ FFXiMain.dll is compiled for the x87 FPU. On an Apple silicon Mac, Rosetta emula
 |---|---|
 | A pattern covers the start of a converted function: the jump hides it, or another place matches instead | The function is left to the game. The patterns are read beforehand: as text (hex bytes, `??` or `?`) in the memory of every DLL that isn't Windows', in every `.lua` of the loader's `addons` folder and in Ashita's `config\ashita\*.pointers.ini`; and as bytes, when 8 in a row of a function's start are in a DLL's data |
 | A plugin loads and searches as it starts | A loader notification (`LdrRegisterDllNotification`) comes before any of the DLL's code runs: the game's own code is put back there and then, and stays for 5 s with no other DLL loading. The new DLL's patterns are read before the copies come back. DLLs of Windows' and in the game's own folder don't count |
+| A plugin unloads | It takes its patches out of the game's code, and may free what they led to in the same moment. The loader says so before the DLL is gone, and the game's own code is put back as for a load |
+| A plugin's patch holds the address of something of its own: a routine it calls, a number it reads | The function is left to the game. A copy would hold that address too, and go on using it after the patch and the plugin are gone. Ashita's Nameplate does this to at least two functions with x87 code (0x86300, 0x869f0) |
 | An Ashita addon is loaded or reloaded | Every addon on the disk was read already. At `/addon load` and `reload` that addon's files are read again, and what is new is left to the game at once |
-| Something hooks or patches a function before the conversion | It is converted as it is then, or left alone when the patch jumps or calls out of the game's code |
+| Something hooks or patches a function before the conversion | It is converted as it is then, or left alone when the patch leads out of the game's code |
 | Something patches a function later | It goes back to the game's code, patch included, within a second, and to its copy when the patch is taken out. A hook put over xiperf's jump stays, and still works after xiperf is off: the copies are in memory of their own |
 | One of xiperf's own fixes is switched | The function it is in goes back to the game's code at the next frame, and its copy is used again when the fix is switched back. After 10 s the game is read again as it is then (at most 8 times in one run of the game: each leaves about 1.6 MB behind) |
 | A loader's thread calls a game function | It runs an untouched x87 copy: its FPU is in another precision. Only the thread that draws runs the SSE2 copies |
@@ -216,6 +218,8 @@ FFXiMain.dll is compiled for the x87 FPU. On an Apple silicon Mac, Rosetta emula
 | The FPU's precision or rounding, or the SSE unit's, changes on the thread that draws | All of it goes back to the game's code, and the chat says so |
 
 Checked on one installation's files (Ashita with 16 plugins and its addons, Windower with 5 plugins and its addons), on the unpacked 2026-12-03 game: 330 of Ashita's 790 patterns and 86 of Windower's 146 are in the game's code, and every one still matches the same places with the copies in use. 31 functions were left out for Ashita and 7 for Windower. The twelve functions a Mac spent most of its time in are converted on both.
+
+Other DLLs' memory is read page by page: only what Windows says can be read, and copied by the system (`ReadProcessMemory`), which answers a page that goes away meanwhile with an error instead of a fault. A DLL isn't held loaded while it is read.
 
 What this can't see: a pattern kept in neither form (bytes broken up by wildcards every few, or made at run time), searched for long after its DLL loaded; a tool that follows a call to a converted function and reads that function's first bytes; and code of another DLL's that checks whether its caller is inside `FFXiMain.dll`, which a copy isn't.
 
@@ -225,7 +229,9 @@ It is off with VanaCore loaded. The stall log and the profile are off on a Mac: 
 
 **Measured:** not yet in xiperf. The same converter in VanaCore took Al Zahbi from 20 to 97 FPS on an Apple silicon Mac, and 6 to 54 with 60 people around (2026-12-15, exact).
 
-**Tested in the game:** with Ashita on Windows, build 2.50.183, `/xp x87 exact`, about 5 minutes (2026-12-15), 1,255 to 1,258 functions in use. The portfix, minimap and TrueFPS plugins were unloaded and loaded; xihdui, ximap, xirange, xikeys, drawdistance and macrofix reloaded; mapdot, aspect, XIUI, cfhblock and enternity loaded for the first time; xiperf unloaded and loaded; two zone changes and a fight. There was no crash, and no addon or plugin reported anything not found that it doesn't report with 2.50.180 too. DLLs loading were seen. **Not tested:** on a Mac, with Windower, or for longer.
+**Tested in the game:** with Ashita on Windows, build 2.50.183, `/xp x87 exact`, about 5 minutes (2026-12-15), 1,255 to 1,258 functions in use. The portfix, minimap and TrueFPS plugins were unloaded and loaded; xihdui, ximap, xirange, xikeys, drawdistance and macrofix reloaded; mapdot, aspect, XIUI, cfhblock and enternity loaded for the first time; xiperf unloaded and loaded; two zone changes and a fight. There was no crash, and no addon or plugin reported anything not found that it doesn't report with 2.50.180 too. DLLs loading were seen.
+
+On an Apple silicon Mac (CrossOver 26.3's Wine, its own Direct3D, the same build, 2026-12-15) auto switched itself on, 1,277 of 1,290 functions were in use, and Al Zahbi went from 12 to 22 FPS. portfix and Minimap unloaded and loaded, seven addons reloaded or loaded, two zone changes, and xiperf unloaded and loaded, all without trouble. Unloading Nameplate crashed the game, 2 of 2 times with the copies in use and 0 of 1 with them off. Read from the plugin and checked on the unpacked game: two functions were converted with Nameplate's calls into itself in them, and their copies stayed in use for up to a second after it had taken the calls out and been unloaded. Builds since leave such functions alone and put the game's code back at an unload. That the crash was this, and that it is gone, isn't confirmed in the game yet. **Not tested:** with Windower, or for longer.
 
 ### State-block guard
 

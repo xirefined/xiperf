@@ -115,6 +115,7 @@ struct x87sse {
     copy* copies; u32 ncopies, capcopies;  /* by address */
     slot slots[64]; u32 nslots; u32 roots[256]; u32 nroots; /* routines that are given to other threads */
     u32 thread; u32* exclude; u32 nexclude;
+    void* own;                             /* the host's DLL, which stays loaded */
     site* sites; u32 nsites, capsites;
     u8* chunk; u32 chunk_used, chunk_size;
     int oom;
@@ -171,6 +172,16 @@ static u32 readable(const u8* p, u32 n) {
     while (got < n && VirtualQuery(p + got, &m, sizeof m) && m.State == MEM_COMMIT && !(m.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
         got = (u32)((u8*)m.BaseAddress + m.RegionSize - p);
     return got < n ? got : n;
+}
+
+/* Is this the address of something outside the module that may be gone one day: in another DLL, or code in memory of its own? Asked of a
+   number in an instruction, which need not be an address at all. (A multiple of 64K is none: as a float it is a common number.) */
+static int outside(x87sse* x, u32 v) {
+    MEMORY_BASIC_INFORMATION m;
+    if (v - (u32)(size_t)x->base < x->image || v < 0x10000 || !(v & 0xFFFF)) return 0;
+    if (!VirtualQuery((const void*)(size_t)v, &m, sizeof m) || m.State != MEM_COMMIT) return 0;
+    if (x->own && m.AllocationBase == x->own) return 0;
+    return m.Type == MEM_IMAGE || (m.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
 }
 
 static void put_s(char** o, char* end, const char* s) { while (*s && *o < end) *(*o)++ = *s++; }
@@ -2744,6 +2755,29 @@ static void write_fn(emitter* e) {
     }
 }
 
+/* Does the function hold the address of something outside the module? Compiled code has none: a patch put it there. Whoever made the patch
+   may take it out and free what it leads to in one go, and a copy would go on using it until it is noticed. */
+static int leads_out(x87sse* x) {
+    i32 k;
+    for (k = 0; k < x->n; k++) {
+        const ins* i = &x->in[k]; const u8* s = tx(x, i->off); u32 v; int p = 0;
+        if (i->mb && i->modrm < 0xC0) { /* an operand at a fixed address, alone or with an index */
+            int mod = i->modrm >> 6, rm = i->modrm & 7;
+            if (rm == 4) { if (mod == 0 && (s[i->mb + 1] & 7) == 5) p = i->mb + 2; } else if (rm == 5 && mod == 0) p = i->mb + 1;
+        } else if (!i->two && i->op >= 0xA0 && i->op <= 0xA3) p = i->ob + 1;
+        if (p && !(i->pfx && s[0] == 0x64)) { /* (not fs:) */
+            v = rd32(s + p);
+            if (v - (u32)(size_t)x->base >= x->image && v >= 0x10000 && v < 0xFFFF0000u) { /* (above: an offset below nothing, as [esi*4-12]) */
+                MEMORY_BASIC_INFORMATION m;
+                if (!x->own || !VirtualQuery((const void*)(size_t)v, &m, sizeof m) || m.AllocationBase != x->own) return 1;
+            }
+        }
+        if (i->op == 0xE8 || i->op == 0xE9) continue; /* (a distance, not an address) */
+        if (!i->two && i->len >= 5 && (T1[i->op] == 3 || T1[i->op] == 5 || (i->op == 0xF7 && !(i->modrm & 0x30))) && outside(x, rd32(s + i->len - 4))) return 1;
+    }
+    return 0;
+}
+
 /* memory the original reaches below esp would meet the few bytes used there */
 static int below_esp(x87sse* x) {
     i32 k;
@@ -2913,6 +2947,7 @@ x87sse* x87sse_open(uint8_t* base, const x87sse_options* o) {
     if (!K && !init_consts()) { HeapDestroy(h); return 0; }
     if (x->o.nexclude && x->o.exclude) { x->exclude = (u32*)xalloc(x, x->o.nexclude * 4); if (x->exclude) { memcpy(x->exclude, x->o.exclude, x->o.nexclude * 4); x->nexclude = x->o.nexclude; } }
     x->o.exclude = 0; x->thread = GetCurrentThreadId();
+    if (x->o.own) { MEMORY_BASIC_INFORMATION m; if (VirtualQuery(x->o.own, &m, sizeof m)) x->own = m.AllocationBase; }
     if (!state_is(x->o.pc24)) say(x, "this thread's FPU or SSE isn't set as the options say", 0, 0, "", "");
     s = IMAGE_FIRST_SECTION(nt);
     for (i = 0; i < nt->FileHeader.NumberOfSections; i++) {
@@ -2943,6 +2978,7 @@ x87sse* x87sse_open(uint8_t* base, const x87sse_options* o) {
                 make_ranges(x, f);
                 memcpy(f->orig, tx(x, f->pub.rva), 5);
                 if (!f->pub.why && (below_esp(x) || below_frame(x))) f->pub.why = "uses memory below esp";
+                if (!f->pub.why && leads_out(x)) f->pub.why = "holds an address outside the module";
                 e = entry_fits(x, f);
                 f->patchable = !e;
                 if (!f->pub.why) { f->pub.why = e; f->pub.convertible = !e; }

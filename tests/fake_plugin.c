@@ -11,6 +11,12 @@ __declspec(dllexport) volatile char pattern[160] = FAKE_PATTERN;
 // (the ground lookup's, 0x16c890, its size left open as a plugin would: a mask says which bytes count)
 __declspec(dllexport) volatile unsigned char raw[16] = { 0xD0, 0x00, 0x00, 0x00, 0x53, 0x55, 0x56, 0x57, 0x8B };
 
+// what a patch in the game's code calls, as Ashita's Nameplate has the game's functions call its own: the two instructions the
+// patch took the place of (in a matrix by a matrix: lea esi,[esp+0Ch]; lea edi,[esp+1Ch])
+__declspec(dllexport) __attribute__((naked)) void callee(void) { __asm__("leal 0x10(%esp), %esi\n\tleal 0x20(%esp), %edi\n\tret"); }
+// pages the test takes the access to away from while they are read, text in them
+__declspec(dllexport) volatile char pages[16 * 4096] = "8B 0D ?? ?? ?? ?? 12 34 56";
+
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD why, LPVOID p) {
     (void)inst; (void)p;
     if (why == DLL_PROCESS_ATTACH) {

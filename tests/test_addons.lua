@@ -186,9 +186,9 @@ cmd('/xp x87 quick');
 check(x87 == 1 and said[#said] == 'x87 takes auto, off, exact or fast.', '/xp x87 quick refused: ' .. said[#said]);
 -- (the stand-in DLL says no DLL's loading can be seen, as with an old Wine: a warning, so only while the copies are asked for)
 said = {}; cmd('/xp status all');
-check(table.concat(said, '|'):find('paused 0 times for a DLL loading (none can be seen here)', 1, true) ~= nil, '/xp status all warns when a DLL loading can\'t be seen');
+check(table.concat(said, '|'):find('paused 0 times for a DLL coming or going (none can be seen here)', 1, true) ~= nil, '/xp status all warns when a DLL loading can\'t be seen');
 cmd('/xp x87 off'); said = {}; cmd('/xp status all');
-check(table.concat(said, '|'):find('paused 0 times for a DLL loading', 1, true) ~= nil and not table.concat(said, '|'):find('none can be seen', 1, true), 'but not with the x87 code off, when nothing looks');
+check(table.concat(said, '|'):find('paused 0 times for a DLL coming or going', 1, true) ~= nil and not table.concat(said, '|'):find('none can be seen', 1, true), 'but not with the x87 code off, when nothing looks');
 cmd('/xp x87 exact');
 x87_state = 3; said = {}; cmd('/xp status');
 check(table.concat(said, '|'):find('x87 code: exact, 1310 functions.', 1, true) ~= nil, '/xp status names it while in use: ' .. table.concat(said, '|'));
@@ -382,6 +382,15 @@ do
     dofile('addon/xiperf.lua'); cb['load'](); cb['d3d_present']();
     check(x87 == 1 and sample_ms == nil, 'on a Mac: auto is exact, the stall log stays off');
     check(not table.concat(said, '|'):find('stall log', 1, true), 'and that is not said as a fault: ' .. table.concat(said, '|'));
+    -- Windows' network table can't be hooked under Wine: not a fault of the game's or xiperf's, and not listed as one
+    local net = libfake.xiperf_net; libfake.xiperf_net = function (on) return on == 1 and 0 or 1; end; libfake.xiperf_wine = function () return 1; end;
+    cmd('/xp net on'); said = {}; cmd('/xp status');
+    local t = table.concat(said, '|');
+    check(t:find('Off here: network numbers. It takes over a function of Windows\' own, and Wine\'s can\'t be taken over that way.', 1, true) ~= nil and not t:find('Not working: network', 1, true),
+        'the network numbers under Wine: off here, not a fault: ' .. t);
+    libfake.xiperf_wine = function () return 0; end; cmd('/xp net on'); said = {}; cmd('/xp status');
+    check(table.concat(said, '|'):find('Not working: network numbers.', 1, true) ~= nil, 'on Windows it still is one');
+    libfake.xiperf_net = net; cmd('/xp net on');
     cmd('/xp x87'); check(said[#said]:find('auto, exact on this Mac', 1, true) ~= nil, '/xp x87 on a Mac: ' .. said[#said]);
     cmd('/xp profile 5'); check(said[#said]:find('doesn\'t run on a Mac', 1, true) ~= nil, '/xp profile on a Mac refused, with why: ' .. said[#said]);
     cmd('/xp sample 50'); check(sample_ms == nil and said[#said]:find('off on a Mac', 1, true) ~= nil, '/xp sample on a Mac refused, with why: ' .. said[#said]);

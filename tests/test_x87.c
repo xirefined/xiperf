@@ -1,4 +1,4 @@
-// The x87 conversion (src/x87.c) beside the loaders: test_x87 image.bin xiperf.dll fake_plugin.dll [load address]
+// The x87 conversion (src/x87.c) beside the loaders: test_x87 image.bin xiperf.dll fake_plugin.dll fake_gaps.dll [load address]
 // On an unpacked game image (tools/unpack.py), with xiperf's fixes in: what is converted into use, and each thing a
 // loader, a plugin, an addon or another tool does to the game's code, or looks for in it, while it is.
 #define WIN32_LEAN_AND_MEAN
@@ -73,8 +73,17 @@ static DWORD WINAPI loads(LPVOID p) {
     (void)p;
     for (int k = 0; !g_stop; k++) {
         HMODULE h = LoadLibraryA(g_again);
-        if (h) { g_loads++; g_saw += memcmp(GetProcAddress(h, "seen"), was + at[BLEND] - 0x1000, 5) != 0; FreeLibrary(h); }
-        Sleep(k % 7 ? (DWORD)rand() % 40 : 130);
+        DWORD t = GetTickCount(), hold = k % 7 ? (DWORD)rand() % 40 : 130, o;
+        if (h) {
+            g_loads++; g_saw += memcmp(GetProcAddress(h, "seen"), was + at[BLEND] - 0x1000, 5) != 0;
+            uint8_t* p = (uint8_t*)(((uintptr_t)GetProcAddress(h, "pages") + 4095) & ~(uintptr_t)4095);
+            while (GetTickCount() - t < hold) {       // (pages that can be read one moment and not the next)
+                VirtualProtect(p, 8 * 4096, PAGE_NOACCESS, &o); for (volatile int i = 0; i < 2000; i++) {}
+                VirtualProtect(p, 8 * 4096, PAGE_READWRITE, &o); for (volatile int i = 0; i < 2000; i++) {}
+            }
+            FreeLibrary(h);
+        }
+        Sleep(hold / 2);
     }
     return 0;
 }
@@ -95,10 +104,39 @@ static int relocate(void) {
     return n;
 }
 
+// A plugin that puts calls of its own into the game's functions and takes them out as it goes (Ashita's Nameplate, which crashed the
+// game on a Mac when it was unloaded, 2026-12-15); a hook into memory already freed; a DLL with gaps between its sections. In a
+// fresh DLL of xiperf's, before anything else.
+static void patches(const char* dll, const char* plugin, const char* gaps) {
+    char name[MAX_PATH]; uint8_t patch[8] = { 0xBE, 0, 0, 0, 0, 0xFF, 0xD6, 0x90 }, *e = base + at[PRODUCT] + 12, hook[5] = { 0xE9 };   // mov esi, callee; call esi; nop
+    strcpy(name, dll); strcpy(strrchr(name, '\\') ? strrchr(name, '\\') + 1 : name, "test_x87_patches.dll"); CopyFileA(dll, name, FALSE);
+    HMODULE x = LoadLibraryA(name), p = LoadLibraryA(plugin), g = LoadLibraryA(gaps);
+    if (!x || !p || !g) { printf("FAIL cannot load %s, %s or %s\n", name, plugin, gaps); fails++; return; }
+    take(x);
+    void* callee = get(p, "callee"); memcpy(patch + 1, &callee, 4);
+    write_code(e, patch, 8);
+    uint8_t *gone = (uint8_t*)VirtualAlloc(NULL, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE), *h = base + at[AFFINE];
+    int32_t rel = (int32_t)(gone - (h + 5)); memcpy(hook + 1, &rel, 4); write_code(h, hook, 5); VirtualFree(gone, 0, MEM_RELEASE);
+    cw(0x7F);
+    CHECK(x87(NULL, base, 1) == 1 && until(3, 20000) && is(at[PRODUCT2]) == 1, "in use with a plugin's patches in the game (%.0f functions)", stat(2));
+    CHECK(is(at[PRODUCT]) == 0, "a function a plugin made call into itself is left as it is (%d)", is(at[PRODUCT]));
+    CHECK(is(at[AFFINE]) == 0, "one hooked into memory that is gone too (%d)", is(at[AFFINE]));
+    CHECK(is(at[SKY]) == 2, "a pattern read past the gaps in a DLL (%d)", is(at[SKY]));
+    write_code(e, was + at[PRODUCT] + 12 - 0x1000, 8);   // (the plugin's way out: its patch, then itself)
+    FreeLibrary(p);
+    CHECK(GetModuleHandleA(plugin) == NULL && stat(2) == 0, "the plugin unloaded: the game's own code is back before it is gone (%.0f functions left)", stat(2));
+    CHECK(until(3, 8000) && is(at[PRODUCT2]) == 1, "and the copies in use again later");
+    x87(NULL, NULL, 0);
+    write_code(h, was + at[AFFINE] - 0x1000, 5);
+    ((void (*)(void))get(m, "xiperf_unload_now"))();
+    CHECK(as_it_was(), "out: the game's code as it was");
+    FreeLibrary(g);
+}
+
 int main(int argc, char** argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
-    if (argc < 4) return 2;
-    unsigned long want = argc > 4 ? strtoul(argv[4], NULL, 16) : 0x10000000;
+    if (argc < 5) return 2;
+    unsigned long want = argc > 5 ? strtoul(argv[5], NULL, 16) : 0x10000000;
     FILE* f = fopen(argv[1], "rb");
     if (!f) { printf("cannot open %s\n", argv[1]); return 2; }
     fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
@@ -118,6 +156,7 @@ int main(int argc, char** argv) {
     }
     GetTempPathW(MAX_PATH, dir); wcscat(dir, L"xiperf_x87_test"); wsprintfW(dir + wcslen(dir), L"%lu", GetCurrentProcessId());
     CreateDirectoryW(dir, NULL); wcscat(dir, L"\\addons"); CreateDirectoryW(dir, NULL);
+    patches(argv[2], argv[3], argv[4]);
     // an addon's pattern that covers the start of the matrix product 0x27d10, in Ashita's form, with the next one's
     // start (0x27e90) as a C string with spaces: both with an address in it left open
     write_lua(L"one", "local p = ashita.memory.find('FFXiMain.dll', 0, '83EC4033D2538B5C24??56578D7424', 0, 0);\nlocal q = \"83 ec 40 8b 54 24 ? 8d 41 20 53 56 57 8d\"\n");
