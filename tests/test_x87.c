@@ -215,7 +215,7 @@ int main(int argc, char** argv) {
         GetModuleFileNameA(m, g_again, MAX_PATH); strcpy(strrchr(g_again, '\\') + 1, "test_x87_plugin.dll"); CopyFileA(argv[3], g_again, FALSE);
         quiet(60); int in = 0; double before = stat(8);
         th = CreateThread(NULL, 0, loads, NULL, 0, NULL);
-        for (DWORD t = GetTickCount(); GetTickCount() - t < 5000; Sleep(1)) { frame(); in += base[at[BLEND]] == 0xE9; }
+        for (DWORD t = GetTickCount(), d; (d = GetTickCount() - t) < 5000 || (d < 30000 && (g_loads <= 20 || stat(8) - before < 5)); Sleep(1)) { frame(); in += base[at[BLEND]] == 0xE9; }   // (5 s, longer on a busy PC)
         g_stop = 1; WaitForSingleObject(th, INFINITE); CloseHandle(th); quiet(300);
         CHECK(g_loads > 20 && stat(8) - before >= 5 && in && !g_saw, "a plugin loaded again and again on another thread (%ld times, %.0f of them with the copies in use): it never sees a jump (%ld)", g_loads, stat(8) - before, g_saw);
         frames(400); CHECK(until(3, 8000), "in use again");
