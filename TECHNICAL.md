@@ -339,7 +339,7 @@ Measured on the test server (2026-12-17, Ashita, the game's own frame rate set w
 
 xiperf makes the countdown start at 0 (the mov's 60): substate 3 compares the colour every other frame, and the game logs in as soon as the fade is done. The fade and everything after it are the game's own, and what it sends is the same, only sooner. The pattern is substate 2's code through the mov and the call after it; substate 3's start (`mov eax,[countdown]; test eax,eax; jne; cmp dword [edi+31Ch],80808080h`) must follow within 0x80 bytes and name the same countdown, and the value must be 60, or nothing is changed. `/xiperf login off` puts the 60 back.
 
-At the game's own 60 fps, the wait went from 171 frames (3.07 s) to 49 (0.90 s), and a login from 14.1 to 12.0 s (two logins each, the same character and server; 2026-12-17). Not measured with the fix: at 30 fps and at TrueFPS's rates (Ashita with TrueFPS runs the login screens at about 165 fps, where the wait was 1.4 s).
+Measured with build 2.50.189 (2026-12-17, the test server, Ashita, one game, `/xiperf login` switched between logins, each from the "Yes" to the character's data all in): at the game's own 60 fps, the wait 0.90 s (49 frames) on against 3.05 s (171) off, a login 12.0 and 12.0 s on against 14.1 and 14.1 s off; with TrueFPS, which runs the login screens at about 165 fps, the wait 0.31 s on against 1.43 s off, a login 10.05 s against 11.26 s. Not measured with the fix: the game's own 30 fps.
 
 Also tried, not shipped: the lobby's own counted waits (six loops of 8 to 34 frames each, from the character list closing to the network bar) made to return at once, together with this. The game ended, with no crash report, as it went on to log in. Which of them it needed was not looked into.
 
