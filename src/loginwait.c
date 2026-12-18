@@ -5,7 +5,8 @@
 // in steps of 60 frames: one substate (0x13d40 in FFXiMain.dll 2026-12-03) sets the colour it waits for and a
 // countdown of 60 (a global), the next (0x13d76) takes 1 off it each frame, and at 0 compares the colour: not there
 // yet, back to the first for another 60. So the wait is the fade rounded up to whole 60-frame steps, then one step
-// more: 233 frames at 60 fps and above, measured on the test server (2026-12-17), 3.1 s at 60 fps.
+// more: from the network bar closing to logging in, 171 frames (3.05 s) at the game's own 60 fps and 233 (1.43 s) at
+// about 165, measured on the test server (2026-12-17).
 //
 // This makes the countdown start at 0 (the 60 in the first substate's mov): the colour is compared every other frame,
 // and the game logs in as soon as the fade is done. The fade itself, and everything after it, is the game's own;
