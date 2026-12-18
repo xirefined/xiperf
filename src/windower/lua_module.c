@@ -73,6 +73,8 @@ int xiperf_events(int on);
 int xiperf_vanacore(void);
 int xiperf_skin(void* base, int on);
 int xiperf_shadows(void* base, int on);
+int xiperf_loginwait(void* base, int on);
+void xiperf_loginwait_stats(double* out);
 int xiperf_x87(void* dev, void* base, int mode);
 int xiperf_x87_addon(const char* name);
 void xiperf_x87_stats(double* out);
@@ -117,9 +119,9 @@ static int post_op(lua_State* L, int op, int on, int ms, const char* s, int keep
 
 // a switch: the export called on the render thread, with on (true or false); the export's result
 enum { OP_INSTALL, OP_UNINSTALL, OP_UNCOMPRESSED, OP_GLARE, OP_VB, OP_SSE, OP_NET, OP_TEXPOOL, OP_SBGUARD, OP_PROFILE,
-       OP_PROFILE_UNHOOK, OP_PADS, OP_SAMPLER, OP_SKIN, OP_SHADOWS, OP_X87 };
+       OP_PROFILE_UNHOOK, OP_PADS, OP_SAMPLER, OP_SKIN, OP_SHADOWS, OP_X87, OP_LOGINWAIT };
 static const char* const OP_NAME[] = { "install", "uninstall", "uncompressed", "glare", "vb", "sse", "net", "texpool",
-                                       "sbguard", "profile", "profile_unhook", "pads", "sampler_start", "skin", "shadows", "x87" };
+                                       "sbguard", "profile", "profile_unhook", "pads", "sampler_start", "skin", "shadows", "x87", "loginwait" };
 typedef struct { int op, on, ms, r; char s[1]; } Call;   // s: its string, copied
 static void run_op(void* p) {
     Call* c = (Call*)p;
@@ -133,6 +135,7 @@ static void run_op(void* p) {
     case OP_PADS: c->r = xiperf_pads(NULL, c->on); break;
     case OP_SKIN: c->r = xiperf_skin(NULL, c->on); break;
     case OP_SHADOWS: c->r = xiperf_shadows(NULL, c->on); break;
+    case OP_LOGINWAIT: c->r = xiperf_loginwait(NULL, c->on); break;
     case OP_X87: c->r = xiperf_x87(c->on > 0 ? xiperf_device() : NULL, NULL, c->on); break;   // (on: the mode, 0 to 2)
     case OP_NET: c->r = xiperf_net(c->on); break;
     case OP_TEXPOOL: c->r = xiperf_texpool(c->on ? xiperf_device() : NULL, c->on); break;
@@ -183,6 +186,7 @@ RSWITCH(sse, OP_SSE)
 RSWITCH(pads, OP_PADS)
 RSWITCH(skin, OP_SKIN)
 RSWITCH(shadows, OP_SHADOWS)
+RSWITCH(loginwait, OP_LOGINWAIT)
 RSWITCH(net, OP_NET)
 static int l_x87(lua_State* L) { return post_op(L, OP_X87, (int)luaL_optinteger(L, 1, 0), 0, NULL, 1); }
 RSWITCH(texpool, OP_TEXPOOL)
@@ -214,7 +218,7 @@ static int stats(lua_State* L, Stats f) {
     return 1;
 }
 #define STATS(name) static int l_##name(lua_State* L) { return stats(L, xiperf_##name); }
-STATS(stats) STATS(glare_stats) STATS(texpool_stats) STATS(sbguard_stats) STATS(vb_stats) STATS(sse_stats) STATS(net_stats) STATS(pads_stats) STATS(events_stats) STATS(skin_stats) STATS(shadows_stats) STATS(x87_stats)
+STATS(stats) STATS(glare_stats) STATS(texpool_stats) STATS(sbguard_stats) STATS(vb_stats) STATS(sse_stats) STATS(net_stats) STATS(pads_stats) STATS(events_stats) STATS(skin_stats) STATS(shadows_stats) STATS(loginwait_stats) STATS(x87_stats)
 
 static int l_sbguard_unseen(lua_State* L) { char b[160] = { 0 }; xiperf_sbguard_unseen(b, sizeof b); lua_pushstring(L, b); return 1; }
 static int l_env(lua_State* L) { char b[1024] = { 0 }; xiperf_env(b, sizeof b); lua_pushstring(L, b); return 1; }
@@ -241,10 +245,10 @@ static int l_draw_distance(lua_State* L) {
 
 static const luaL_Reg FUNCS[] = {
     { "install", l_install }, { "uninstall", l_uninstall }, { "uncompressed", l_uncompressed }, { "glare", l_glare },
-    { "vb", l_vb }, { "sse", l_sse }, { "net", l_net }, { "texpool", l_texpool }, { "sbguard", l_sbguard }, { "pads", l_pads }, { "skin", l_skin }, { "shadows", l_shadows }, { "x87", l_x87 }, { "x87_addon", l_x87_addon }, { "mac", l_mac }, { "wine", l_wine }, { "events", l_events }, { "vanacore", l_vanacore }, { "priority", l_priority }, { "priority_now", l_priority_now }, { "priority_held", l_priority_held }, { "priority_hook", l_priority_hook },
+    { "vb", l_vb }, { "sse", l_sse }, { "net", l_net }, { "texpool", l_texpool }, { "sbguard", l_sbguard }, { "pads", l_pads }, { "skin", l_skin }, { "shadows", l_shadows }, { "loginwait", l_loginwait }, { "x87", l_x87 }, { "x87_addon", l_x87_addon }, { "mac", l_mac }, { "wine", l_wine }, { "events", l_events }, { "vanacore", l_vanacore }, { "priority", l_priority }, { "priority_now", l_priority_now }, { "priority_held", l_priority_held }, { "priority_hook", l_priority_hook },
     { "long_frames", l_long_frames }, { "profile_busy", l_profile_busy },
     { "stats", l_stats }, { "glare_stats", l_glare_stats }, { "texpool_stats", l_texpool_stats }, { "sbguard_stats", l_sbguard_stats },
-    { "vb_stats", l_vb_stats }, { "sse_stats", l_sse_stats }, { "pads_stats", l_pads_stats }, { "events_stats", l_events_stats }, { "skin_stats", l_skin_stats }, { "shadows_stats", l_shadows_stats }, { "x87_stats", l_x87_stats }, { "net_stats", l_net_stats },
+    { "vb_stats", l_vb_stats }, { "sse_stats", l_sse_stats }, { "pads_stats", l_pads_stats }, { "events_stats", l_events_stats }, { "skin_stats", l_skin_stats }, { "shadows_stats", l_shadows_stats }, { "loginwait_stats", l_loginwait_stats }, { "x87_stats", l_x87_stats }, { "net_stats", l_net_stats },
     { "sbguard_unseen", l_sbguard_unseen }, { "env", l_env }, { "frame", l_frame },
     { "sampler_start", l_sampler_start }, { "sampler_stop", l_sampler_stop }, { "unload_now", l_unload_now },
     { "profile", l_profile }, { "profile_unhook", l_profile_unhook }, { "thread_ms", l_thread_ms },

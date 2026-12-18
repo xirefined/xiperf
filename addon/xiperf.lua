@@ -42,6 +42,9 @@
 *   /xiperf pads off | on  the gamepad set in the game's settings looked for again every 91 frames while it is
 *                           missing, as the game does (a hitch of about 0.1 s each time) / only when Windows says a
 *                           device came or went (the default; not remembered)
+*   /xiperf login off | on   after a character is picked, the game's black screen held in 60-frame steps before it
+*                           logs in, as the game does / logging in as soon as its fade is done (the default; not
+*                           remembered)
 *   /xiperf net off | on   the network adapters' table (the Network window's numbers) asked of Windows each time /
 *                           from a copy refreshed twice a second off the game's thread (the default; not remembered)
 *   /xiperf sample [ms] | off

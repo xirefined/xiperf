@@ -31,7 +31,7 @@ static uint8_t* base; static uint8_t* was; static size_t textLen;
 static HMODULE m;
 static int (*x87)(void*, void*, int); static void (*frame)(void); static void (*stats)(double*); static int (*is)(unsigned);
 static int (*addon)(const char*); static void (*addons)(const wchar_t*); static void (*quiet)(unsigned); static unsigned (*game_code)(unsigned);
-static Sw glare, vb, skin, shadows, pads, plain; static int (*install)(void*); static int (*uninstall)(void);
+static Sw glare, vb, skin, shadows, pads, login, plain; static int (*install)(void*); static int (*uninstall)(void);
 static wchar_t dir[MAX_PATH];
 
 static void* get(HMODULE d, const char* n) { void* p = (void*)GetProcAddress(d, n); if (!p) { printf("FAIL no export %s\n", n); exit(1); } return p; }
@@ -39,13 +39,13 @@ static void take(HMODULE d) {
     m = d;
     x87 = get(d, "xiperf_x87"); frame = get(d, "xiperf_x87_frame"); stats = get(d, "xiperf_x87_stats"); is = get(d, "xiperf_x87_is");
     addon = get(d, "xiperf_x87_addon"); addons = get(d, "xiperf_x87_addons"); quiet = get(d, "xiperf_x87_quiet"); game_code = get(d, "xiperf_x87_game");
-    glare = get(d, "xiperf_glare"); vb = get(d, "xiperf_vb"); skin = get(d, "xiperf_skin"); shadows = get(d, "xiperf_shadows"); pads = get(d, "xiperf_pads");
+    glare = get(d, "xiperf_glare"); vb = get(d, "xiperf_vb"); skin = get(d, "xiperf_skin"); shadows = get(d, "xiperf_shadows"); pads = get(d, "xiperf_pads"); login = get(d, "xiperf_loginwait");
     plain = get(d, "xiperf_uncompressed"); install = get(d, "xiperf_install"); uninstall = get(d, "xiperf_uninstall");
     addons(dir); quiet(300);
 }
 static void fixes(int on) {
     if (on) install(base); else uninstall();
-    plain(base, on); glare(base, on); vb(base, on); skin(base, on); shadows(base, on); pads(base, on);
+    plain(base, on); glare(base, on); vb(base, on); skin(base, on); shadows(base, on); pads(base, on); login(base, on);
 }
 static void cw(unsigned short w) { __asm__ volatile("fninit\n\tfldcw %0" : : "m"(w)); }
 static int state(void) { double d[16]; stats(d); return (int)d[1]; }
@@ -255,7 +255,7 @@ int main(int argc, char** argv) {
     {   // every fix still finds its code while the copies are in use
         fixes(0); frame();
         int (*sites)(void*, char*, int) = get(m, "xiperf_sites"); static char lines[1024]; int all = sites(base, lines, sizeof lines);
-        CHECK(all == 8, "every fix finds its code with the copies in use (%d of 8)", all);
+        CHECK(all == 9, "every fix finds its code with the copies in use (%d of 9)", all);
         fixes(1);
     }
     frames(2200);

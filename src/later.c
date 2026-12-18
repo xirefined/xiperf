@@ -38,6 +38,7 @@ int xiperf_pads(void* base, int on);
 int xiperf_events(int on);
 int xiperf_skin(void* base, int on);
 int xiperf_shadows(void* base, int on);
+int xiperf_loginwait(void* base, int on);
 int xiperf_net(int on);
 void xiperf_x87_frame(void);                                             // x87.c
 void xp_x87_unload(void);
@@ -74,6 +75,7 @@ static void unload_now(void) {
     xiperf_events(0);
     xiperf_skin(NULL, 0);
     xiperf_shadows(NULL, 0);
+    xiperf_loginwait(NULL, 0);
     xiperf_uninstall();
 }
 

@@ -58,7 +58,7 @@ function X.new(host, N)
     -- Each fix's name in what a player reads (the replies, /xp status, the load's problem line): the settings window's
     -- labels, kept the same as xiperf_ui.lua's.
     local NAME = { encoder = 'Faster texture encoder', compression = 'Texture compression', reuse = 'Reuse textures', blocks = 'State-block guard',
-        glare = 'Light glare', buffers = 'Model buffers', sse = 'SSE skinning', net = 'Network numbers', pads = 'Gamepad search', events = 'Addon draw events', skin = 'Skinned vertices', shadows = 'Character shadows' };
+        glare = 'Light glare', buffers = 'Model buffers', sse = 'SSE skinning', net = 'Network numbers', pads = 'Gamepad search', events = 'Addon draw events', skin = 'Skinned vertices', shadows = 'Character shadows', login = 'Login wait' };
     local function lc(s) return s:sub(2, 2):match('%l') and (s:sub(1, 1):lower() .. s:sub(2)) or s; end   -- (mid-sentence; 'SSE' stays)
     local NOT_KNOWN = 'its code was not found in this FFXiMain.dll (a game update changed it); nothing changed.';
     local NOT_KNOWN_SHORT = 'its code isn\'t in this game version';
@@ -243,6 +243,11 @@ function X.new(host, N)
         st.shadows = on;
         return on and 'Character shadows: on, made only from the ground they fall on.' or 'Character shadows: off, made from all the ground around, as the game does.';
     end
+    function act.login(on)
+        if (N.loginwait(on) ~= 1) then return not_found('login'); end
+        st.login = on;
+        return on and 'Login wait: on, the game logs in as soon as its fade to black is done.' or 'Login wait: off, the black screen held in 60-frame steps first, as the game does.';
+    end
     function act.pads(on)
         local r = N.pads(on);
         if (r == 0) then return not_found('pads'); end
@@ -270,7 +275,7 @@ function X.new(host, N)
     end
     -- `/xiperf report`: each fix's state and what each has done, with the loader's part (on Ashita the suite's
     -- xireport.lua: the versions, the game's build, Windows or Wine, the CPU, which Direct3D 8; no paths or names).
-    local FIXES = { 'encoder', 'compression', 'reuse', 'blocks', 'glare', 'buffers', 'sse', 'skin', 'shadows', 'net', 'pads', 'events' };
+    local FIXES = { 'encoder', 'compression', 'reuse', 'blocks', 'glare', 'buffers', 'sse', 'skin', 'shadows', 'net', 'pads', 'events', 'login' };
     function A.report_lines()
         local s = N.stats(10);
         local lines = {};
@@ -677,6 +682,7 @@ function X.new(host, N)
         say(('character shadows: %s, %d of %d ground meshes passed over, %d triangles not made'):format(onoff(h[0]), h[2], h[1], h[3]));
         local p = N.pads_stats(4);
         say(('gamepad search: %s, %d searches made, %d passed as nothing came or went, %d device changes'):format(onoff(p[0]), p[1], p[2], p[3]));
+        say(('login wait: %s'):format(onoff(N.loginwait_stats(1)[0])));
         say(('network numbers: %s, %d calls answered from a copy, %d asked of Windows, %d refreshes'):format(onoff(n[0]), n[1], n[2], n[3]));
         if (host.name == 'ashita') then
             local e = N.events_stats(5);
@@ -845,6 +851,7 @@ function X.new(host, N)
         try('skin', true);
         try('shadows', true);
         try('pads', true);
+        try('login', true);
         if (host.name == 'ashita') then try('events', true); else act.events(true); end   -- (Windower: stepped aside, said in status)
         if (c.reuse) then try('reuse', true); else st.reuse = false; end
         act.priority(c.priority, true);   -- (the remembered priority)
@@ -884,6 +891,7 @@ function X.new(host, N)
         N.skin(false);
         N.shadows(false);
         N.pads(false);
+        N.loginwait(false);
         N.events(false);
         N.uninstall();   -- the DLL stays loaded (pinned), so this is safe even if it fails
     end
@@ -918,7 +926,7 @@ function X.new(host, N)
     -- `/xp off`: every fix off (the game as without xiperf: its own encoder, compression, its waits), the stall log
     -- too; what is remembered is not changed. `/xp on` puts back what was on before (or every fix, after a reload).
     local all_was = nil;
-    local ALL_GAME_WAY = { encoder = false, compression = true, reuse = false, blocks = false, glare = false, buffers = false, sse = false, skin = false, shadows = false, net = false, pads = false, events = false };
+    local ALL_GAME_WAY = { encoder = false, compression = true, reuse = false, blocks = false, glare = false, buffers = false, sse = false, skin = false, shadows = false, net = false, pads = false, events = false, login = false };
     function act.all(on)
         if (bench.running or at.running) then return 'Stop the benchmark or the addon test first.'; end
         cancel_retry();

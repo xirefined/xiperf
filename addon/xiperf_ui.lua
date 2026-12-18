@@ -104,6 +104,9 @@ local function draw_settings(imgui, env)
         'The gamepad looked for only when a device comes or goes. With the one set in the game settings missing, the game looks for it every 1.5 s: measured on Windower, a hitch of 0.1 to 0.4 s each time; on Ashita, under 17 ms a frame.');
     switch(imgui, env, 'net', 'Network numbers',
         'The Network window\'s numbers from a copy refreshed twice a second. Asking Windows each time can take milliseconds.');
+    head(imgui, 'Logging in');
+    switch(imgui, env, 'login', 'Login wait',
+        'After you pick a character, the game fades to black, checks whether the fade is done only every 60 frames, then holds the black screen 60 frames more. On, it logs in as soon as the fade is done: about 2 s sooner at 60 fps.');
     head(imgui, 'Ashita');
     switch(imgui, env, 'events', 'Addon draw events',
         'Ashita\'s addons asked about each draw only while one of them has a handler for it. Ashita looks every draw up in every addon: with 17 addons, about 2 ms a frame.');

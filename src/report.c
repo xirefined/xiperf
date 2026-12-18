@@ -27,18 +27,19 @@ uint8_t* xp_find_sse(uint8_t* b);       // sse.c
 uint8_t* xp_find_pads(uint8_t* b);      // padscan.c
 uint8_t* xp_find_skin(uint8_t* b);      // skinbuf.c
 uint8_t* xp_find_shadows(uint8_t* b);   // shadows.c
+uint8_t* xp_find_loginwait(uint8_t* b); // loginwait.c
 
 // Whether each fix finds its code in the image at base (NULL: the game's FFXiMain.dll), without changing anything: a
 // line a fix ("glare: found at 0x6c8e5", or "glare: not found"), into out (n bytes, ended by 0). Returns how many
-// were found (of 8). For checking a new game build (test.exe <image> <dll> <address> check): only on code xiperf has
+// were found (of 9). For checking a new game build (test.exe <image> <dll> <address> check): only on code xiperf has
 // not patched (a fix that is on has changed the code it looks for).
 EXPORT int xiperf_sites(void* base, char* out, int n) {
     uint8_t* b = base ? (uint8_t*)base : (uint8_t*)GetModuleHandleA("FFXiMain.dll");
-    static const char* names[8] = { "encoder and bump maps", "no compression", "glare", "model buffers", "sse skinning", "gamepad search", "skinned vertices", "character shadows" };
-    uint8_t* (*const find[8])(uint8_t*) = { xp_find_encoder, xp_find_formats, xp_find_glare, xp_find_vb, xp_find_sse, xp_find_pads, xp_find_skin, xp_find_shadows };
+    static const char* names[9] = { "encoder and bump maps", "no compression", "glare", "model buffers", "sse skinning", "gamepad search", "skinned vertices", "character shadows", "login wait" };
+    uint8_t* (*const find[9])(uint8_t*) = { xp_find_encoder, xp_find_formats, xp_find_glare, xp_find_vb, xp_find_sse, xp_find_pads, xp_find_skin, xp_find_shadows, xp_find_loginwait };
     int at = 0, found = 0;
     if (out && n > 0) out[0] = 0;
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < 9; i++) {
         uint8_t* p = b ? find[i](b) : NULL;
         char where[32] = "not found";
         if (p) { _snprintf(where, sizeof where, "found at 0x%lx", (unsigned long)(p - b)); found++; }

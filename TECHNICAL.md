@@ -38,6 +38,7 @@ Every fix finds the code it patches by a pattern of that code's bytes, not at a 
 | `src/skinbuf.c` | skinned vertices made in ordinary memory |
 | `src/shadows.c` | characters' round shadows made only from the ground they fall on |
 | `src/padscan.c` | the gamepad search |
+| `src/loginwait.c` | the wait after the login screens, without its 60-frame steps |
 | `src/addonevents.c` | Ashita's per-draw addon events, asked only while an addon has a handler (Ashita only) |
 | `src/netcache.c` | network numbers from a copy |
 | `src/priority.c` | the CPU priority |
@@ -110,6 +111,7 @@ Every fix finds the code it patches by a pattern of that code's bytes, not at a 
 | State-block guard | on (remembered) | What the game's state blocks save (textures, vertex and index buffers) is held until the block is deleted, so a block applied later never binds freed memory on DXVK (see [State-block guard](#state-block-guard)) |
 | Light glare without waiting | on | The game's per-light 16x16 brightness read-back is given the sample from a few frames before instead of waiting for the GPU |
 | Gamepad search | on (`/xiperf pads off` puts the game's way back) | While the gamepad set in the game's settings is missing, the game looks for it only after Windows says a device was plugged in or out, not every 1.5 s (see [Gamepad search](#gamepad-search)) |
+| Login wait | on (`/xiperf login off` puts the game's way back) | After a character is picked, the game logs in as soon as its fade to black is done, not at the end of a 60-frame step and one more (see [Login wait](#login-wait)) |
 | Addon draw events (Ashita only) | on (`/xiperf events off` puts Ashita's way back) | Ashita's addons plugin is given a draw call only while one of its addons has a handler for that draw event (see [Addon draw events](#addon-draw-events)) |
 | CPU priority | above normal (remembered) | The game's process runs before other programs' when the CPU is busy (see [CPU priority](#cpu-priority)) |
 | x87 code (for Macs) | auto: exact on a Mac, off elsewhere (remembered) | The game's x87 functions run as SSE2 copies made in memory (see [The x87 code](#the-x87-code)) |
@@ -329,6 +331,18 @@ When the gamepad is on in the game's settings (`padmode000`) and the pad they na
 
 What the search finds changes only when a device comes or goes. xiperf points the timer's call at its own gate, which calls the game's detection the first time and after Windows has reported a device interface arriving or being removed (`CM_Register_Notification`, every interface class: a pad plugged in, out, switched on or off), and otherwise returns 0, as the detection does when it finds nothing (the timer ignores it). A pad plugged in is found by the next tick, as before. Only the call's 4-byte target changes; the call must go to code that starts like the detection (`mov al,[flag]; sub esp,7Ch; push ebx; xor ebx,ebx`), or nothing is changed. Without `CM_Register_Notification` (before Windows 8, some Wine builds) it says so and changes nothing. `/xiperf pads off` puts the game's call back.
 
+### Login wait
+
+After a character is picked and the lobby is done, the game's app object (the global FFXiMain +0x457aac, 2026-12-03 build) stays in state 5 (its +0x44) while the screen fades to black, one step a drawn frame, and goes to state 6 (logging in to the map server) only when the fade is done. It looks for that in steps of 60 frames. Its state-5 routine (0x13ad0) runs substates at the app's +4: substate 2 (0x13d40) stores the colour it waits for (0x80808080, at +0x334) and sets a countdown, a global, to 60 (`mov dword [..],3Ch` at 0x13d5e); substate 3 (0x13d76) takes 1 off the countdown each frame and, at 0, compares the colour at +0x31c with 0x80808080: not there, back to substate 2 for another 60. So the wait is the fade rounded up to whole 60-frame steps, plus one step more.
+
+Measured on the test server (2026-12-17, Ashita, the game's own frame rate set with the fps addon, a timing addon logging the app's state, the countdown and the colours each frame): 233 frames at 60 fps and above (1.4 s at 165 fps, 3.1 s at 60), 109 at the game's 30 (3.8 s; its fade steps two a frame there). The rest of a login, from the "Yes" to the character's data all in (11 to 17 s on that server), is the lobby's own fades, the lobby server, the map server and the data coming in, at the same pace at any frame rate but the lobby's fades.
+
+xiperf makes the countdown start at 0 (the mov's 60): substate 3 compares the colour every other frame, and the game logs in as soon as the fade is done. The fade and everything after it are the game's own, and what it sends is the same, only sooner. The pattern is substate 2's code through the mov and the call after it; substate 3's start (`mov eax,[countdown]; test eax,eax; jne; cmp dword [edi+31Ch],80808080h`) must follow within 0x80 bytes and name the same countdown, and the value must be 60, or nothing is changed. `/xiperf login off` puts the 60 back.
+
+At the game's own 60 fps, the wait went from 171 frames (3.07 s) to 49 (0.90 s), and a login from 14.1 to 12.0 s (two logins each, the same character and server; 2026-12-17). Not measured with the fix: at 30 fps and at TrueFPS's rates (Ashita with TrueFPS runs the login screens at about 165 fps, where the wait was 1.4 s).
+
+Also tried, not shipped: the lobby's own counted waits (six loops of 8 to 34 frames each, from the character list closing to the network bar) made to return at once, together with this. The game ended, with no crash report, as it went on to log in. Which of them it needed was not looked into.
+
 ### Addon draw events
 
 Ashita gives each plugin every Direct3D draw call: `Direct3DDrawPrimitive`, `...IndexedPrimitive`, `...PrimitiveUP` and `...IndexedPrimitiveUP`, slots 21 to 24 of `IPluginBase` in Ashita's SDK. Its addons plugin (Ashita 4.3.2.1, addons plugin 4.20) walks its addons for each one and, for each addon loaded, builds the event's name as a `std::string` (`d3d_dp`, `d3d_dip`, `d3d_dpup`, `d3d_dipup`), looks it up in that addon's events (an `unordered_map` keyed by the name, hashed with FNV-1a each time) and frees the string, whether or not any addon registered that event. Counted at the lookup on the test server (Al Zahbi, 18 addons, none with a per-draw handler, 2026-12-12): about 43,000 lookups a frame (`d3d_dp` 21,700, `d3d_dpup` 15,500, `d3d_dip` 4,750). With 100 NPCs around, each addon that does almost nothing per frame added 0.12 to 0.28 ms to the median frame. Skipping the lookups (below) freed about 2 ms a frame with no one around and 2.4 ms with 100 NPCs.
@@ -509,6 +523,7 @@ Every command also answers to `/xp`, the short form: `/xp` opens the window, `/x
 | `/xiperf skin off`, `/xiperf skin on` | Characters' skinned vertices written straight into the game's locked buffers (the game's way), or into ordinary memory and copied in one pass (the default); not remembered |
 | `/xiperf sse off`, `/xiperf sse on` | Characters skinned with the game's x87 code, or its SSE code (the default); not remembered |
 | `/xiperf pads off`, `/xiperf pads on` | The missing gamepad looked for every 91 polls (the game's way), or only after a device came or went (the default); not remembered |
+| `/xiperf login off`, `/xiperf login on` | After a character is picked, the black screen held in 60-frame steps before logging in (the game's way), or logging in as soon as the fade is done (the default); not remembered |
 | `/xiperf events off`, `/xiperf events on` | Ashita only: every draw given to Ashita's addons plugin (Ashita's way), or only while an addon has a handler for that draw event (the default); not remembered |
 | `/xiperf net off`, `/xiperf net on` | The network adapters' table asked of Windows each time, or from xiperf's copy (the default); not remembered |
 | `/xiperf reuse off`, `/xiperf reuse on` | Texture reuse off or on (the default); remembered in `xiperf.cfg` |
@@ -532,6 +547,7 @@ Each fix finds its code with `xi_find` (the suite's shared `src/xi_find.h`): a p
 | glare | the copy, lock, bright-texel loop and unlock (0x6c8e5, 135 bytes) | the three calls at +0x14, +0x33, +0x81 |
 | model buffers | the lock with 12 bytes before and 8 after (0x2ce91) | the lock at +12 |
 | SSE skinning | the CPU table reader `mov eax,[table]; mov al,[eax+9]; ret` (0xd680) | exactly two `call`s to it in the game's code; the table through the reader's address |
+| login wait | state 5's substate 2, from the colour made on the stack through `mov dword [countdown],3Ch` and the `call` after it (0x13d40) | substate 3's start within 0x80 bytes, naming the same countdown; the value 60 |
 
 The network fix hooks Windows' GetIfTable, and texture reuse the Direct3D device: neither depends on the game's build.
 
@@ -560,7 +576,7 @@ Builds `build/xiperf-<version>.dll` (the version is `XI_VERSION` when set, as `i
 
 Only what changed is built again, and the tests run only when something they use (the DLL, the test program, the Lua, the images, the wrappers' files) changed since they last all passed (`build/.passed-<version>`); `--force` builds and tests everything. The test runs are independent and run at once, each with its own folder, log and temporary files: the installed game's check, the full test (its two load addresses one after the other, since its speed checks time the encoders), the glare test, DXVK, the three wrappers and the Lua tests. A build started while another runs waits for it (`build/.lock`). A full run takes about 20 s.
 
-The image is made from the game's own file: `python3 tools/unpack.py <FFXiMain.dll> <image.bin>`. The file's code is LZSS-packed in its POL1 section (the game's start-up stub unpacks it); the tool lays out the sections as Windows loads them and unpacks the code into `.text`, giving what the game has in memory at 0x10000000, byte for byte (checked against an image dumped from memory). When `XIPERF_GAME` is set, the build unpacks the installed FFXiMain.dll into `build/game/` (again whenever the DLL is newer) and checks it: `test.exe <image> <dll> 10000000 check` says which fixes find their code in that build and that each goes in and out leaving it exactly as it was, and the build fails unless all six do. That works on any build, so after a game update it shows at once what still works. The full tests are written for 2026-10-05 (they call the game's functions at their addresses there); `XIPERF_IMAGE` names that image, and without it they use the installed game's.
+The image is made from the game's own file: `python3 tools/unpack.py <FFXiMain.dll> <image.bin>`. The file's code is LZSS-packed in its POL1 section (the game's start-up stub unpacks it); the tool lays out the sections as Windows loads them and unpacks the code into `.text`, giving what the game has in memory at 0x10000000, byte for byte (checked against an image dumped from memory). When `XIPERF_GAME` is set, the build unpacks the installed FFXiMain.dll into `build/game/` (again whenever the DLL is newer) and checks it: `test.exe <image> <dll> 10000000 check` says which fixes find their code in that build and that each goes in and out leaving it exactly as it was, and the build fails unless every one does. That works on any build, so after a game update it shows at once what still works. The full tests are written for 2026-10-05 (they call the game's functions at their addresses there); `XIPERF_IMAGE` names that image, and without it they use the installed game's.
 
 Settings for your machine go in `local.env` beside `build.sh` (not committed), one `KEY=value` a line:
 

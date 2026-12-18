@@ -1100,8 +1100,10 @@ int main(int argc, char** argv) {
         OnFn skin = (OnFn)GetProcAddress(m, "xiperf_skin"), shadows = (OnFn)GetProcAddress(m, "xiperf_shadows");
         if (skin && skin(base, 1) == 1) clean &= skin(base, 0) == 1 && !memcmp(before, text, len);
         if (shadows && shadows(base, 1) == 1) clean &= shadows(base, 0) == 1 && !memcmp(before, text, len);
-        printf("%d of 8 fixes find their code in this build%s\n", found, clean ? "" : "; FAIL: one left the code changed");
-        return found == 8 && clean ? 0 : 1;
+        OnFn login = (OnFn)GetProcAddress(m, "xiperf_loginwait");
+        if (login && login(base, 1) == 1) clean &= login(base, 0) == 1 && !memcmp(before, text, len);
+        printf("%d of 9 fixes find their code in this build%s\n", found, clean ? "" : "; FAIL: one left the code changed");
+        return found == 9 && clean ? 0 : 1;
     }
     int fails = 0;
 #define CHECK(ok, ...) do { printf("%s ", (ok) ? "ok  " : "FAIL"); printf(__VA_ARGS__); printf("\n"); if (!(ok)) fails++; } while (0)
@@ -1368,6 +1370,28 @@ int main(int argc, char** argv) {
         CHECK(memcmp(before, text, textLen) == 0, "pads: code identical to before");
         VirtualFree(stub, 0, MEM_RELEASE);
     }
+    // the login wait: the 60 that state 5's substate (0x13d40) starts its countdown at (the mov at 0x13d5e) made 0, and
+    // back; refused when the substate that counts it down names another countdown, or the 60 is not the game's
+    {
+        typedef int (*LoginFn)(void*, int);
+        typedef void (*LoginStatsFn)(double*);
+        LoginFn login = (LoginFn)GetProcAddress(m, "xiperf_loginwait");
+        LoginStatsFn lst = (LoginStatsFn)GetProcAddress(m, "xiperf_loginwait_stats");
+        uint32_t* sixty = (uint32_t*)(base + 0x13d64);
+        CHECK(login && lst && base[0x13d5e] == 0xC7 && *sixty == 60, "login wait: the countdown's 60 at 0x13d64");
+        double ls[1];
+        int r = login(base, 1); lst(ls);
+        CHECK(r == 1 && *sixty == 0 && ls[0] == 1 && DiffsOnlyAt(text, before, textLen, (const uint32_t[]){ 0x13d64, 4, 0 }), "login wait: on, the 60 made 0 and nothing else (%d)", r);
+        CHECK(login(base, 0) == 1 && *sixty == 60 && memcmp(before, text, textLen) == 0, "login wait off: the 60 back, code identical to before");
+        uint8_t keep = base[0x13d77];
+        base[0x13d77] ^= 0x10;   // (the countdown the second substate reads: another global)
+        CHECK(login(base, 1) == 0 && *sixty == 60, "login wait: refused when the two substates name different countdowns");
+        base[0x13d77] = keep;
+        *sixty = 30;
+        CHECK(login(base, 1) == 0 && *sixty == 30, "login wait: refused when the count is not the game's 60");
+        *sixty = 60;
+        CHECK(memcmp(before, text, textLen) == 0, "login wait: code identical to before");
+    }
     // skinned vertices: the skinning's call (0x2ddf4) goes to xiperf, which has the game's own skinning write into its
     // buffers and copies them into the locked ones. Synthetic characters with two bones a vertex (the game's 0x303b0
     // path, phase 1: 3000 vertices, phases 2 and 3 empty), through the game's dispatcher with the CPU table saying SSE:
@@ -1525,6 +1549,9 @@ int main(int argc, char** argv) {
             int so = shsite ? shsite(base) : -1;
             int sh = shadows && so > 0 && shadows(base, 1) == 1 && base[so] == 0xFF && DIFFS_ONLY_AT((uint32_t)so, 12);
             CHECK(sh && shadows(base, 0) == 1 && !memcmp(text, moved, textLen), "moved code: character shadows in at the new place, and out");
+            OnFn login = (OnFn)GetProcAddress(m, "xiperf_loginwait");
+            int lw = login && login(base, 1) == 1 && *(uint32_t*)(base + 0x13d64 + D) == 0 && DIFFS_ONLY_AT(0x13d64 + D, 4);
+            CHECK(lw && login(base, 0) == 1 && !memcmp(text, moved, textLen), "moved code: the login wait in at the new place, and out");
         }
         // code it is not sure of: a byte changed inside what glare looks for, or what the buffers fix looks for twice over
         base[0x6c93b + D] ^= 0xff;

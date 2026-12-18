@@ -118,7 +118,7 @@ passed() { grep -q "^0 failed" "$1"; }
 if [ $oswin = 1 ]; then grep -E "FAIL|all passed" "$out/test_render_call.log" || true; grep -q "all passed" "$out/test_render_call.log" || bad=1; fi
 if [ -n "$gimg" ]; then
     sed 's/^/installed game: /' "$out/test_check.log"
-    tr -d '\r' < "$out/test_check.log" | grep -qx "8 of 8 fixes find their code in this build" || bad=1   # (the whole line: a fix that left the code changed adds "; FAIL: ...")
+    tr -d '\r' < "$out/test_check.log" | grep -qx "9 of 9 fixes find their code in this build" || bad=1   # (the whole line: a fix that left the code changed adds "; FAIL: ...")
 fi
 rm -f "$out"/test_x87_patches_*.dll "$out"/test_x87_plugin_*.dll "$out"/test_x87_second_*.dll   # (the copies the tests made)
 x87_passed() { grep -E "FAIL|not found" "$1" | sed "s/^/x87, $2: /" || true; if passed "$1"; then echo "x87 conversion, $2: all passed"; else bad=1; fi; }

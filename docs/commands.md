@@ -32,6 +32,7 @@ Each is on by default except texture compression. Only texture compression, text
 | `/xp shadows on` or `off` | The round shadow under each character made only from the ground it falls on, instead of from all the ground around it |
 | `/xp skin on` or `off` | Characters' moved vertices made in ordinary memory, then copied into the game's buffers in one pass, instead of written straight into them a few bytes at a time |
 | `/xp pads on` or `off` | The gamepad looked for only when a device is plugged in or out. While the one set in the game's settings is missing, the game looks for it every second and a half, a hitch each time |
+| `/xp login on` or `off` | Logging in as soon as the game's fade to black is done, after you pick a character. Off, the game holds the black screen in steps of 60 frames first, about 2 s at 60 FPS |
 | `/xp net on` or `off` | The Network window's numbers without waiting on Windows |
 | `/xp encoder on` or `off` | The faster texture encoder (used with texture compression on) |
 | `/xp x87 auto`, `off`, `exact` or `fast` | How the game's x87 maths runs ([On a Mac](../README.md#on-a-mac)), remembered. `auto`, the default, is `exact` on a Mac and `off` everywhere else. `off` is the game's code. `exact` runs it as SSE2 code with the same results. On a PC that is slower than `off`. `fast` is SSE2 code too, with numbers held as floats, so very large and very small ones can come out differently. `/xp x87` alone says which it is |
