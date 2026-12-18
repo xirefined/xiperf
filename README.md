@@ -47,7 +47,7 @@ The code is written by AI (Claude, by Anthropic). The maintainer decides what ge
 
 - [Ashita v4](https://www.ashitaxi.com/) or [Windower 4](https://www.windower.net/).
 - Any Direct3D 8: the game's own (Windows'), DXVK, d3d8to9 or dgVoodoo2. DXVK with xiperf is the fastest ([Which Direct3D 8](#which-direct3d-8)).
-- Not needed with [VanaCore](https://github.com/CatsAndBoats/VanaCore) 0.9.49 or later, which has these fixes built in. xiperf is for Ashita and Windower without VanaCore.
+- Not needed with [VanaCore](https://github.com/CatsAndBoats/VanaCore) 0.9.49 or later, which has these fixes built in, all but the shorter login wait ([VanaCore #93](https://github.com/CatsAndBoats/VanaCore/issues/93) asks for it). xiperf is for Ashita and Windower without VanaCore.
 - Like every addon that changes the game, it's outside Square Enix's terms of service: use it at your own risk. Private servers have their own rules for addons, so check yours first.
 
 ## Install
